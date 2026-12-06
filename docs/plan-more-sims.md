@@ -70,6 +70,38 @@ wait until these are as good as AC.
   windows — the per-class tables in the core grow, they are not copied.
 - **Done when:** as for EVO, for both games, with one recording each.
 
+#### What 6 December established on the owner's machine
+
+rFactor 2 moved ahead of EVO by the owner's choice: it goes into **0.5.9**.
+
+- **No telemetry without a plugin.** rF2 ships none that publishes; the
+  de facto one is TheIronWolf's rF2 Shared Memory Map Plugin (GPL-3.0,
+  3.7.15.1, last released 2023; redistributable with its readme for a free
+  program). Downloaded from the author's link and installed into
+  `Bin64/Plugins`; the stock files are untouched.
+- **Enabled in `UserData/player/CustomPluginVariables.JSON`** — rF2 loads a
+  third-party plugin only when told to. Two settings matter:
+  - `EnableDirectMemoryAccess` must be **0**: at 1 the plugin scans the game's
+    memory for patterns the current build no longer has, and the game dies
+    with a C++ exception at startup.
+  - **`TrackIR_rF2_Plugin.dll` must be `" Enabled":0`** — it is a stock
+    plugin, and under Proton (no TrackIR driver) it crashes the game at
+    startup the same way. Disabling it there leaves the game's files alone.
+- **Each mapping is 8 bytes larger than its struct**: a version block
+  (`mVersionUpdateBegin`, `mVersionUpdateEnd`) comes first. A bridge that
+  creates them 8 bytes short is mapped by nobody — the plugin gives up
+  silently after its first log line. The sizes, from the plugin's own log:
+  Telemetry 241680, Scoring 75312, Rules 45272, MultiRules 39792,
+  ForceFeedback 16, Graphics 272, PitInfo 340, Weather 632, Extended 10152.
+  `wineshm`'s `rfactor2` preset (one page, 1 MB) is wrong and needs these.
+- **Bridge before the game, but not before Steam's first-run install** — the
+  DirectX install script hung while a bridge held the prefix. Once installed,
+  the AC order works: bridge, then game, and the plugin opens the bridge's
+  sections ("owned").
+- The prefix is Proton Experimental (11.0), which Steam chose; it runs.
+
+Next: one stint in a GT3 for the recording, then the reader.
+
 ### 3. iRacing
 
 - **First:** check that iRacing and its anti-cheat run under Proton on this
