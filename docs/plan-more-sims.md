@@ -1,0 +1,102 @@
+# More simulators — the order, and what each one costs
+
+Decided by the owner on 6 December 2026, replacing "no other games for now"
+(the launcher's `docs/plan-0.5.9.md` §6, 4 December). Bought for this work:
+**Assetto Corsa EVO, Le Mans Ultimate, rFactor 2, Automobilista 2, and a month
+of iRacing.** Starts **after 0.6.0** (the voice engineer); nothing here goes
+into 0.5.9.
+
+The launcher stays Assetto Corsa's. Every game below is the engineer's: the
+core reads it, RG Pro Engineer and the terminal show it, the in-game overlay
+draws over it where it can.
+
+## The rule that does not change
+
+`docs/plan-acc.md` is the template, and its two lessons are the whole method:
+
+- **Pin the layout to a recording, never to a header.** Each game is driven
+  for a stint with `tools/record-session.sh` (or its equivalent for a game
+  that does not publish three fixed pages), and the tests assert against
+  those bytes. A header file from the internet is where to start reading,
+  not what to trust.
+- **"Not measured" is not "measured as zero".** Every capability a game does
+  not publish is `false`, and every verdict that rests on it is withheld and
+  said to be withheld — on the screen, on the site's `/games/` table, and in
+  `capability_matrix`. ACC's thresholds are still Assetto Corsa's (§10 of
+  `plan-acc.md`); no new game is "done" while that is true of it.
+
+Per game, the work is the same five steps: **capture → reader and
+discriminator → capabilities → thresholds against a stint → the site's
+table**. Reading is days; making the advice as good as on AC is weeks.
+
+## The order
+
+| # | Game | How it publishes (to be confirmed by a capture) | Why here | Size |
+|---|---|---|---|---|
+| 1 | **Assetto Corsa EVO** | Shared memory from Kunos, expected to be close to ACC's | Same family, same audience as the launcher; the reader is the nearest to what exists. The registry entry says to wait for a released build — check what the current build publishes first | M |
+| 2 | **Le Mans Ultimate + rFactor 2** | rFactor 2's shared-memory map (the rF2 plugin's format); LMU uses the same engine — whether it needs the plugin or publishes natively is to be confirmed | **One reader, two games.** LMU is where endurance leagues are now | M–L |
+| 3 | **iRacing** | The official SDK: one memory-mapped file with a header, variable descriptors and a YAML session string — not fixed pages | The largest paying audience, and the crowded one (Garage 61, VRS, Track Titan, Delta). It will find the wrong assumptions in the boundary, as `roadmap.md` §6 warned. The month's subscription is for the recordings — plan the drives before it runs out. Whether it runs under Proton on the owner's machine is to be checked first | L |
+| 4 | **Automobilista 2** | Shared memory in Project CARS 2's format, switched on in the game's options | A live community with few analysis tools; Crew Chief reads it. Not in the registry yet — add a `Planned` entry with what it needs | M |
+
+After these the engineer reads six games — AC, ACC, EVO, LMU, rF2, iRacing —
+seven with AMS2. That is the level people expect of a serious tool; more can
+wait until these are as good as AC.
+
+## Per game: what to do
+
+### 1. Assetto Corsa EVO
+
+- **First:** start the game, see which mappings appear (`bridge_probe` lists
+  them under Linux), and record a stint. Decide from the bytes whether it is
+  ACC's layout, AC's, or its own.
+- **Discriminator:** it may share page names with AC and ACC; refuse a page
+  whose version or size is another game's, as AC and ACC already do.
+- **Linux:** the `wineshm` bridge in EVO's own prefix (its own appid), started
+  before the game, chosen as `config.game` on the launcher like ACC.
+- **Done when:** every screen shows a real number or says EVO does not
+  publish it; no advice rests on something EVO does not measure; the overlay
+  draws over it.
+
+### 2. Le Mans Ultimate and rFactor 2
+
+- **First:** in each game, find whether the shared-memory plugin has to be
+  installed (`Plugins/` and `CustomPluginVariables.JSON`) or the data is
+  there already. If a plugin is needed, the program says so and offers to put
+  it in place — never silently.
+- **One reader:** the same structs for both, the game told apart by its
+  process and appid. Hybrid deployment, energy and tyre data are LMU's
+  additions to check against a capture.
+- **Classes:** LMU's Hypercar, LMP2, GTE/LMGT3 need their own tyre and brake
+  windows — the per-class tables in the core grow, they are not copied.
+- **Done when:** as for EVO, for both games, with one recording each.
+
+### 3. iRacing
+
+- **First:** check that iRacing and its anti-cheat run under Proton on this
+  machine; if not, the work is Windows-only and is tested there.
+- **Reader:** the header, then the variable list by name and type (offsets
+  are not fixed — they come from the descriptors), then the session YAML for
+  the track, car and session. Its own `.ibt` files can be read for laps after
+  the fact.
+- **Setups:** stay unread (the registry says why); the engineer advises in
+  words, without writing a setup.
+- **Recordings:** the subscription is a month. Record early: a practice stint
+  in a road car and in a GT3 or LMP, on two circuits.
+- **Done when:** as above, plus a test that a renamed or missing variable is
+  "not measured", not zero.
+
+### 4. Automobilista 2
+
+- **First:** switch shared memory to "Project CARS 2" in the game's options
+  and record; the program tells the driver to switch it on when it finds the
+  game running with nothing published.
+- **Registry:** a new `Planned` entry, then a backend.
+- **Done when:** as above.
+
+## What is needed from the owner
+
+- Each game installed and driven: a stint per game for the recordings, on
+  the circuits and cars the plan names.
+- The iRacing month timed so that the recordings happen inside it.
+- A yes before any of this is announced: the site's `/games/` table and the
+  listings say "planned" until a game is done by the rule above.

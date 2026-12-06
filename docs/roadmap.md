@@ -387,6 +387,10 @@ measurement ACC does not make.
 
 ---
 
+**December 2026:** the next games have an order and a plan of their own —
+`docs/plan-more-sims.md` (AC EVO, then LMU and rFactor 2 as one reader, then
+iRacing, then Automobilista 2), after 0.6.0.
+
 ## 7. ACC: setups — after 6, or never
 
 ACC setups are JSON under
