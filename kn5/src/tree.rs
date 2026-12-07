@@ -140,11 +140,11 @@ impl Node {
             return None;
         }
         let mut m = IDENTITY;
-        let mut words = self.body.chunks_exact(4);
+        let mut words = self.body.as_chunks::<4>().0.iter();
         for row in &mut m {
             for cell in row.iter_mut() {
                 let word = words.next()?;
-                *cell = f32::from_le_bytes(word.try_into().ok()?);
+                *cell = f32::from_le_bytes(*word);
             }
         }
         Some(m)
@@ -173,8 +173,10 @@ impl Node {
         let index_count = reader.u32()? as usize;
         let raw = reader.bytes(index_count.saturating_mul(2))?;
         let indices = raw
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         Ok(Some((count, indices)))
     }
@@ -400,14 +402,18 @@ fn parse_mesh(reader: &mut Reader<'_>, kind: u32, name: &str, parent: &Matrix) -
     let index_count = reader.u32()? as usize;
     let raw = reader.bytes(index_count.saturating_mul(2))?;
     let read: Vec<u16> = raw
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     // **Whole triangles or none.** A triangle naming a vertex that is not
     // there is left out whole; dropping one index shifts every triangle
     // after it by a corner.
     let indices = read
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|tri| tri.iter().all(|i| (*i as usize) < vertices.len()))
         .flatten()
         .copied()
@@ -471,7 +477,7 @@ fn direction(m: &Matrix, n: [f32; 3]) -> [f32; 3] {
 /// nothing to go by (no area in u and v) any square direction will do.
 fn tangents(mesh: &Mesh) -> Vec<[f32; 3]> {
     let mut sums = vec![[0.0f32; 3]; mesh.vertices.len()];
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let [Some(a), Some(b), Some(c)] =
             [0, 1, 2].map(|k| tri.get(k).and_then(|i| mesh.vertices.get(usize::from(*i))))
         else {
