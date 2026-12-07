@@ -113,10 +113,27 @@ rFactor 2 moved ahead of EVO by the owner's choice: it goes into **0.5.9**.
   header says; and **with the AI driving, every tyre temperature and
   pressure is zero** — the reader then calls the session off and withdraws
   the tread temperatures.
+- **Since, for 0.5.9:** the terminal and RG Pro Engineer both offer it;
+  what it does not publish is said, not zeroed (`aids`, `lap_delta`); force
+  feedback from the plugin's own page; the map from the layout's AIW and
+  GDB, unpacked with the game's own `ModMgr.exe` on a background thread
+  (path, road width, pit lane, DRS); the bridge judged for the chosen game
+  (`status_for`); the plugin's four failure modes named on the waiting
+  screens, with a button in the window that puts the settings right; the
+  class the game names handed to `CarClass`.
+- **To check in the game before 0.5.9 ships** — none of it can be checked
+  without it:
+  1. RG Pro Engineer with rFactor 2 chosen, then the game: one bridge
+     starts, Mirrored (the plugin got there first), and the dashboard reads.
+  2. The map: the road's edges settle the right way round within a lap, the
+     DRS zones and the pit lane sit where they are on the track.
+  3. The terminal, the same session.
+  4. The waiting screen with the plugin switched off, and the button.
 - **Not yet:** a GT3 stint (the Corvette is what the owner had), the plugin
   installed by the program rather than by hand, the eight dent zones mapped
-  to damage, force feedback, setups, and thresholds of rFactor 2's own —
-  the advice is still Assetto Corsa's, as it is for ACC.
+  to damage, setups, encrypted layouts (no map; drawn from the car), and
+  thresholds of rFactor 2's own — the advice is per class now, from windows
+  measured on Assetto Corsa.
 
 ### 3. iRacing
 
