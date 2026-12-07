@@ -1,4 +1,4 @@
-# 🏎️ Pro Engineer — Assetto Corsa & Competizione Telemetry, Race Engineer & In-Game Overlay
+# 🏎️ Pro Engineer — Assetto Corsa, ACC & rFactor 2 Telemetry, Race Engineer & In-Game Overlay
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/Rgosh/ac-pro-engineer)](https://github.com/Rgosh/ac-pro-engineer/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue)](LICENSE)
@@ -8,32 +8,36 @@
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Release](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml/badge.svg)](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml)
 
-> ### 🆕 Assetto Corsa Competizione is supported, from v0.4.0
+> ### 🆕 rFactor 2 is supported — on `main` now, in the next release
 >
-> ACC's telemetry is read the same way Assetto Corsa's is — dashboard, tyres,
-> brakes, fuel, strategy and lap analysis all work on it, and the engineer
-> judges a GT3 against a GT3's numbers. Its layout was measured off a recorded
-> session rather than copied from a header file. Pick the game on the launcher:
-> `GAME: < … >`.
+> rFactor 2 is read through its shared-memory plugin: dashboard, tyres across
+> the tread, wear, brakes, ride height, sectors, track limits, strategy and lap
+> analysis all work on it, and the engineer judges the car by the class the
+> game names. The map is drawn from the circuit's own files — the AI's path,
+> the road's width, the pit lane and the DRS zones. The layout was pinned to
+> two recorded sessions rather than copied from a header file. Pick the game
+> on the launcher: `GAME: < … >`.
 >
-> Two things to know before downloading for it: **there is no in-game panel on
-> ACC** (it is a Custom Shaders Patch app, and CSP is an Assetto Corsa mod), and
-> **ACC publishes no tyre wear or tread temperatures**, so that advice stays
-> silent and brake pad life takes its place. [What each game
-> reports](#which-simulator-and-what-it-reports) is the table below.
+> One thing to do before it works: **install the rF2 Shared Memory Map
+> Plugin** — rFactor 2 publishes nothing without it. The program says what is
+> missing and can switch it on for you; [the rFactor 2
+> notes](#which-simulator-and-what-it-reports) are below.
+>
+> Assetto Corsa Competizione has been supported since v0.4.0.
 
 **Pro Engineer** is a free, open-source **Assetto Corsa telemetry app** and
 **virtual race engineer** for sim racing, and it reads **Assetto Corsa
-Competizione** too. It takes the game's shared memory directly, analyses tyre
+Competizione** and **rFactor 2** too. It takes the game's shared memory directly, analyses tyre
 temperatures and pressures, brake heat, fuel, lap deltas and driving style, and
 gives you spoken-plain engineering advice while you drive — in a fast terminal
 dashboard on your second screen **and**, on Assetto Corsa, in an **in-game
 overlay** built as a Custom Shaders Patch (CSP) Lua app.
 
-**Two simulators do not measure the same things**, and the program says which
+**Three simulators do not measure the same things**, and the program says which
 is which rather than filling the gaps in: ACC publishes no tyre wear and no
 temperatures across the tread, so the wear and camber advice go quiet on it and
-brake pad life takes their place. [What each game
+brake pad life takes their place; rFactor 2 publishes no driver aids and no
+delta of its own, so those read "not measured" rather than zero. [What each game
 reports](#which-simulator-and-what-it-reports) is a table below, and the
 launcher shows the same list for whichever game you pick.
 
@@ -41,12 +45,13 @@ It runs on **Windows** and on **Linux / Steam Deck under Proton**, costs about
 **0.1 % of one CPU core**, and touches nothing in your game folder except its own
 overlay app.
 
-> **Keywords:** Assetto Corsa telemetry, ACC telemetry, Assetto Corsa
+> **Keywords:** Assetto Corsa telemetry, ACC telemetry, rFactor 2 telemetry,
+> rF2 telemetry app, rF2 shared memory plugin, Assetto Corsa
 > Competizione telemetry app, AC telemetry app, sim racing telemetry software,
 > virtual race engineer, GT3 brake wear, tyre pressure calculator, cold pressure
 > calculator, fuel strategy calculator, stint planner, FFB clipping meter,
 > MoTeC CSV export, ghost lap comparison, Custom Shaders Patch app, CSP Lua
-> overlay, Assetto Corsa Linux, ACC Linux, Assetto Corsa Proton, Steam Deck sim
+> overlay, Assetto Corsa Linux, ACC Linux, rFactor 2 Linux, Assetto Corsa Proton, Steam Deck sim
 > racing, shared memory telemetry, ratatui TUI, Rust sim racing tools.
 
 ![Pro Engineer launcher, showing the Assetto Corsa install, CSP and bridge it found](screenshots/Launcher.png)
@@ -145,26 +150,35 @@ front ends draw, feature by feature, in [`docs/features/`](docs/features/README.
 ## Which simulator, and what it reports
 
 Pick the game on the launcher — `GAME: < … >`, on every platform. It is a
-choice rather than a guess, because both games publish their telemetry under
-*the same three names*, and on Linux the helper that carries it has to be
-started inside one game's Proton prefix before that game runs. There is nothing
+choice rather than a guess, because the two Kunos games publish their telemetry
+under *the same three names*, and on Linux the helper that carries it has to be
+started inside the chosen game's own Proton prefix. There is nothing
 to detect at the moment it matters, and a wrong guess is expensive: the helper
 in the wrong prefix, or a race engineer running the other game's thresholds.
 
-| What the game reports | Assetto Corsa | Competizione |
-|---|:---:|:---:|
-| Live telemetry — speed, revs, fuel, position | ✅ | ✅ |
-| Tyre pressures and temperature | ✅ | ✅ |
-| Tread temperatures — **the camber advice** | ✅ | ❌ |
-| Tyre wear | ✅ | ❌ |
-| Brake temperatures | ✅ | ✅ |
-| **Brake pad and disc wear** | ❌ | ✅ |
-| Track grip as a number | ✅ | ❌ |
-| Track limits — whether the lap counted | ❌ | ✅ |
-| Sector times | ✅ | ✅ |
-| Setups read from disk | ✅ | ❌ |
-| The in-game panel | ✅ | ❌ |
-| Track length in metres | ✅ | ❌ |
+| What the game reports | Assetto Corsa | Competizione | rFactor 2 |
+|---|:---:|:---:|:---:|
+| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ |
+| Tyre pressures and temperature | ✅ | ✅ | ✅ |
+| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ |
+| Tyre wear | ✅ | ❌ | ✅ |
+| Brake temperatures | ✅ | ✅ | ✅ |
+| **Brake pad and disc wear** | ❌ | ✅ | ❌ |
+| Ride height | ✅ | ❌ | ✅ |
+| Wind | ✅ | ❌ | ✅ |
+| Track grip as a number | ✅ | ❌ | ❌ |
+| Track limits — whether the lap counted | ❌ | ✅ | ✅ |
+| Sector times | ✅ | ✅ | ✅ |
+| TC, ABS and engine map | ✅ | ✅ | ❌ |
+| A live delta of the game's own¹ | ✅ | ✅ | ❌ |
+| Bodywork damage | ✅ | ✅ | ❌ |
+| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ✅ |
+| Setups read from disk | ✅ | ❌ | ❌ |
+| The in-game panel | ✅ | ❌ | ❌ |
+| Track length in metres | ✅ | ❌ | ✅ |
+
+¹ Where the game has none, the delta is measured against your own best lap of
+the session, and shows a dash until there is one.
 
 **A cross is a feature, not a gap.** A field a game does not publish reads as
 zero, and zero is a confident wrong answer — four tyres with no tread left, a
@@ -184,6 +198,28 @@ Two things are worth knowing before downloading for ACC:
   were chosen against Assetto Corsa's cars and have not yet been read against a
   GT3 stint. `docs/plan-acc.md` §10 is the list of what that still needs.
 
+And three about rFactor 2:
+
+- **It needs a plugin, and it is not ours.** rFactor 2 publishes nothing by
+  itself; its telemetry comes from TheIronWolf's [rF2 Shared Memory Map
+  Plugin](https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin/releases).
+  Put `rFactor2SharedMemoryMapPlugin64.dll` in the game's `Bin64/Plugins`. It
+  then has to be switched on in `UserData/player/CustomPluginVariables.JSON`
+  with `EnableDirectMemoryAccess` at 0 (at 1 the game crashes at startup),
+  and under Proton the stock TrackIR plugin switched off (it crashes the game
+  the same way). The program says which of these is wrong while it waits for
+  the game, and RG Pro Engineer can set all three with one button.
+- **The map comes from the game's own archives.** The first time you drive a
+  circuit, its layout files are taken out with the game's own `ModMgr.exe` and
+  kept, which takes a few seconds in the background. Encrypted paid circuits
+  cannot be opened; there the map is drawn from where you drive, as on any
+  track with no files.
+- **Checked under Proton, on Linux.** The layout was pinned to two recorded
+  sessions on the owner's machine (a Corvette at Monza). On Windows the same
+  pages are read directly; that has not been tried on a Windows machine yet.
+  The thresholds are per car class, measured on Assetto Corsa's cars, as they
+  are for ACC.
+
 Other simulators are entries in the registry with a sentence each about what
 stands in the way — see [For developers](docs/guide/developers.md#for-developers).
 
@@ -196,7 +232,7 @@ stands in the way — see [For developers](docs/guide/developers.md#for-develope
 1. Download the latest `ac_pro_engineer` from the
    [Releases page](https://github.com/Rgosh/ac-pro-engineer/releases).
 2. Unzip it anywhere and run `ac_pro_engineer.exe`.
-3. Start Assetto Corsa.
+3. Start the game.
 
 That is all. The application finds your Assetto Corsa install by itself, writes
 the in-game panel into `assettocorsa/assets/frontends/csp-panel/` on startup, and
@@ -212,7 +248,7 @@ start in a particular order.
 3. Run `./ac_pro_engineer` and press **START**. The bridge is launched inside the
    Proton prefix of the game you chose, and stopped when you come back to the
    launcher.
-4. Start Assetto Corsa.
+4. Start the game.
 
 **The bridge is not optional, and it is not only for the overlay.** This said the
 opposite for several releases, and it cost at least one person an evening. Under
@@ -231,6 +267,10 @@ to see what it says:
 protontricks-launch --appid 244210 wineshm.exe
 ```
 
+That is Assetto Corsa's prefix; Competizione's is 805550 and rFactor 2's
+365960, and rFactor 2's bridge also needs its nine pages named — let the
+application start that one.
+
 **protontricks must not be a Flatpak.** A Flatpak has a `/dev/shm` of its own, so
 a bridge inside one creates the pages in a tmpfs that exists only in that sandbox
 — the bridge reports success, and nothing outside can see a byte of it. Its
@@ -248,7 +288,8 @@ ls -l /dev/shm/acpmf_physics
 ```
 
 2048 bytes means the telemetry is reaching the Linux side. No file means the
-bridge is not.
+bridge is not. For rFactor 2 the file is `/dev/shm/$rFactor2SMMP_Telemetry$`,
+and it is 241680 bytes.
 
 If Assetto Corsa itself does not run properly under Proton yet, do
 [the prefix setup](docs/guide/linux.md#linux--steam-deck--proton) first — that is a separate problem
@@ -337,6 +378,10 @@ cannot be withdrawn. The AGPL applies from v0.3.7 onward.
 Wine shared memory and is used and extended here **under its own MIT licence**,
 which this project's change does not touch.
 
+rFactor 2's telemetry comes from TheIronWolf's [rF2 Shared Memory Map
+Plugin](https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin)
+(GPL-3.0), which you install yourself; it is not shipped with this program.
+
 Built with [ratatui](https://ratatui.rs), [tokio](https://tokio.rs) and
 [Custom Shaders Patch](https://acstuff.ru/patch/). Not affiliated with Kunos
-Simulazioni.
+Simulazioni or Studio 397.
