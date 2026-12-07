@@ -364,6 +364,8 @@ fn snapshot(info: &str, scoring: &str, telemetry: &str) -> Snapshot {
             .try_into()
             .expect("a whole scoring entry"),
         telemetry: decode_hex(telemetry).try_into().expect("a whole car"),
+        // Not in the recording; the page is read on its own.
+        force_feedback: 0.0,
     }
 }
 

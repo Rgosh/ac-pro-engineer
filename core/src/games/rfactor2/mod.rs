@@ -89,6 +89,12 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // Eight dent zones, not five figures, and which zone is where has not
     // been checked against a crash. See `reading::car_of`.
     damage: false,
+    // No aid levels, no aid activity and no engine map in the plugin's
+    // telemetry.
+    aids: false,
+    // The plugin has no delta; the front ends measure one against the best
+    // lap they recorded.
+    lap_delta: false,
 };
 
 /// A connection to a running rFactor 2.

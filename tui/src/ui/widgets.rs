@@ -280,10 +280,26 @@ pub fn render_telemetry_bar_vertical(f: &mut Frame<'_>, area: Rect, app: &AppSta
         let delta_block = Block::default()
             .title("DELTA".tr_lang(lang).to_string())
             .borders(Borders::ALL);
-        let delta_widget = Paragraph::new(format!("{}{:.3}", delta_sign, delta))
+        // Measured either by the game or here, against the best lap this
+        // session recorded. rFactor 2 measures none, and before it has a best
+        // lap "+0.000" would be a reading nobody took.
+        let measured = app
+            .reading
+            .as_ref()
+            .is_none_or(|reading| reading.capabilities.lap_delta)
+            || (app.config.show_ghost_delta && app.analyzer.best_lap_index.is_some());
+        let (delta_text, delta_colour) = if measured {
+            (
+                format!("{}{:.3}", delta_sign, delta),
+                get_delta_color(delta),
+            )
+        } else {
+            ("—".to_string(), Color::DarkGray)
+        };
+        let delta_widget = Paragraph::new(delta_text)
             .style(
                 Style::default()
-                    .fg(get_delta_color(delta))
+                    .fg(delta_colour)
                     .add_modifier(Modifier::BOLD),
             )
             .alignment(Alignment::Center)

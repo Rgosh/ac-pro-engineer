@@ -103,6 +103,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // them now. A session with damage switched off publishes five zeros,
     // which the flag is what distinguishes from an undamaged car.
     damage: true,
+    // The levels on the graphics page, the activity on the physics page.
+    aids: true,
+    // `iDeltaLapTime` on the graphics page.
+    lap_delta: true,
 };
 
 /// A connection to a running Assetto Corsa Competizione.

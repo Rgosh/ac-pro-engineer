@@ -28,6 +28,9 @@ pub struct Snapshot {
     pub info: [u8; info::SIZE],
     pub scoring: [u8; sv::SIZE],
     pub telemetry: [u8; vt::SIZE],
+    /// The force-feedback page's one value: what the game is sending the
+    /// wheel, −1..1. Zero where the page could not be opened.
+    pub force_feedback: f64,
 }
 
 impl Default for Snapshot {
@@ -36,6 +39,7 @@ impl Default for Snapshot {
             info: [0; info::SIZE],
             scoring: [0; sv::SIZE],
             telemetry: [0; vt::SIZE],
+            force_feedback: 0.0,
         }
     }
 }
@@ -225,8 +229,13 @@ fn car_of(s: &Snapshot) -> Car {
             .count() as i32,
         local_velocity_ms: [velocity[0] as f32, velocity[1] as f32, forwards as f32],
 
+        // No delta of its own: `lap_delta: false`, and the front ends measure
+        // one against the best lap they recorded.
         reference_delta_s: 0.0,
-        force_feedback: 0.0,
+        // Signed, as the torque is; the program's meter is a magnitude. The
+        // game clamps it at one, so "clipping" here reads as a full meter
+        // rather than as the overshoot Assetto Corsa reports.
+        force_feedback: s.force_feedback.abs() as f32,
         pit_limiter: t[vt::SPEED_LIMITER] != 0,
     }
 }

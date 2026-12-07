@@ -871,7 +871,9 @@ impl Engineer {
 
         self.stats.current_delta = car.reference_delta_s;
 
-        if session.best_lap_ms > 0 {
+        // Best plus the game's delta is a prediction only where the game
+        // measures one; elsewhere it is the best lap again, every lap.
+        if session.best_lap_ms > 0 && self.capabilities.lap_delta {
             self.stats.predicted_lap_time =
                 (session.best_lap_ms as f32 / 1000.0) + car.reference_delta_s;
         } else if session.last_lap_ms > 0 {

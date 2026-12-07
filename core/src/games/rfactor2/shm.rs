@@ -25,6 +25,7 @@ static SHM_MEM_DIR: &str = "/dev/shm/";
 
 const TELEMETRY_BYTES: usize = layout::pages::TELEMETRY.1;
 const SCORING_BYTES: usize = layout::pages::SCORING.1;
+const FORCE_FEEDBACK_BYTES: usize = layout::pages::FORCE_FEEDBACK.1;
 
 /// How many times a torn copy is taken again before it is used anyway.
 const TEAR_RETRIES: usize = 4;
@@ -93,6 +94,9 @@ pub fn car_telemetry(page: &[u8], id: i32) -> Option<[u8; vehicle::SIZE]> {
 pub struct Memory {
     telemetry_mem: SharedMemory<[u8; TELEMETRY_BYTES]>,
     scoring_mem: SharedMemory<[u8; SCORING_BYTES]>,
+    /// Optional: the wheel's force is worth showing and not worth refusing
+    /// a connection over.
+    force_feedback_mem: Option<SharedMemory<[u8; FORCE_FEEDBACK_BYTES]>>,
     snapshot: Snapshot,
     recheck: crate::memory::Recheck,
 }
@@ -103,6 +107,7 @@ impl Memory {
         let memory = Self {
             telemetry_mem: SharedMemory::connect(&page(layout::pages::TELEMETRY))?,
             scoring_mem: SharedMemory::connect(&page(layout::pages::SCORING))?,
+            force_feedback_mem: SharedMemory::connect(&page(layout::pages::FORCE_FEEDBACK)).ok(),
             snapshot: Snapshot::default(),
             recheck: crate::memory::Recheck::default(),
         };
@@ -136,10 +141,24 @@ impl Memory {
             .ok_or("rFactor 2 lists no car as the player's")?;
         let telemetry = stable(self.telemetry_mem.bytes(), |page| car_telemetry(page, id))
             .ok_or("rFactor 2 publishes no telemetry for the player's car")?;
+        // One double after the version block, written at the wheel's rate,
+        // and checked the same way as the large pages.
+        let force_feedback = self
+            .force_feedback_mem
+            .as_ref()
+            .and_then(|page| {
+                stable(page.bytes(), |bytes| {
+                    let at = layout::VERSION_BLOCK;
+                    Some(f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+                })
+            })
+            .filter(|value| value.is_finite())
+            .unwrap_or_default();
         self.snapshot = Snapshot {
             info,
             scoring,
             telemetry,
+            force_feedback,
         };
         Ok(())
     }

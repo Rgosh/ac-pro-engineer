@@ -34,6 +34,9 @@ const ROWS: &[Row] = &[
     ("track limits", |c| c.lap_validity),
     ("sector times", |c| c.sectors),
     ("setups on disk", |c| c.setups),
+    ("damage", |c| c.damage),
+    ("TC, ABS and engine map", |c| c.aids),
+    ("live delta", |c| c.lap_delta),
     ("in-game panel", |c| c.in_game_panel),
 ];
 

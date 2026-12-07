@@ -114,6 +114,24 @@ pub struct Capabilities {
     /// car. The flag is what tells "nothing has happened" apart from "nothing
     /// is being recorded".
     pub damage: bool,
+    /// The driver aids are published: traction control and ABS — the level
+    /// set and how hard each is working — and the engine map.
+    ///
+    /// Both Kunos games publish them; rFactor 2's plugin carries none of
+    /// them, and a dashboard reading `TC level 0` there says the aid is off
+    /// on a car where nobody asked. Defaulted on the wire, so a reading from
+    /// a build before this flag existed is "not measured", not a failure to
+    /// parse.
+    #[serde(default)]
+    pub aids: bool,
+    /// The game measures a live delta to a reference lap of its own.
+    ///
+    /// Both Kunos games do; rFactor 2 does not, and its zero read as "dead
+    /// level with your best" on every corner of every lap. Without it a front
+    /// end measures the delta itself against the best lap it recorded, or
+    /// shows none.
+    #[serde(default)]
+    pub lap_delta: bool,
 }
 
 impl Capabilities {
@@ -136,6 +154,8 @@ impl Capabilities {
             ride_height: true,
             in_game_panel: true,
             damage: true,
+            aids: true,
+            lap_delta: true,
         }
     }
 }

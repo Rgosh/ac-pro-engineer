@@ -259,13 +259,27 @@ fn render_central_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     let tc_enabled_phys = phys.tc > 0.0;
     let abs_enabled_phys = phys.abs > 0.0;
 
-    render_status_tile(f, row1[0], "TC", tc_level, tc_enabled_phys, tc_active);
-    render_status_tile(f, row1[1], "ABS", abs_level, abs_enabled_phys, abs_active);
-
-    if tc_cut > 0 {
-        render_simple_tile(f, row2[0], "TC CUT", format!("{}", tc_cut), Color::Cyan);
+    // **A dash rather than OFF where the game does not say.** rFactor 2
+    // publishes no aids and no engine map, and "TC OFF, MAP 0" on a car with
+    // traction control switched on is a reading nobody took.
+    let aids = app
+        .reading
+        .as_ref()
+        .map(|reading| reading.capabilities)
+        .unwrap_or_else(ac_core::games::Capabilities::all)
+        .aids;
+    if aids {
+        render_status_tile(f, row1[0], "TC", tc_level, tc_enabled_phys, tc_active);
+        render_status_tile(f, row1[1], "ABS", abs_level, abs_enabled_phys, abs_active);
+        if tc_cut > 0 {
+            render_simple_tile(f, row2[0], "TC CUT", format!("{}", tc_cut), Color::Cyan);
+        } else {
+            render_simple_tile(f, row2[0], "MAP", format!("{}", map_level), Color::Magenta);
+        }
     } else {
-        render_simple_tile(f, row2[0], "MAP", format!("{}", map_level), Color::Magenta);
+        render_simple_tile(f, row1[0], "TC", "—".to_string(), Color::DarkGray);
+        render_simple_tile(f, row1[1], "ABS", "—".to_string(), Color::DarkGray);
+        render_simple_tile(f, row2[0], "MAP", "—".to_string(), Color::DarkGray);
     }
 
     render_simple_tile(f, row2[1], "BIAS", format!("{:.1}%", bias), Color::Cyan);
