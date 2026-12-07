@@ -219,7 +219,17 @@ pub struct Player {
 
 impl Player {
     /// Start the speaking thread with a voice built into the program.
+    ///
+    /// **Not from a test.** The terminal's tests tick a whole `AppState`, and
+    /// that loads the driver's own configuration — where the voice is on by
+    /// default — so every `cargo test` read lines out of the developer's
+    /// headphones. A test binary is the one place this program runs from
+    /// `target/<profile>/deps/`, which is what is checked: no environment
+    /// variable to forget, and no effect on a build run any other way.
     pub fn start(sound: Sound) -> Result<Player> {
+        if running_as_a_test() {
+            anyhow::bail!("the radio is silent under the test harness");
+        }
         let (orders, inbox) = channel();
         thread::Builder::new()
             .name("radio".to_string())
@@ -237,6 +247,14 @@ impl Player {
     pub fn set(&self, sound: Sound) {
         let _ = self.orders.send(Order::Sound(sound));
     }
+}
+
+/// Whether this process is a test binary: Cargo builds those into `deps`.
+fn running_as_a_test() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent()?.file_name().map(|dir| dir == "deps"))
+        .unwrap_or(false)
 }
 
 fn speak(inbox: Receiver<Order>, mut sound: Sound) {
@@ -330,7 +348,16 @@ fn on_path(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
     #![allow(clippy::unwrap_used)]
+
+    /// This file's own tests are a test binary, so the radio refuses to
+    /// start — which is the whole point: nothing here may reach a speaker.
+    #[test]
+    fn a_test_never_reaches_the_speakers() {
+        assert!(super::running_as_a_test());
+        assert!(super::Player::start(super::Sound::default()).is_err());
+    }
 
     use super::*;
 
