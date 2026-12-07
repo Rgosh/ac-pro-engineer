@@ -13,6 +13,37 @@ use ac_core::games::Source;
 use ac_core::games::rfactor2::RFactor2;
 
 fn main() {
+    // `rfactor2_probe track "RaceRfactor Monza 2014"`: what the track's own
+    // files give the map, extracted on the first run and cached after.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("track") {
+        let name = args
+            .get(2)
+            .map(String::as_str)
+            .unwrap_or("RaceRfactor Monza 2014");
+        let started = std::time::Instant::now();
+        let data = ac_core::games::registry::track_data("rfactor2", name, "");
+        println!(
+            "{name}: {} points of the AI's path, {} DRS zones, from {:?}, in {:.1?}",
+            data.ai_line.len(),
+            data.drs.len(),
+            data.source,
+            started.elapsed()
+        );
+        if let (Some(first), Some(last)) = (data.ai_line.first(), data.ai_line.last()) {
+            println!(
+                "  from {:.0} m at ({:.0}, {:.0}) to {:.0} m",
+                first.metres, first.x, first.z, last.metres
+            );
+        }
+        for zone in &data.drs {
+            println!(
+                "  DRS {:.3} → {:.3} (detection {:.3})",
+                zone.start, zone.end, zone.detection
+            );
+        }
+        return;
+    }
     let mut game = match RFactor2::connect() {
         Ok(game) => game,
         Err(why) => {

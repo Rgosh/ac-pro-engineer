@@ -22,6 +22,7 @@
 pub mod layout;
 pub mod reading;
 pub mod shm;
+pub mod track;
 
 use crate::games::{Capabilities, GameId, Reading, Source};
 

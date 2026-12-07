@@ -304,8 +304,15 @@ pub fn chosen(id: &str) -> &'static Game {
 /// It reaches for the disk, so it belongs off whatever thread is drawing, and
 /// it is worth calling only when the track changes.
 pub fn track_data(id: &str, track: &str, config: &str) -> crate::track::TrackData {
-    // Only Assetto Corsa keeps any of this, and the id is the registry's own
-    // rather than a string written here.
+    // rFactor 2 keeps the AI's path and the DRS zones inside its archives,
+    // which its own extractor opens; see `rfactor2::track`.
+    if by_id(id).map(|game| game.id) == Some(super::rfactor2::GAME_ID) {
+        return crate::steam::install_dir(super::rfactor2::track::INSTALL_DIR)
+            .map(|install| super::rfactor2::track::read(&install, track))
+            .unwrap_or_default();
+    }
+    // Otherwise only Assetto Corsa keeps any of this, and the id is the
+    // registry's own rather than a string written here.
     if by_id(id).map(|game| game.id) != Some(super::assetto_corsa::GAME_ID) {
         return crate::track::TrackData::default();
     }
