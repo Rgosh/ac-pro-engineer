@@ -13,11 +13,19 @@ fn render_waiting_panel(f: &mut Frame<'_>, area: Rect, app: &AppState, title: &s
     // The game by name, out of the registry — whichever one the driver chose.
     // These two lines said "Assetto Corsa" whatever was selected, so somebody
     // waiting for Competizione was told to start a different game.
-    let message = if app.is_game_running {
+    let mut message = if app.is_game_running {
         tr_fmt("Waiting for telemetry from {0}...", is_ru, &[app.game.name])
     } else {
         tr_fmt("{0} is not running", is_ru, &[app.game.name])
     };
+    // rFactor 2 publishes nothing without its plugin, and with the plugin off
+    // a running game looks exactly like one sitting in its menus.
+    if app.game.id == ac_core::games::rfactor2::GAME_ID {
+        for problem in ac_core::games::rfactor2::plugin::problems_here() {
+            message.push_str("\n\n");
+            message.push_str(problem.describe().tr(is_ru));
+        }
+    }
 
     let block = Block::default()
         .title(format!(" {} ", title))

@@ -171,6 +171,8 @@ pub mod scoring_vehicle {
     pub const CONTROL: usize = 197;
     pub const IN_PITS: usize = 198;
     pub const PLACE: usize = 199;
+    /// 32 characters: `GT3`, `GTE`, `LMP2`, or whatever the mod calls it.
+    pub const VEHICLE_CLASS: usize = 200;
     /// 0 the lap does not count, 1 it counts but not its time, 2 both.
     pub const COUNT_LAP_FLAG: usize = 506;
 }

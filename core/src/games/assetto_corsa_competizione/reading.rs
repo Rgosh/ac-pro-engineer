@@ -191,6 +191,8 @@ impl From<&AccStatic> for Fixed {
             // track length", so everything that would report metres says so
             // rather than inventing one.
             track_length_m: s.track_spline_length,
+            // Not published; the car's name says it, and `CarClass` reads it.
+            car_class: String::new(),
         }
     }
 }

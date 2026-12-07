@@ -16,13 +16,26 @@ fn main() {
     // `rfactor2_probe track "RaceRfactor Monza 2014"`: what the track's own
     // files give the map, extracted on the first run and cached after.
     let args: Vec<String> = std::env::args().collect();
+    let problems = ac_core::games::rfactor2::plugin::problems_here();
+    if problems.is_empty() {
+        println!("plugin: installed and set up");
+    }
+    for problem in problems {
+        println!("plugin: {}", problem.describe());
+    }
     if args.get(1).map(String::as_str) == Some("track") {
         let name = args
             .get(2)
             .map(String::as_str)
             .unwrap_or("RaceRfactor Monza 2014");
         let started = std::time::Instant::now();
-        let data = ac_core::games::registry::track_data("rfactor2", name, "");
+        let mut data = ac_core::games::registry::track_data("rfactor2", name, "");
+        // The first visit unpacks on a thread of its own; ask again until it
+        // is done, as a front end does.
+        while data.is_empty() && ac_core::games::rfactor2::track::still_unpacking() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            data = ac_core::games::registry::track_data("rfactor2", name, "");
+        }
         println!(
             "{name}: {} points of the AI's path, {} DRS zones, from {:?}, in {:.1?}",
             data.ai_line.len(),

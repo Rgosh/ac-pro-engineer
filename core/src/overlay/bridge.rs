@@ -174,11 +174,18 @@ impl BridgeInfo {
     /// three mean "a bridge that cannot serve this application", which is what
     /// the caller is asking about.
     pub fn parse(text: &str) -> Option<Self> {
+        Self::parse_serving(text, super::frame::OVERLAY_MMF_NAME)
+    }
+
+    /// The same, for a bridge judged by another of its blocks.
+    ///
+    /// A bridge for rFactor 2 serves no overlay page — the in-game panel is
+    /// Assetto Corsa's — so the block that says whether it can serve this
+    /// program is the plugin's telemetry section, and its size is what decides
+    /// whether the plugin opened it.
+    pub fn parse_serving(text: &str, block: &str) -> Option<Self> {
         let note = wineshm::Note::parse(text)?;
-        let (page, _) = note
-            .pages
-            .iter()
-            .find(|(page, _)| page.name == super::frame::OVERLAY_MMF_NAME)?;
+        let (page, _) = note.pages.iter().find(|(page, _)| page.name == block)?;
         Some(Self {
             protocol: note.format,
             version: note.version,
@@ -534,9 +541,24 @@ fn ac_pages_present() -> bool {
 /// Split from [`status`] so it can be tested without a bridge, a Wine prefix or
 /// a `/dev/shm` to write into.
 pub fn judge(info: BridgeInfo, expected_version: &str) -> BridgeStatus {
+    judge_against(
+        info,
+        OVERLAY_MMF_NAME,
+        size_of::<OverlayFrame>(),
+        expected_version,
+    )
+}
+
+/// [`judge`], against whichever block the game this bridge was started for
+/// is judged by.
+fn judge_against(
+    info: BridgeInfo,
+    block: &str,
+    expected_bytes: usize,
+    expected_version: &str,
+) -> BridgeStatus {
     // Size first. It is the only mismatch that presents as nothing happening
     // at all, so it is the one worth naming before the others.
-    let expected_bytes = size_of::<OverlayFrame>();
     if info.frame_bytes < expected_bytes {
         let complaint = Complaint::FrameBytes {
             found: info.frame_bytes,
@@ -559,10 +581,10 @@ pub fn judge(info: BridgeInfo, expected_version: &str) -> BridgeStatus {
         };
     }
 
-    if info.mmf != OVERLAY_MMF_NAME {
+    if info.mmf != block {
         let complaint = Complaint::MappingName {
             found: info.mmf.clone(),
-            expected: OVERLAY_MMF_NAME.to_string(),
+            expected: block.to_string(),
         };
         return BridgeStatus::Incompatible {
             info: Box::new(info),
@@ -626,6 +648,77 @@ pub fn status(expected_version: &str) -> BridgeStatus {
 /// On Windows the application creates the named mapping itself.
 #[cfg(target_os = "windows")]
 pub fn status(_expected_version: &str) -> BridgeStatus {
+    BridgeStatus::NotRequired
+}
+
+/// [`status`], for the game with this Steam appid.
+///
+/// **Not the same question for every game.** [`status`] judges a bridge by
+/// the overlay page, because for Assetto Corsa that is the block that fails
+/// silently. A bridge for rFactor 2 serves no overlay page at all, so
+/// [`status`] reads its note as one that cannot be parsed — and the window,
+/// which starts a bridge whenever the one it sees is not current, started a
+/// second one beside it. For rFactor 2 the block is the plugin's telemetry
+/// section, at the plugin's size.
+#[cfg(not(target_os = "windows"))]
+pub fn status_for(app_id: u32, expected_version: &str) -> BridgeStatus {
+    let pages = pages_for(app_id);
+    if pages.iter().any(|page| page.name == OVERLAY_MMF_NAME) {
+        return status(expected_version);
+    }
+    let Some(block) = pages.first() else {
+        return status(expected_version);
+    };
+    let path = info_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return BridgeStatus::NotRunning;
+        }
+        Err(error) => return BridgeStatus::Unreadable(error.to_string()),
+    };
+    let store = wineshm::Store::at(SHM_DIR);
+    let gone = wineshm::reader::pulse(&store).is_some_and(|pulse| !pulse.is_worth_reading());
+    match judge_note(&text, &block.name, block.bytes, expected_version) {
+        BridgeStatus::Current(info) | BridgeStatus::Behind { info, .. } if gone => {
+            BridgeStatus::Abandoned(info)
+        }
+        verdict => verdict,
+    }
+}
+
+/// A bridge's note, judged by one block — [`status_for`] without the disk.
+#[cfg(not(target_os = "windows"))]
+fn judge_note(text: &str, block: &str, bytes: usize, expected_version: &str) -> BridgeStatus {
+    if let Some(info) = BridgeInfo::parse_serving(text, block) {
+        return judge_against(info, block, bytes, expected_version);
+    }
+    let Some(note) = wineshm::Note::parse(text) else {
+        return BridgeStatus::Unreadable(format!(
+            "{} is not a bridge's note",
+            info_path().display()
+        ));
+    };
+    // A note, but from a bridge serving some other game's pages — one
+    // started for Assetto Corsa, say. Not this game's bridge.
+    BridgeStatus::Incompatible {
+        info: Box::new(BridgeInfo {
+            protocol: note.format,
+            version: note.version,
+            frame_bytes: 0,
+            mmf: String::new(),
+            pid: note.pid,
+        }),
+        complaint: Complaint::MappingName {
+            found: "another game's pages".to_string(),
+            expected: block.to_string(),
+        },
+    }
+}
+
+/// On Windows the game's own mappings are read directly, for every game.
+#[cfg(target_os = "windows")]
+pub fn status_for(_app_id: u32, _expected_version: &str) -> BridgeStatus {
     BridgeStatus::NotRequired
 }
 
@@ -1108,6 +1201,57 @@ mod tests {
                 .collect(),
         }
         .render()
+    }
+
+    /// A bridge for rFactor 2 is judged by the plugin's telemetry section,
+    /// not by an overlay page it does not serve — read as unparseable, it
+    /// had the window start a second bridge beside it.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn an_rfactor_2_bridge_is_judged_by_the_plugins_block() {
+        let app_id = crate::games::rfactor2::APP_ID;
+        let note = |pages: Vec<wineshm::Page>| {
+            wineshm::Note {
+                version: BRIDGE_VERSION.to_string(),
+                format: BRIDGE_PROTOCOL,
+                pid: 1234,
+                pages: pages
+                    .into_iter()
+                    .map(|page| (page, wineshm::Mode::Owned))
+                    .collect(),
+            }
+            .render()
+        };
+        let (name, bytes) = crate::games::rfactor2::layout::pages::TELEMETRY;
+
+        let rf2 = note(pages_for(app_id));
+        assert!(BridgeInfo::parse(&rf2).is_none(), "no overlay page in it");
+        assert!(matches!(
+            judge_note(&rf2, name, bytes, BRIDGE_VERSION),
+            BridgeStatus::Current(_)
+        ));
+
+        // Eight bytes short: the plugin would not have opened it.
+        let short = note(vec![wineshm::Page {
+            name: name.to_string(),
+            bytes: bytes - 8,
+        }]);
+        assert!(matches!(
+            judge_note(&short, name, bytes, BRIDGE_VERSION),
+            BridgeStatus::Incompatible {
+                complaint: Complaint::FrameBytes { .. },
+                ..
+            }
+        ));
+
+        // Assetto Corsa's bridge is not rFactor 2's.
+        assert!(matches!(
+            judge_note(&a_real_note(), name, bytes, BRIDGE_VERSION),
+            BridgeStatus::Incompatible {
+                complaint: Complaint::MappingName { .. },
+                ..
+            }
+        ));
     }
 
     #[test]

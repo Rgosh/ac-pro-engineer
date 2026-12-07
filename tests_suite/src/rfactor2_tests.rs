@@ -395,6 +395,22 @@ fn the_car_the_circuit_and_the_driver_are_named() {
     assert_eq!(r.session.compound.as_str(), "P2 - Rain");
 }
 
+/// The class as the game names it: whatever the car's author wrote, which
+/// for a pace car is its own name, and for a GT3 is `GT3`. A GT3 tag makes a
+/// GT3 of a car whose name says nothing.
+#[test]
+fn the_class_is_the_games_own() {
+    assert_eq!(flying().fixed.car_class, "Corvette C6 Pace Car");
+    assert_eq!(
+        ac_core::games::CarClass::identify("Callaway C7", &["GT3".to_string()]),
+        ac_core::games::CarClass::Gt3
+    );
+    assert_eq!(
+        ac_core::games::CarClass::identify("Toyota GR010", &["Hypercar".to_string()]),
+        ac_core::games::CarClass::Prototype
+    );
+}
+
 /// Braking into a chicane: third gear, the brake on, the throttle off, and
 /// the deceleration negative the way the analyser counts peak braking.
 #[test]

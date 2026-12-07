@@ -354,6 +354,54 @@ fn extract(mod_mgr: &Path, archive: &Path, into: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// The folders being unpacked right now, by the thread [`read`] started.
+static UNPACKING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a track's files are still being taken out of its archives — the
+/// answer to "is this track's map coming, or is there none".
+pub fn still_unpacking() -> bool {
+    !UNPACKING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty()
+}
+
+/// Unpack a folder on a thread of its own, once.
+///
+/// **Not on the caller's thread.** The first visit to a layout runs the
+/// extractor a few times under Proton — 13.6 s at Monza — and the caller is
+/// the thread that reads the game; telemetry stood still for all of it. The
+/// map arrives when this finishes and the caller asks again.
+fn unpack_in_background(mod_mgr: PathBuf, version: PathBuf, into: PathBuf) {
+    {
+        let mut busy = UNPACKING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if busy.contains(&into) {
+            return;
+        }
+        busy.push(into.clone());
+    }
+    let spawned = std::thread::Builder::new()
+        .name("rf2-unpack".to_string())
+        .spawn({
+            let into = into.clone();
+            move || {
+                unpack(&mod_mgr, &version, &into);
+                UNPACKING
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .retain(|folder| folder != &into);
+            }
+        });
+    if spawned.is_err() {
+        UNPACKING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|folder| folder != &into);
+    }
+}
+
 /// Take the layout files out of one version folder, unless that was done.
 fn unpack(mod_mgr: &Path, version: &Path, into: &Path) {
     if into.join(DONE).exists() || std::fs::create_dir_all(into).is_err() {
@@ -362,6 +410,7 @@ fn unpack(mod_mgr: &Path, version: &Path, into: &Path) {
     let Ok(entries) = std::fs::read_dir(version) else {
         return;
     };
+    let (mut tried, mut worked) = (0, 0);
     for archive in entries.flatten().map(|entry| entry.path()) {
         let is_mas = archive
             .extension()
@@ -372,9 +421,17 @@ fn unpack(mod_mgr: &Path, version: &Path, into: &Path) {
         if is_mas && small {
             let ok = extract(mod_mgr, &archive, into);
             debug!("rFactor 2: extracted from {} ({ok})", archive.display());
+            tried += 1;
+            worked += usize::from(ok);
         }
     }
-    let _ = std::fs::write(into.join(DONE), b"");
+    // **Marked done only if the extractor ran.** Every call failing is no
+    // Proton found, or no extractor that starts — not a track with no files —
+    // and marking it done would leave it without a map until somebody
+    // emptied the cache by hand.
+    if tried == 0 || worked > 0 {
+        let _ = std::fs::write(into.join(DONE), b"");
+    }
 }
 
 /// The files in `folder` with this extension, any case, sorted.
@@ -423,9 +480,9 @@ fn layout_in(folder: &Path, track: &str) -> Option<TrackData> {
 /// Everything rFactor 2's files say about the track the game reports as
 /// `track`, or an empty [`TrackData`] where they say nothing this can read.
 ///
-/// The first visit to a layout runs the game's extractor over its small
-/// archives — a few seconds under Proton — and every visit after reads the
-/// cache.
+/// The first visit to a layout starts the game's extractor over its small
+/// archives on a thread of its own and returns nothing yet; ask again while
+/// [`still_unpacking`] says so. Every visit after reads the cache.
 pub fn read(install: &Path, track: &str) -> TrackData {
     let mod_mgr = install.join("Bin64").join("ModMgr.exe");
     let locations = install.join("Installed").join("Locations");
@@ -452,8 +509,11 @@ pub fn read(install: &Path, track: &str) -> TrackData {
             continue;
         };
         let into = cache_root().join(folder).join(number);
-        if mod_mgr.exists() {
-            unpack(&mod_mgr, &version, &into);
+        if !into.join(DONE).exists() {
+            if mod_mgr.exists() {
+                unpack_in_background(mod_mgr.clone(), version.clone(), into);
+            }
+            continue;
         }
         if let Some(found) = layout_in(&into, track) {
             info!("rFactor 2: {track} read from {}", into.display());

@@ -341,6 +341,7 @@ fn fixed_of(s: &Snapshot) -> Fixed {
         max_rpm: f64_at(t, vt::ENGINE_MAX_RPM).round() as i32,
         max_fuel_litres: f64_at(t, vt::FUEL_CAPACITY) as f32,
         track_length_m: f64_at(i, info::LAP_DIST) as f32,
+        car_class: text_at(v, sv::VEHICLE_CLASS, 32),
     }
 }
 

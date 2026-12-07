@@ -231,7 +231,8 @@ impl CarClass {
         if has("cup") || Self::is_one_make(car_id) {
             return CarClass::Gt4;
         }
-        if has("prototype") || has("lmp") {
+        // `Hypercar` is how rFactor 2 and Le Mans Ultimate name the top class.
+        if has("prototype") || has("lmp") || has("hypercar") {
             return CarClass::Prototype;
         }
         if has("gt4") {

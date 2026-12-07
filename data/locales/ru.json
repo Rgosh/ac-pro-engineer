@@ -720,5 +720,9 @@
   "practise {0}": "отработать {0}",
   "Engineer's voice on the radio": "Голос инженера по радио",
   "Engineer's voice on": "Голос инженера включён",
-  "Engineer's voice off — subtitles stay": "Голос инженера выключен — субтитры остаются"
+  "Engineer's voice off — subtitles stay": "Голос инженера выключен — субтитры остаются",
+  "rFactor 2 has no telemetry plugin — put rFactor2SharedMemoryMapPlugin64.dll in the game's Bin64/Plugins": "У rFactor 2 нет плагина телеметрии — положите rFactor2SharedMemoryMapPlugin64.dll в папку игры Bin64/Plugins",
+  "rFactor 2's telemetry plugin is installed and switched off": "Плагин телеметрии rFactor 2 установлен, но выключен",
+  "rFactor 2's telemetry plugin has direct memory access on, which crashes the game": "У плагина телеметрии rFactor 2 включён прямой доступ к памяти — игра от этого падает",
+  "rFactor 2's TrackIR plugin is on, and under Proton it crashes the game at startup": "Плагин TrackIR в rFactor 2 включён, а под Proton он роняет игру при запуске"
 }

@@ -735,11 +735,21 @@ impl AppState {
             .as_ref()
             .map(|reading| reading.fixed.car_model.clone())
             .unwrap_or_default();
-        let tags = self
+        let mut tags = self
             .content_manager
             .get_car_specs(&id)
             .map(|specs| vec![specs.class.clone()])
             .unwrap_or_default();
+        // The game's own word for the class, where it publishes one —
+        // rFactor 2 does, and keeps no `ui_car.json` to read it from.
+        if let Some(class) = self
+            .reading
+            .as_ref()
+            .map(|reading| reading.fixed.car_class.clone())
+            .filter(|class| !class.is_empty())
+        {
+            tags.push(class);
+        }
         ac_core::games::CarClass::identify(&id, &tags)
     }
 

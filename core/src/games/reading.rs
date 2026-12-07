@@ -476,6 +476,15 @@ pub struct Fixed {
     /// Lap distance in metres, so a braking point can be reported in metres
     /// rather than as a fraction of a lap.
     pub track_length_m: f32,
+    /// The car's class as the game itself names it — `GT3`, `GTE`, `LMP2` —
+    /// where the game publishes one, and empty where it does not.
+    ///
+    /// rFactor 2 does, in its scoring page; the Kunos games do not, and their
+    /// class comes from the car's own files. The front ends hand it to
+    /// [`CarClass::identify`](super::CarClass::identify) as a tag, so the
+    /// engineer judges a GT3 against a GT3's windows whichever game it is in.
+    #[serde(default)]
+    pub car_class: String,
 }
 
 /// Everything one tick of a simulator has to say.

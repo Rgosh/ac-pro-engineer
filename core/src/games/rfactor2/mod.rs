@@ -20,6 +20,7 @@
 //! game dies at startup.
 
 pub mod layout;
+pub mod plugin;
 pub mod reading;
 pub mod shm;
 pub mod track;

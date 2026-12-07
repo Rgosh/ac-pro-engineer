@@ -181,6 +181,8 @@ impl From<&AcStatic> for Fixed {
             max_rpm: s.max_rpm,
             max_fuel_litres: s.max_fuel,
             track_length_m: s.track_spline_length,
+            // Not published: the class is in the car's own `ui_car.json`.
+            car_class: String::new(),
         }
     }
 }
