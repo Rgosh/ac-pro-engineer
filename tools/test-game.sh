@@ -40,6 +40,11 @@ case "$game" in
     layout="assetto_corsa_competizione_tests"
     name="Assetto Corsa Competizione"
     ;;
+  rf2 | rfactor2)
+    module="games::rfactor2::"
+    layout="rfactor2_tests"
+    name="rFactor 2"
+    ;;
   core)
     module=""
     layout=""
@@ -49,10 +54,11 @@ case "$game" in
     exec cargo test --workspace
     ;;
   *)
-    echo "usage: ${BASH_SOURCE[0]##*/} <ac|acc|core|all>" >&2
+    echo "usage: ${BASH_SOURCE[0]##*/} <ac|acc|rf2|core|all>" >&2
     echo >&2
     echo "  ac    Assetto Corsa's folder and its layout tests, then the core" >&2
     echo "  acc   Competizione's, then the core" >&2
+    echo "  rf2   rFactor 2's, then the core" >&2
     echo "  core  everything that does not name a simulator" >&2
     echo "  all   the whole workspace" >&2
     exit 2

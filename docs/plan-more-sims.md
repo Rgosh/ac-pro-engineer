@@ -100,7 +100,23 @@ rFactor 2 moved ahead of EVO by the owner's choice: it goes into **0.5.9**.
   sections ("owned").
 - The prefix is Proton Experimental (11.0), which Steam chose; it runs.
 
-Next: one stint in a GT3 for the recording, then the reader.
+- **Read since 7 December** (`core/src/games/rfactor2/`): the player's car
+  out of the telemetry and scoring pages, with a tear check on each page's
+  version block, and the bridge given the plugin's nine sections for appid
+  365960 (`overlay::bridge::pages_for`). Pinned to two recordings of a
+  Corvette C6 at Monza: two timed laps by the owner (2:16.652, 2:04.039), an
+  out lap, and the AI.
+- **What the recording taught:** the tread triplet is left/centre/right, so
+  inner is the right-hand sample on the left wheels; sector 0 is the last;
+  sector 2's time is cumulative from the line; the lap distance is negative
+  on an out lap until the line; brake temperatures are Kelvin whatever the
+  header says; and **with the AI driving, every tyre temperature and
+  pressure is zero** — the reader then calls the session off and withdraws
+  the tread temperatures.
+- **Not yet:** a GT3 stint (the Corvette is what the owner had), the plugin
+  installed by the program rather than by hand, the eight dent zones mapped
+  to damage, force feedback, setups, and thresholds of rFactor 2's own —
+  the advice is still Assetto Corsa's, as it is for ACC.
 
 ### 3. iRacing
 

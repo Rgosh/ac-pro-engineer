@@ -77,6 +77,48 @@ pub fn pages() -> Vec<wineshm::Page> {
     pages
 }
 
+/// The blocks to serve for the game with this Steam appid.
+///
+/// Assetto Corsa's list for Assetto Corsa and Competizione — they publish
+/// under the same names — and rFactor 2's own for rFactor 2: the nine
+/// sections its shared-memory plugin opens, at the sizes it opens them, and
+/// no overlay page, because the in-game panel is a CSP app.
+///
+/// **All nine, though the engineer reads two.** The plugin opens every one at
+/// startup and gives up at the first it cannot, silently; serving only
+/// telemetry and scoring publishes nothing at all. And the sizes include the
+/// eight-byte version block ahead of each struct — a section that much short
+/// is the same silence. `wineshm`'s own `rfactor2` preset is one page of a
+/// megabyte and gets both wrong, so the list is this program's until a
+/// release of the bridge carries it.
+pub fn pages_for(app_id: u32) -> Vec<wineshm::Page> {
+    if app_id == crate::games::rfactor2::APP_ID {
+        return crate::games::rfactor2::layout::pages::ALL
+            .iter()
+            .map(|&(name, bytes)| wineshm::Page {
+                name: name.to_string(),
+                bytes,
+            })
+            .collect();
+    }
+    pages()
+}
+
+/// The block that moves while the game for this appid is running.
+#[cfg(unix)]
+fn heartbeat_for(app_id: u32) -> Option<String> {
+    if app_id == crate::games::rfactor2::APP_ID {
+        // Rewritten every physics step while a car is out, and still once
+        // the session ends — what Assetto Corsa's physics page is to it.
+        return Some(
+            crate::games::rfactor2::layout::pages::TELEMETRY
+                .0
+                .to_string(),
+        );
+    }
+    wineshm::page::preset_heartbeat("assetto-corsa").map(str::to_string)
+}
+
 /// Whether this set of pages may be left in the game's hands.
 ///
 /// Only when every one of them is written by the *game*. A page this program
@@ -302,6 +344,7 @@ pub fn how_to_start(app_id: u32, exe: &Path) -> Invocation {
         .filter(|program| !program.is_empty());
     if let Some(program) = chosen {
         return dressed(
+            app_id,
             wineshm::launch::Launch::Protontricks { app_id },
             PathBuf::from(program),
             exe,
@@ -330,7 +373,7 @@ pub fn how_to_start(app_id: u32, exe: &Path) -> Invocation {
     // `proton run`, not `files/bin/wine`.
     if let Some(through_proton) = wineshm::launch::game::how_to_start(app_id) {
         let (program, mut args) = through_proton.command(exe);
-        args.extend(what_to_tell_it(exe));
+        args.extend(what_to_tell_it(app_id, exe));
         return Invocation {
             program,
             args,
@@ -349,15 +392,21 @@ pub fn how_to_start(app_id: u32, exe: &Path) -> Invocation {
         wineshm::launch::Launch::Protontricks { .. } => How::Protontricks,
     };
     let (program, _) = plan.command(exe);
-    dressed(plan, program, exe, how)
+    dressed(app_id, plan, program, exe, how)
 }
 
 /// Turn the bridge crate's plan into this program's [`Invocation`], with the
 /// blocks it wants added to the command line.
 #[cfg(unix)]
-fn dressed(plan: wineshm::launch::Launch, program: PathBuf, exe: &Path, how: How) -> Invocation {
+fn dressed(
+    app_id: u32,
+    plan: wineshm::launch::Launch,
+    program: PathBuf,
+    exe: &Path,
+    how: How,
+) -> Invocation {
     let (_, mut args) = plan.command(exe);
-    args.extend(what_to_tell_it(exe));
+    args.extend(what_to_tell_it(app_id, exe));
 
     Invocation {
         program,
@@ -380,9 +429,10 @@ fn dressed(plan: wineshm::launch::Launch, program: PathBuf, exe: &Path, how: How
 /// splicing and was caught only by reading the command line that came out.
 /// What the bridge is told has nothing to do with how it is started.
 #[cfg(unix)]
-fn what_to_tell_it(exe: &Path) -> Vec<String> {
+fn what_to_tell_it(app_id: u32, exe: &Path) -> Vec<String> {
+    let pages = pages_for(app_id);
     let mut args = Vec::new();
-    for page in pages() {
+    for page in &pages {
         args.push("--page".to_string());
         args.push(format!("{}:{}", page.name, page.bytes));
     }
@@ -402,9 +452,9 @@ fn what_to_tell_it(exe: &Path) -> Vec<String> {
     // it here as well would be the same fact in two places, and the wrong
     // answer is not an error anybody sees: pick the static block, which
     // carries the car and the track, and a live session gets blanked.
-    if let Some(beat) = wineshm::page::preset_heartbeat("assetto-corsa") {
+    if let Some(beat) = heartbeat_for(app_id) {
         args.push("--heartbeat".to_string());
-        args.push(beat.to_string());
+        args.push(beat);
     }
 
     // **Handing the sections over, when it can be done at all.** The bridge
@@ -424,7 +474,12 @@ fn what_to_tell_it(exe: &Path) -> Vec<String> {
     // There is no way to ask. The overlay protocol is deliberately one-way, so
     // the panel cannot say it has attached, and "the game is writing" — which
     // is what the bridge waits for — says nothing about CSP.
-    if hands_over(&pages()) {
+    //
+    // rFactor 2's set is all the game's, so the predicate would allow it —
+    // and it has not been tried: whether the plugin's handles keep the
+    // sections alive after the bridge leaves is a question for a session,
+    // not for a comment. Until one says so, the bridge stays.
+    if app_id != crate::games::rfactor2::APP_ID && hands_over(&pages) {
         args.push("--handoff".to_string());
     }
 
@@ -780,6 +835,7 @@ mod tests {
     fn the_bridge_is_started_through_steams_own_proton_when_there_is_one() {
         let exe = Path::new("/home/someone/pro-engineer/wineshm.exe");
         let through = dressed(
+            244210,
             wineshm::launch::Launch::Proton {
                 wine: PathBuf::from("/steam/Proton - Experimental/files/bin/wine"),
                 prefix: PathBuf::from("/steam/steamapps/compatdata/244210/pfx"),
@@ -806,6 +862,7 @@ mod tests {
 
         // And the fallback still speaks protontricks' command line.
         let tricks = dressed(
+            244210,
             wineshm::launch::Launch::Protontricks { app_id: 244210 },
             PathBuf::from("protontricks-launch"),
             exe,
@@ -879,6 +936,7 @@ mod tests {
     fn the_blocks_this_program_needs_are_asked_for_by_name_and_size() {
         let exe = Path::new("/somewhere/wineshm.exe");
         let plan = dressed(
+            244210,
             wineshm::launch::Launch::Protontricks { app_id: 244210 },
             PathBuf::from("protontricks-launch"),
             exe,
@@ -926,6 +984,51 @@ mod tests {
             pages().iter().any(|page| page.name == "acpmf_physics"),
             "the heartbeat must be one of the blocks being published"
         );
+    }
+
+    /// rFactor 2's bridge serves the plugin's nine sections at the plugin's
+    /// sizes, beats on telemetry, and serves no overlay page — and stays.
+    #[cfg(unix)]
+    #[test]
+    fn rfactor_2_is_given_the_plugins_nine_sections_and_no_panel() {
+        let app_id = crate::games::rfactor2::APP_ID;
+        let plan = dressed(
+            app_id,
+            wineshm::launch::Launch::Protontricks { app_id },
+            PathBuf::from("protontricks-launch"),
+            Path::new("/somewhere/wineshm.exe"),
+            How::Protontricks,
+        );
+        let said = plan.args.join(" ");
+        // The figures from the plugin's own log on the owner's machine, with
+        // the version block counted.
+        for wanted in [
+            "$rFactor2SMMP_Telemetry$:241680",
+            "$rFactor2SMMP_Scoring$:75312",
+            "$rFactor2SMMP_Rules$:45272",
+            "$rFactor2SMMP_MultiRules$:39792",
+            "$rFactor2SMMP_ForceFeedback$:16",
+            "$rFactor2SMMP_Graphics$:272",
+            "$rFactor2SMMP_PitInfo$:340",
+            "$rFactor2SMMP_Weather$:632",
+            "$rFactor2SMMP_Extended$:10152",
+        ] {
+            assert!(
+                said.contains(&format!("--page {wanted}")),
+                "{wanted}: {said}"
+            );
+        }
+        assert_eq!(said.matches("--page ").count(), 9, "{said}");
+        assert!(!said.contains("acpmf_"), "{said}");
+        assert!(
+            !said.contains(super::super::frame::OVERLAY_MMF_NAME),
+            "{said}"
+        );
+        assert!(
+            said.contains("--heartbeat $rFactor2SMMP_Telemetry$"),
+            "{said}"
+        );
+        assert!(!said.contains("--handoff"), "{said}");
     }
 
     /// The five are the four the games publish and the one that runs back.
@@ -1337,7 +1440,7 @@ mod hiding_tests {
 
         for version in [Some("0.6.3"), Some("0.6.1"), None] {
             let at = a_bridge(&dir, version);
-            let said = what_to_tell_it(&at);
+            let said = what_to_tell_it(244210, &at);
             assert!(
                 said.iter()
                     .any(|arg| arg == "--background" || arg == "--quiet"),

@@ -142,6 +142,19 @@ impl<T> SharedMemory<T> {
             .map_err(|err| anyhow::format_err!("Error converting type: {err:?}").into())
     }
 
+    /// The page as it is mapped, without copying it: `size_of::<T>()` bytes,
+    /// or fewer where the file is shorter.
+    ///
+    /// **For a page too large to copy every tick to read one part of.**
+    /// rFactor 2's telemetry is a quarter of a megabyte — a hundred and
+    /// twenty-eight cars — and the engineer wants one of them; its reader
+    /// takes the slices it needs from here and checks the page's own write
+    /// counter around them.
+    pub fn bytes(&self) -> &[u8] {
+        let size = std::mem::size_of::<T>().min(self.mmap.len());
+        &self.mmap[..size]
+    }
+
     /// Read a page, retrying while the write counter moves under us.
     ///
     /// See [`Versioned`] for why. Falls through to the last read after
@@ -229,6 +242,12 @@ impl<T> SharedMemory<T> {
         let bytes = unsafe { std::slice::from_raw_parts(self.ptr, size) };
         T::try_read_from_bytes(bytes)
             .map_err(|err| anyhow::format_err!("Error converting type: {err:?}").into())
+    }
+
+    /// The page as it is mapped, without copying it. See the non-Windows
+    /// implementation.
+    pub fn bytes(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.ptr, std::mem::size_of::<T>()) }
     }
 
     /// Read a page, retrying while the write counter moves under us.

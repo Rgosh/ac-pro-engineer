@@ -26,6 +26,7 @@ pub mod car_class;
 pub mod catalogue;
 pub mod reading;
 pub mod registry;
+pub mod rfactor2;
 
 pub use car_class::{CarClass, ClassWindow};
 pub use catalogue::CarSpecs;

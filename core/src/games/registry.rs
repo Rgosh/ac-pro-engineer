@@ -177,6 +177,23 @@ pub static GAMES: &[Game] = &[
         }),
     },
     Game {
+        id: super::rfactor2::GAME_ID,
+        name: "rFactor 2",
+        short_name: "rFactor 2",
+        support: Support::Playable(Backend {
+            capabilities: super::rfactor2::CAPABILITIES,
+            processes: super::rfactor2::PROCESS_NAMES,
+            app_id: super::rfactor2::APP_ID,
+            telemetry_is_reachable: super::rfactor2::telemetry_is_reachable,
+            connect: || {
+                Ok(Box::new(super::rfactor2::RFactor2::connect()?) as Box<dyn Source + Send>)
+            },
+            // Cars are packed in `.mas` archives; nothing reads them yet.
+            scan_cars: |_| Vec::new(),
+            setups: None,
+        }),
+    },
+    Game {
         id: "assetto_corsa_evo",
         name: "Assetto Corsa EVO",
         short_name: "AC EVO",
@@ -195,17 +212,6 @@ pub static GAMES: &[Game] = &[
                     session string, not three fixed pages — the first game that will not \
                     fit the shape Assetto Corsa suggested. Its setups are stored in a \
                     format this program cannot read, so that capability stays false.",
-        },
-    },
-    Game {
-        id: "rfactor2",
-        name: "rFactor 2",
-        short_name: "rFactor 2",
-        support: Support::Planned {
-            needs: "Telemetry needs a shared-memory plugin the driver installs into the \
-                    game, so \"the game is running\" and \"the game can be read\" come \
-                    apart further than under Proton — the launcher has to be able to say \
-                    which one is missing.",
         },
     },
     Game {
@@ -585,12 +591,7 @@ mod tests {
     /// agreed rather than whatever was easy.
     #[test]
     fn the_planned_list_is_the_one_that_was_agreed() {
-        for id in [
-            "assetto_corsa_evo",
-            "iracing",
-            "rfactor2",
-            "le_mans_ultimate",
-        ] {
+        for id in ["assetto_corsa_evo", "iracing", "le_mans_ultimate"] {
             let game = by_id(id);
             assert!(game.is_some(), "{id} is in the table");
             assert!(
@@ -598,6 +599,8 @@ mod tests {
                 "{id} is not built yet"
             );
         }
-        assert_eq!(playable().count(), 2);
+        // rFactor 2 left this list on 7 December: read, with a recording.
+        assert!(by_id("rfactor2").is_some_and(Game::is_playable));
+        assert_eq!(playable().count(), 3);
     }
 }
