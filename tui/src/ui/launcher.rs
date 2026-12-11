@@ -828,6 +828,109 @@ fn render_menu(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     f.render_widget(list, area);
 }
 
+/// READY TO DRIVE: every game the registry knows, whether this machine is
+/// ready for it, and the key that sets up what is missing.
+///
+/// From the core's `readiness`, asked on a thread by `refresh_readiness` — so
+/// this draws the last answer and never waits for one.
+fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
+    use ac_core::readiness::State;
+    let lang = &app.config.language;
+    let dim = Style::default().fg(Color::DarkGray);
+    let held = app
+        .readiness
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut lines = vec![Line::from(Span::styled(
+        "READY TO DRIVE".tr_lang(lang).to_string(),
+        Style::default().add_modifier(Modifier::UNDERLINED),
+    ))];
+    let Some(answer) = held.answer.as_ref() else {
+        lines.push(Line::from(Span::styled(
+            "looking...".tr_lang(lang).to_string(),
+            dim,
+        )));
+        return lines;
+    };
+    let mark = |state: State| match state {
+        State::Ready => ("  ✔ ", Color::Green),
+        State::Fixable => ("  ! ", Color::Yellow),
+        State::Missing => ("  ✘ ", Color::Red),
+        State::Optional => ("  — ", Color::DarkGray),
+    };
+    let check_line = |check: &ac_core::readiness::Check| {
+        let (sign, colour) = mark(check.state);
+        Line::from(vec![
+            Span::styled(sign, Style::default().fg(colour)),
+            Span::styled(
+                format!("{}: ", check.what),
+                Style::default().fg(Color::Gray),
+            ),
+            Span::styled(check.detail.clone(), dim),
+        ])
+    };
+    for check in &answer.machine {
+        lines.push(check_line(check));
+    }
+    for game in &answer.games {
+        let (badge, colour) = if game.planned.is_some() {
+            ("PLANNED", Color::DarkGray)
+        } else if !game.installed() {
+            ("NOT INSTALLED", Color::DarkGray)
+        } else if game.ready() {
+            ("READY", Color::Green)
+        } else {
+            ("NEEDS SETUP", Color::Yellow)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{} ", game.name),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(badge.tr_lang(lang).to_string(), Style::default().fg(colour)),
+        ]));
+        if game.planned.is_some() {
+            continue;
+        }
+        for check in game.checks.iter().skip(usize::from(game.installed())) {
+            lines.push(check_line(check));
+        }
+    }
+    if held.fixing {
+        lines.push(Line::from(Span::styled(
+            "Setting up...".tr_lang(lang).to_string(),
+            Style::default().fg(Color::Yellow),
+        )));
+    } else if answer.fixable() {
+        lines.push(Line::from(Span::styled(
+            "[I] Set up everything marked !".tr_lang(lang).to_string(),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(Span::styled(
+            "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:"
+                .tr_lang(lang)
+                .to_string(),
+            dim,
+        )));
+        lines.push(Line::from(Span::styled(
+            ac_core::games::rfactor2::plugin::HOME,
+            dim,
+        )));
+    }
+    for done in &held.done {
+        let (text, colour) = match &done.outcome {
+            Ok(what) => (format!("{}: {what}", done.what), Color::Green),
+            Err(why) => (format!("{}: {why}", done.what), Color::Red),
+        };
+        lines.push(Line::from(Span::styled(text, Style::default().fg(colour))));
+    }
+    lines
+}
+
 /// What choosing a game means, said before it is chosen rather than after.
 ///
 /// Three things a driver has to be able to see here, because none of them is
@@ -1018,7 +1121,11 @@ fn render_info_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
                     )
                 },
             ]),
-        ],
+            Line::from(""),
+        ]
+        .into_iter()
+        .chain(readiness_lines(app))
+        .collect(),
         ROW_SETTINGS => vec![
             Line::from(Span::styled(
                 "APP CONFIGURATION".tr_lang(lang).to_string(),

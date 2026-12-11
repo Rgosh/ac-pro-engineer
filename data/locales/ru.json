@@ -724,5 +724,14 @@
   "rFactor 2 has no telemetry plugin — TheIronWolf's rF2 Shared Memory Map Plugin, github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin": "У rFactor 2 нет плагина телеметрии — это rF2 Shared Memory Map Plugin от TheIronWolf, github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin",
   "rFactor 2's telemetry plugin is installed and switched off": "Плагин телеметрии rFactor 2 установлен, но выключен",
   "rFactor 2's telemetry plugin has direct memory access on, which crashes the game": "У плагина телеметрии rFactor 2 включён прямой доступ к памяти — игра от этого падает",
-  "rFactor 2's TrackIR plugin is on, and under Proton it crashes the game at startup": "Плагин TrackIR в rFactor 2 включён, а под Proton он роняет игру при запуске"
+  "rFactor 2's TrackIR plugin is on, and under Proton it crashes the game at startup": "Плагин TrackIR в rFactor 2 включён, а под Proton он роняет игру при запуске",
+  "READY TO DRIVE": "ГОТОВНОСТЬ К ЕЗДЕ",
+  "looking...": "проверяю...",
+  "PLANNED": "В ПЛАНАХ",
+  "NOT INSTALLED": "НЕ УСТАНОВЛЕНА",
+  "READY": "ГОТОВО",
+  "NEEDS SETUP": "НУЖНА НАСТРОЙКА",
+  "Setting up...": "Настраиваю...",
+  "[I] Set up everything marked !": "[I] Настроить всё, что отмечено !",
+  "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:": "Плагин для rFactor 2 — чужой, его автор TheIronWolf (GPL-3.0); скачивается у автора:"
 }

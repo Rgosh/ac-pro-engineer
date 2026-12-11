@@ -376,6 +376,9 @@ pub struct AppState {
     /// What the last fetch-a-newer-bridge attempt said. Empty until one is
     /// asked for.
     pub bridge_fetch_status: String,
+    /// Whether this machine is ready to drive each game, and what the last
+    /// set-up did — asked on a thread, drawn on the launcher.
+    pub readiness: Arc<Mutex<ReadinessHeld>>,
     /// A bridge on the release page worth taking, found by the startup check.
     ///
     /// Filled by a background thread and never acted on by one: the check is
@@ -467,6 +470,16 @@ pub struct AppState {
     /// so when one stalls it is usually because the other is holding the lock.
     /// Neither was observable, which made that a guess.
     pub perf: PerfStats,
+}
+
+/// The launcher's last answer to "is this machine ready", and the set-up.
+#[derive(Default)]
+pub struct ReadinessHeld {
+    pub asked: Option<std::time::Instant>,
+    pub asking: bool,
+    pub answer: Option<ac_core::readiness::Readiness>,
+    pub fixing: bool,
+    pub done: Vec<ac_core::readiness::Done>,
 }
 
 /// So `AppState::default()` and `AppState::new()` mean the same thing, which
@@ -632,6 +645,7 @@ impl AppState {
             },
             bridge_status: ac_core::overlay::bridge::BridgeStatus::NotRunning,
             bridge_fetch_status: String::new(),
+            readiness: Arc::new(Mutex::new(ReadinessHeld::default())),
             bridge_offer: Arc::new(Mutex::new(None)),
             overlay_install_status: String::new(),
             overlay_debrief: Vec::new(),
@@ -952,6 +966,67 @@ impl AppState {
     /// Nothing here starts the bridge. Replacing a binary that is running is
     /// how you get a half-written executable, and the user has to restart it
     /// through protontricks anyway.
+    /// Ask the core whether every game is ready to drive, on a thread, when
+    /// the last answer is older than a few seconds.
+    ///
+    /// **Not on the drawing path.** The answer walks Steam's libraries, reads
+    /// the panel's files and scans the bridge for its version; the launcher
+    /// draws the last one and this keeps it fresh.
+    pub fn refresh_readiness(&self) {
+        let mut held = self
+            .readiness
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale = held
+            .asked
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(6));
+        if !stale || held.asking || held.fixing {
+            return;
+        }
+        held.asking = true;
+        held.asked = Some(std::time::Instant::now());
+        let slot = Arc::clone(&self.readiness);
+        let started = std::thread::Builder::new()
+            .name("readiness".to_string())
+            .spawn(move || {
+                let answer = ac_core::readiness::survey();
+                let mut held = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                held.answer = Some(answer);
+                held.asking = false;
+            });
+        if started.is_err() {
+            held.asking = false;
+        }
+    }
+
+    /// Put right everything the readiness list calls fixable, on a thread:
+    /// the bridge, Assetto Corsa's panel, rFactor 2's plugin. On a keypress,
+    /// never on its own.
+    pub fn set_up_everything(&self) {
+        let mut held = self
+            .readiness
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if held.fixing {
+            return;
+        }
+        held.fixing = true;
+        held.done.clear();
+        let slot = Arc::clone(&self.readiness);
+        let started = std::thread::Builder::new()
+            .name("set-up-everything".to_string())
+            .spawn(move || {
+                let done = ac_core::readiness::fix_all();
+                let mut held = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                held.done = done;
+                held.fixing = false;
+                held.asked = None;
+            });
+        if started.is_err() {
+            held.fixing = false;
+        }
+    }
+
     pub fn fetch_bridge_now(&mut self) {
         use ac_core::overlay::bridge;
         use ac_core::overlay::bridge_update;

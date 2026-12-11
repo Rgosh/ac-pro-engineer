@@ -342,6 +342,7 @@ async fn main() -> Result<(), anyhow::Error> {
             let start = Instant::now();
 
             app.tick();
+            app.refresh_readiness();
 
             // Sitting on the UPDATE item is the one moment the release list
             // matters, so it is where a check that failed at startup gets
@@ -508,6 +509,8 @@ async fn main() -> Result<(), anyhow::Error> {
                         app.config.review_banner_hidden = true;
                         let _res = app.config.save();
                     }
+                    // Set up everything the READY TO DRIVE list calls fixable.
+                    KeyCode::Char('i') | KeyCode::Char('I') => app.set_up_everything(),
                     KeyCode::Enter => match app.launcher_selection {
                         launcher::ROW_START => {
                             app.stage = AppStage::Running;
