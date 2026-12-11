@@ -16,6 +16,8 @@ authors = ["Rgosh"]
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
+# The checksum a downloaded rFactor 2 plugin must match before it is installed.
+sha2 = "0.10"
 # **The bridge out of the Wine prefix, and its own crate now.**
 #
 # It used to be `shm-bridge/` in this workspace: a fork of poljar/shm-bridge,

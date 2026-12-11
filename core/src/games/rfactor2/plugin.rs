@@ -18,7 +18,13 @@
 //!
 //! [`problems`] says which are false; [`settle`] puts the last three right in
 //! the JSON, touching nothing else in it and nothing in the game's own files.
-//! The first is the driver's to do — the plugin is someone else's program.
+//!
+//! [`install_here`] does the first as well, on the driver's click: **the
+//! plugin is someone else's program** — TheIronWolf's, GPL-3.0 — and is not
+//! shipped inside this one. It is downloaded from its author's own link, and
+//! only if that fails from a copy on this project's site; either way the
+//! archive has to hash to the one release this reader was pinned against
+//! before a byte of it is written into the game.
 
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -26,9 +32,36 @@ use std::path::{Path, PathBuf};
 pub const PLUGIN_DLL: &str = "rFactor2SharedMemoryMapPlugin64.dll";
 pub const TRACKIR_DLL: &str = "TrackIR_rF2_Plugin.dll";
 
-/// Where the plugin comes from: its author's releases.
-pub const DOWNLOAD: &str =
-    "https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin/releases";
+/// The plugin's home: its author's repository, with its source and readme.
+pub const HOME: &str = "https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin";
+
+/// Who wrote it and under what licence, for a screen that offers to install it.
+pub const AUTHOR: &str = "TheIronWolf";
+pub const LICENCE: &str = "GPL-3.0";
+
+/// The release this reader's layout was pinned against, on 6 December.
+pub const VERSION: &str = "3.7.15.1";
+
+/// Where the archive is fetched from, in order.
+///
+/// **The author's own link first.** The repository's README points at a
+/// MediaFire page rather than a GitHub release, and the file behind that page
+/// is a short-lived address the page hands out — so the page is read for it.
+/// If MediaFire changes its page or refuses, this project's copy of the same
+/// archive is the fallback; it is the same bytes, and the checksum says so.
+pub const SOURCES: [&str; 2] = [
+    "https://www.mediafire.com/file/s6ojcr9zrs6q9ls/rf2_sm_tools_3.7.15.1.zip/file",
+    "https://proengineer.app/download/rf2/rf2_sm_tools_3.7.15.1.zip",
+];
+
+/// SHA-256 of `rf2_sm_tools_3.7.15.1.zip` as its author publishes it.
+pub const ARCHIVE_SHA256: &str = "0d176f2c9b7f5bab8684aebc611aa7c43b244cf2d11b49b26d2bdf164b9d8918";
+
+/// Inside the archive.
+const ARCHIVE_DLL: &str = "rf2_sm_tools_3.7.15.1/rf2smmp/rFactor2SharedMemoryMapPlugin64.dll";
+const ARCHIVE_README: &str = "rf2_sm_tools_3.7.15.1/readme.txt";
+/// Beside the DLL, so whoever opens the folder can see whose it is.
+const README_NAME: &str = "rFactor2SharedMemoryMapPlugin64.readme.txt";
 
 /// rFactor 2's own spelling, leading space and all.
 const ENABLED: &str = " Enabled";
@@ -52,8 +85,8 @@ impl Problem {
     pub fn describe(self) -> &'static str {
         match self {
             Self::NotInstalled => {
-                "rFactor 2 has no telemetry plugin — put rFactor2SharedMemoryMapPlugin64.dll \
-                 in the game's Bin64/Plugins"
+                "rFactor 2 has no telemetry plugin — TheIronWolf's rF2 Shared Memory Map \
+                 Plugin, github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin"
             }
             Self::Disabled => "rFactor 2's telemetry plugin is installed and switched off",
             Self::DirectMemoryAccess => {
@@ -101,6 +134,110 @@ pub fn settle_here() -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::other("rFactor 2 is not installed through Steam here"))?;
     *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     settle(&install)
+}
+
+/// Fetch the plugin's archive and check it is the one release this reads.
+///
+/// Blocking — a few hundred kilobytes, from up to two places — so it belongs
+/// on a thread of its own; [`crate::net::off_runtime`] keeps it off any async
+/// runtime the caller happens to be inside.
+pub fn download() -> Result<Vec<u8>, String> {
+    crate::net::off_runtime(|| {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("Mozilla/5.0 (Pro Engineer; rFactor 2 plugin)")
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let get = |url: &str| -> Result<Vec<u8>, String> {
+            let response = client.get(url).send().map_err(|e| e.to_string())?;
+            if !response.status().is_success() {
+                return Err(format!("{url} answered {}", response.status()));
+            }
+            response
+                .bytes()
+                .map(|b| b.to_vec())
+                .map_err(|e| e.to_string())
+        };
+        let mut why = Vec::new();
+        for source in SOURCES {
+            let fetched = if source.contains("mediafire.com/file/") {
+                get(source).and_then(|page| {
+                    let page = String::from_utf8_lossy(&page);
+                    let file = direct_link(&page).ok_or("the page names no file")?;
+                    get(&file)
+                })
+            } else {
+                get(source)
+            };
+            match fetched {
+                Ok(bytes) if sha256_hex(&bytes) == ARCHIVE_SHA256 => return Ok(bytes),
+                Ok(_) => why.push(format!(
+                    "{source}: not the {VERSION} release (checksum differs)"
+                )),
+                Err(e) => why.push(format!("{source}: {e}")),
+            }
+        }
+        Err(why.join("; "))
+    })
+}
+
+/// The file a MediaFire page hands out, out of the page.
+fn direct_link(page: &str) -> Option<String> {
+    let start = page.find("https://download")?;
+    let rest = &page[start..];
+    let end = rest.find(['"', '\'', ' ', '<'])?;
+    let link = &rest[..end];
+    (link.contains(".mediafire.com/") && link.ends_with(".zip")).then(|| link.to_string())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Put the plugin from a checked archive into the game, and switch it on.
+///
+/// Writes the DLL and its author's readme into `Bin64/Plugins`, then
+/// [`settle`]s the settings. Refuses an archive that is not the pinned one —
+/// the check is here as well as in [`download`], so an archive from anywhere
+/// else cannot reach the game folder.
+pub fn install_from(archive: &[u8], install: &Path) -> Result<(), String> {
+    if sha256_hex(archive) != ARCHIVE_SHA256 {
+        return Err(format!("this is not the plugin's {VERSION} release"));
+    }
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(|e| e.to_string())?;
+    let mut read = |name: &str| -> Result<Vec<u8>, String> {
+        let mut entry = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    };
+    let dll = read(ARCHIVE_DLL)?;
+    let readme = read(ARCHIVE_README).unwrap_or_default();
+    let folder = plugins(install);
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join(PLUGIN_DLL), dll).map_err(|e| {
+        format!(
+            "{}: {e} — is the game running?",
+            folder.join(PLUGIN_DLL).display()
+        )
+    })?;
+    if !readme.is_empty() {
+        let _ = std::fs::write(folder.join(README_NAME), readme);
+    }
+    settle(install).map_err(|e| e.to_string())
+}
+
+/// [`download`] and [`install_from`] for the copy Steam has installed.
+pub fn install_here() -> Result<(), String> {
+    let install = crate::steam::install_dir(super::track::INSTALL_DIR)
+        .ok_or("rFactor 2 is not installed through Steam here")?;
+    let archive = download()?;
+    *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    install_from(&archive, &install)
 }
 
 fn plugins(install: &Path) -> PathBuf {
@@ -218,6 +355,29 @@ mod tests {
     /// The file as it stood on the owner's machine once the game ran.
     const WORKING: &str = r#"{"rFactor2SharedMemoryMapPlugin64.dll":{" Enabled":1,"DebugOutputLevel":7,"EnableDirectMemoryAccess":0,"UnsubscribedBuffersMask":0},
      "TrackIR_rF2_Plugin.dll":{" Enabled":0}}"#;
+
+    /// The address MediaFire hands out, out of a page shaped like its own.
+    #[test]
+    fn the_file_is_found_on_the_authors_page() {
+        let page = r#"<a class="input popsok" aria-label="Download file" href="https://download2297.mediafire.com/abc/s6ojcr9zrs6q9ls/rf2_sm_tools_3.7.15.1.zip" id="downloadButton">"#;
+        assert_eq!(
+            direct_link(page).as_deref(),
+            Some(
+                "https://download2297.mediafire.com/abc/s6ojcr9zrs6q9ls/rf2_sm_tools_3.7.15.1.zip"
+            )
+        );
+        assert_eq!(direct_link("<html>no file here</html>"), None);
+    }
+
+    /// Nothing reaches the game folder from an archive that is not the
+    /// pinned release — the check is in the installer, not only the download.
+    #[test]
+    fn an_archive_that_is_not_the_release_is_refused() {
+        let dir = std::env::temp_dir().join("pe-rf2-plugin-refused");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(install_from(b"PK\x05\x06 not the plugin", &dir).is_err());
+        assert!(!plugins(&dir).join(PLUGIN_DLL).exists());
+    }
 
     #[test]
     fn the_working_setup_has_nothing_to_say() {

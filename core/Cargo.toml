@@ -37,6 +37,7 @@ memmap2 = { workspace = true }
 # published as `shm-bridge-x86_64-pc-windows-gnu.zip` and it is *Linux* that
 # needs to unpack one, because Windows has no bridge at all.
 zip = { workspace = true }
+sha2 = { workspace = true }
 lewton = { workspace = true }
 
 # Release-archive extraction for the in-app updater. dist ships .tar.gz for

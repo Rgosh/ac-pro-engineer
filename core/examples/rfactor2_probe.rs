@@ -23,6 +23,28 @@ fn main() {
     for problem in problems {
         println!("plugin: {}", problem.describe());
     }
+    // `rfactor2_probe plugin <folder>`: download the plugin from its author's
+    // link and install it into a scratch copy of the game's folders.
+    if args.get(1).map(String::as_str) == Some("plugin") {
+        let into = std::path::PathBuf::from(
+            args.get(2)
+                .cloned()
+                .unwrap_or_else(|| "/tmp/pe-rf2-plugin".into()),
+        );
+        let started = std::time::Instant::now();
+        match ac_core::games::rfactor2::plugin::download()
+            .and_then(|archive| ac_core::games::rfactor2::plugin::install_from(&archive, &into))
+        {
+            Ok(()) => println!(
+                "installed into {} in {:.1?}; problems now: {:?}",
+                into.display(),
+                started.elapsed(),
+                ac_core::games::rfactor2::plugin::problems(&into)
+            ),
+            Err(why) => println!("not installed: {why}"),
+        }
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("track") {
         let name = args
             .get(2)
