@@ -338,7 +338,12 @@ async fn main() -> Result<(), anyhow::Error> {
         }
 
         loop {
-            let target_frame_time = Duration::from_millis(app.config.update_rate);
+            // **Ten frames a second on the launcher, not the telemetry rate.**
+            // Nothing on it moves faster than a spinner, and drawing it at
+            // `update_rate` — 16 ms by default — cost five per cent of a core
+            // to show a menu. A keypress still answers at once: the wait
+            // below ends on input, not on the clock.
+            let target_frame_time = Duration::from_millis(app.config.update_rate.max(100));
             let start = Instant::now();
 
             app.tick();
@@ -619,7 +624,7 @@ async fn main() -> Result<(), anyhow::Error> {
                 }
                 let rate = {
                     let app_lock = bg_app.safe_lock();
-                    app_lock.config.update_rate
+                    live_rate(&app_lock)
                 };
                 std::thread::sleep(Duration::from_millis(rate));
                 let mut app_lock = bg_app.safe_lock();
@@ -637,7 +642,7 @@ async fn main() -> Result<(), anyhow::Error> {
         loop {
             let rate = {
                 let app_lock = app_arc.safe_lock();
-                app_lock.config.update_rate
+                live_rate(&app_lock)
             };
             let start = Instant::now();
 
@@ -1465,4 +1470,18 @@ fn save_screenshot(
 
     ac_tui::ui::screenshot::buffer_to_png(buffer, width, height, &path, 2.0)?;
     Ok(path)
+}
+
+/// How often to read and draw: the configured rate while there is a session
+/// to show, and ten times a second while there is none.
+///
+/// **Waiting is not racing.** With no game the screen says so and nothing on
+/// it moves, and reading and drawing that at 60 Hz cost as much as a live
+/// session. A car that appears is still noticed within a tenth of a second.
+fn live_rate(app: &AppState) -> u64 {
+    if app.reading.is_some() || app.is_demo_mode {
+        app.config.update_rate
+    } else {
+        app.config.update_rate.max(100)
+    }
 }

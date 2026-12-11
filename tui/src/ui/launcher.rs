@@ -512,11 +512,11 @@ fn bridge_span<'a>(
     match status {
         BridgeStatus::NotRequired => Span::styled("not needed — Windows maps this directly", dim),
         // Not an error on this screen, and it used to read as one. The bridge
-        // is a Wine process inside the game's Proton prefix and Steam cannot
-        // launch the game while one is there, so this application deliberately
-        // does not start it until the launcher is left. "Not running" here is
-        // the state that lets the game start.
-        BridgeStatus::NotRunning => Span::styled("starts when you press START", dim),
+        // is a Wine process inside the game's Proton prefix, and one there
+        // before the game keeps Steam from starting it — so it follows the
+        // game: up once the game is, down six seconds after it closes.
+        // "Not running" here is the state that lets the game start.
+        BridgeStatus::NotRunning => Span::styled("starts when the game does", dim),
         // Red, not yellow: this one is running and the overlay still cannot
         // work, and telling the driver to start it sends them to start the
         // same broken bridge again.
@@ -755,7 +755,10 @@ fn render_menu(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         UpdateStatus::UpdateAvailable => format!("🔥  {}!", "AVAILABLE".tr(is_ru)),
         UpdateStatus::Checking => format!("⏳  {}", "Checking...".tr(is_ru)),
         UpdateStatus::NoUpdate => format!("✅  {}", "Versions & Rollback".tr(is_ru)),
-        UpdateStatus::Error(_) => format!("❌  {}", "Net Error".tr(is_ru)),
+        // Not "Net Error" in red: most often it is GitHub's hourly allowance
+        // spent, which is no fault of anybody's machine. What it was is said
+        // in the panel beside the menu.
+        UpdateStatus::Error(_) => format!("⏳  {}", "Updates: not now".tr(is_ru)),
         _ => format!("♻   {}", "CHECK UPDATES".tr_lang(lang)),
     };
 
