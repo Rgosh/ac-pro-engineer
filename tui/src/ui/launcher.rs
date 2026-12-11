@@ -1,6 +1,6 @@
 use crate::{AppState, OverlayOnboarding};
 use ac_core::config::Language;
-use ac_core::i18n::{Translate, tr_fmt};
+use ac_core::i18n::Translate;
 use ac_core::updater::UpdateStatus;
 use ratatui::{prelude::*, widgets::*};
 use std::sync::atomic::AtomicBool;
@@ -853,36 +853,44 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
         return lines;
     };
     let mark = |state: State| match state {
-        State::Ready => ("  ✔ ", Color::Green),
-        State::Fixable => ("  ! ", Color::Yellow),
-        State::Missing => ("  ✘ ", Color::Red),
-        State::Optional => ("  — ", Color::DarkGray),
+        State::Ready => ("✔ ", Color::Green),
+        State::Fixable => ("! ", Color::Yellow),
+        State::Missing => ("✘ ", Color::Red),
+        State::Optional => ("— ", Color::DarkGray),
     };
-    let check_line = |check: &ac_core::readiness::Check| {
+    // **One line a game.** The first thing that is not in place says why
+    // it is not ready; a ready game needs no more than its name.
+    for check in &answer.machine {
         let (sign, colour) = mark(check.state);
-        Line::from(vec![
+        lines.push(Line::from(vec![
             Span::styled(sign, Style::default().fg(colour)),
             Span::styled(
                 format!("{}: ", check.what),
                 Style::default().fg(Color::Gray),
             ),
             Span::styled(check.detail.clone(), dim),
-        ])
-    };
-    for check in &answer.machine {
-        lines.push(check_line(check));
+        ]));
     }
+    let mut planned = Vec::new();
     for game in &answer.games {
-        let (badge, colour) = if game.planned.is_some() {
-            ("PLANNED", Color::DarkGray)
-        } else if !game.installed() {
-            ("NOT INSTALLED", Color::DarkGray)
+        if game.planned.is_some() {
+            planned.push(game.name);
+            continue;
+        }
+        let first_wrong = game
+            .checks
+            .iter()
+            .find(|check| !matches!(check.state, State::Ready | State::Optional));
+        let (badge, state) = if !game.installed() {
+            ("NOT INSTALLED", State::Missing)
         } else if game.ready() {
-            ("READY", Color::Green)
+            ("READY", State::Ready)
         } else {
-            ("NEEDS SETUP", Color::Yellow)
+            ("NEEDS SETUP", State::Fixable)
         };
-        lines.push(Line::from(vec![
+        let (sign, colour) = mark(state);
+        let mut spans = vec![
+            Span::styled(sign, Style::default().fg(colour)),
             Span::styled(
                 format!("{} ", game.name),
                 Style::default()
@@ -890,13 +898,20 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(badge.tr_lang(lang).to_string(), Style::default().fg(colour)),
-        ]));
-        if game.planned.is_some() {
-            continue;
+        ];
+        if let Some(check) = first_wrong.filter(|_| game.installed()) {
+            spans.push(Span::styled(
+                format!(" — {}: {}", check.what, check.detail),
+                dim,
+            ));
         }
-        for check in game.checks.iter().skip(usize::from(game.installed())) {
-            lines.push(check_line(check));
-        }
+        lines.push(Line::from(spans));
+    }
+    if !planned.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("{} {}", "Planned:".tr_lang(lang), planned.join(", ")),
+            dim,
+        )));
     }
     if held.fixing {
         lines.push(Line::from(Span::styled(
@@ -910,16 +925,22 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
         )));
-        lines.push(Line::from(Span::styled(
-            "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:"
-                .tr_lang(lang)
-                .to_string(),
-            dim,
-        )));
-        lines.push(Line::from(Span::styled(
-            ac_core::games::rfactor2::plugin::HOME,
-            dim,
-        )));
+        if answer
+            .games
+            .iter()
+            .any(|game| game.id == ac_core::games::rfactor2::GAME_ID && game.fixable())
+        {
+            lines.push(Line::from(Span::styled(
+                "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:"
+                    .tr_lang(lang)
+                    .to_string(),
+                dim,
+            )));
+            lines.push(Line::from(Span::styled(
+                ac_core::games::rfactor2::plugin::HOME,
+                dim,
+            )));
+        }
     }
     for done in &held.done {
         let (text, colour) = match &done.outcome {
@@ -1060,72 +1081,52 @@ fn render_info_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     let actual_running = app.is_game_running;
 
     let content = match app.launcher_selection {
-        ROW_START => vec![
-            Line::from(Span::styled(
-                "TERMINAL MODE (TUI)",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            Line::from(""),
-            Line::from(Span::styled(
-                "READY TO RACE".tr_lang(lang).to_string(),
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            Line::from(tr_fmt(
-                "Reads {0}'s shared memory. Make sure the game is running.",
-                is_ru,
-                &[app.game.name],
-            )),
-            // The one thing about the Linux path nobody could work out for
-            // themselves. The helper that carries the telemetry is a Wine
-            // process inside the game's Proton prefix, and Steam will not
-            // launch the game while one is there — so it is started when this
-            // screen is left, and stopped when it is returned to. Which makes
-            // the order matter, and an order that matters has to be written
-            // down where it is followed.
+        ROW_START => {
+            let mut lines = vec![
+                Line::from(Span::styled(
+                    "TERMINAL MODE (TUI)",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                Line::from(vec![
+                    Span::raw(format!("{} ", "Connection Status:".tr_lang(lang))),
+                    if actual_running {
+                        Span::styled(
+                            "DETECTED (READY TO START)".tr(is_ru),
+                            Style::default()
+                                .fg(Color::Green)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                    } else {
+                        Span::styled(
+                            "WAITING FOR SIMULATOR...".tr(is_ru),
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::ITALIC),
+                        )
+                    },
+                ]),
+                Line::from(""),
+            ];
+            // **First, so it is never the part cut off.** It sat under six
+            // lines of hints and a short terminal showed its first line only.
+            lines.extend(readiness_lines(app));
+            // The order the two are started in stopped mattering when the
+            // helper began following the game: it joins the game's prefix
+            // once the game is up, and leaves six seconds after it closes.
             #[cfg(target_os = "linux")]
-            Line::from(""),
-            #[cfg(target_os = "linux")]
-            Line::from(Span::styled(
-                "Start the game first, then press ENTER here."
-                    .tr_lang(lang)
-                    .to_string(),
-                Style::default().fg(Color::DarkGray),
-            )),
-            #[cfg(target_os = "linux")]
-            Line::from(Span::styled(
-                "The Proton helper holds the game's prefix, so Steam cannot launch it while this is running."
-                    .tr_lang(lang)
-                    .to_string(),
-                Style::default().fg(Color::DarkGray),
-            )),
-            Line::from(""),
-            Line::from(vec![
-                Span::raw(format!("{} ", "Connection Status:".tr_lang(lang))),
-                if actual_running {
-                    Span::styled(
-                        "DETECTED (READY TO START)".tr(is_ru),
-                        Style::default()
-                            .fg(Color::Green)
-                            .add_modifier(Modifier::BOLD),
-                    )
-                } else {
-                    Span::styled(
-                        "WAITING FOR SIMULATOR...".tr(is_ru),
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::ITALIC),
-                    )
-                },
-            ]),
-            Line::from(""),
-        ]
-        .into_iter()
-        .chain(readiness_lines(app))
-        .collect(),
+            {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "Start the game and press ENTER, in either order."
+                        .tr_lang(lang)
+                        .to_string(),
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
+            lines
+        }
         ROW_SETTINGS => vec![
             Line::from(Span::styled(
                 "APP CONFIGURATION".tr_lang(lang).to_string(),
@@ -1433,6 +1434,115 @@ mod tests {
     use ac_core::overlay::bridge::{BridgeInfo, BridgeStatus, Complaint};
     use ac_core::overlay::frame::{OVERLAY_MMF_NAME, OverlayFrame};
     use ratatui::backend::TestBackend;
+
+    /// A readiness answer shaped like the owner's machine: the bridge to
+    /// fetch, the first game ready, the second missing, rFactor 2 needing its
+    /// plugin, and every planned game — names out of the registry, which is
+    /// the only place a game's name is written.
+    fn a_machine() -> ac_core::readiness::Readiness {
+        use ac_core::games::registry::{GAMES, Support};
+        use ac_core::readiness::{Check, GameReadiness, Readiness, State};
+        let check = |what, state, detail: &str| Check {
+            what,
+            state,
+            detail: detail.to_string(),
+        };
+        let playable: Vec<_> = GAMES.iter().filter(|g| g.is_playable()).collect();
+        let games = GAMES
+            .iter()
+            .map(|game| {
+                let checks = if matches!(game.support, Support::Planned { .. }) {
+                    Vec::new()
+                } else if game.id == ac_core::games::rfactor2::GAME_ID {
+                    vec![
+                        check("Game", State::Ready, "/steam/game"),
+                        check("Telemetry plugin", State::Fixable, "not installed"),
+                    ]
+                } else if game.id == playable[0].id {
+                    vec![
+                        check("Game", State::Ready, "/steam/game"),
+                        check("In-game panel", State::Ready, "installed and current"),
+                    ]
+                } else {
+                    vec![check(
+                        "Game",
+                        State::Missing,
+                        "not found in any Steam library",
+                    )]
+                };
+                GameReadiness {
+                    id: game.id,
+                    name: game.name,
+                    planned: (!game.is_playable()).then_some("not yet"),
+                    checks,
+                }
+            })
+            .collect();
+        Readiness {
+            machine: vec![check("Linux bridge", State::Fixable, "not found")],
+            games,
+        }
+    }
+
+    /// The launcher as text, with the READY TO DRIVE list filled in.
+    fn launcher_text(width: u16, height: u16) -> Vec<String> {
+        let mut app = AppState::new();
+        app.stage = AppStage::Launcher;
+        app.onboarding = OverlayOnboarding::Done;
+        app.show_first_run_prompt = false;
+        app.show_overlay_card = false;
+        app.launcher_selection = ROW_START;
+        app.readiness
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .answer = Some(a_machine());
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
+        terminal
+            .draw(|f| render(f, f.size(), &app))
+            .expect("the launcher draws");
+        let buffer = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer.get(x, y).symbol().to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Every game's line and the key that sets them up fit a 110×34
+    /// terminal. The list sat under six lines of hints and only its first
+    /// line was drawn.
+    #[test]
+    fn the_ready_to_drive_list_fits_a_small_terminal() {
+        use ac_core::games::registry::GAMES;
+        let text = launcher_text(110, 34).join("\n");
+        let playable: Vec<_> = GAMES.iter().filter(|g| g.is_playable()).collect();
+        let planned: Vec<_> = GAMES
+            .iter()
+            .filter(|g| !g.is_playable())
+            .map(|g| g.name)
+            .collect();
+        let mut wanted = vec![
+            format!("{} READY", playable[0].name),
+            format!("{} NOT INSTALLED", playable[1].name),
+            format!("Planned: {}", planned.join(", ")),
+            "[I] Set up everything marked !".to_string(),
+        ];
+        if let Some(rf2) = GAMES
+            .iter()
+            .find(|g| g.id == ac_core::games::rfactor2::GAME_ID)
+        {
+            wanted.push(format!("{} NEEDS SETUP", rf2.name));
+        }
+        for wanted in wanted {
+            assert!(text.contains(&wanted), "{wanted} is not on screen:\n{text}");
+        }
+        assert!(
+            !text.contains("Steam cannot launch"),
+            "the old order warning is gone"
+        );
+    }
 
     /// Draw the launcher with the overlay card up and read the cells back.
     ///
