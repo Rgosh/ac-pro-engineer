@@ -4,11 +4,39 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-The engineer on the team radio. **What it found, said aloud** — what is
-happening, why, and what to do — in a male or a female voice, through a
-team radio, on the straights and never under braking.
+**rFactor 2**, and the engineer on the team radio. rFactor 2 is the third
+game the core reads — tyres across the tread, wear, brakes, ride height,
+sectors and track limits, through its shared-memory plugin, with the map
+from the circuit's own files. And **what the engineer found, said aloud**
+— what is happening, why, and what to do — in a male or a female voice,
+through a team radio, on the straights and never under braking.
 
 ### Added
+
+- **rFactor 2** (`games::rfactor2`), read through TheIronWolf's rF2 Shared
+  Memory Map Plugin and pinned to two recorded sessions: the player's car
+  out of the telemetry and scoring pages with a tear check on each,
+  tread temperatures turned from left/right into inner/outer, sector 0
+  read as the last, the out-lap's negative distance wrapped, Kelvin brakes
+  in Celsius, force feedback from the plugin's own page, and the class the
+  game names handed to `CarClass`. A car the AI is driving is not the
+  driver's session.
+- **The circuit's own map on rFactor 2** (`rfactor2::track`): the AI's
+  path, the road's width, the pit lane and the DRS zones out of the
+  layout's AIW and GDB, taken out of the game's archives with its own
+  `ModMgr.exe` on a background thread and kept.
+- **The plugin, installed on a click** (`rfactor2::plugin`): fetched from
+  its author's link — or this project's copy — checked against the
+  3.7.15.1 release before a byte reaches the game, put in `Bin64/Plugins`
+  and switched on. Its four failure modes (missing, off, direct memory
+  access on, TrackIR on under Proton) are named while the program waits.
+- **READY TO DRIVE** (`readiness`): every game the registry knows,
+  planned ones included — installed or not, the Linux bridge, Assetto
+  Corsa's panel, rFactor 2's plugin — and `fix_all` for what can be put
+  right. The terminal's launcher shows it; **I** sets up the rest.
+- **"Not measured", not zero, for aids and the delta**: two capabilities,
+  `aids` and `lap_delta`. rFactor 2 publishes neither, and its screens
+  say so instead of "TC 0" and "+0.000".
 
 - **The radio** (`radio`): one line for every finding the engineer can
   make, written for the ear, plus the radio check, a personal best, fuel
@@ -34,6 +62,21 @@ team radio, on the straights and never under braking.
   delta — `overlay.obs_enabled` and `overlay.obs_port`; `obs_demo` serves it
   with a made-up frame.
 - **Ctrl+R** in the terminal turns the voice off and on; the subtitles stay.
+
+### Fixed
+
+- **The Linux bridge is started as a helper, not as the game.** `proton
+  run` registered it with Steam under the game's app id, so Steam refused
+  to start the game while it ran and closed a running rFactor 2 when it
+  connected. It goes through `proton runinprefix` now, without the ids.
+- **A paused rFactor 2 is not a closed one.** It pauses on Alt+Tab, and
+  the bridge's heartbeat blanked every page after five quiet seconds;
+  the screens emptied and refilled. It has no heartbeat now.
+- **The terminal's bridge follows the game**: started when the game's
+  process appears and stopped six seconds after it has gone, so a bridge
+  left in the prefix no longer keeps Steam from starting the game again.
+- **A test never reaches the speakers.** `cargo test` ticked the radio
+  with the developer's own configuration and played lines out loud.
 
 ## [v0.5.8] - 2026-11-22
 
