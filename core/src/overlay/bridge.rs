@@ -107,14 +107,15 @@ pub fn pages_for(app_id: u32) -> Vec<wineshm::Page> {
 /// The block that moves while the game for this appid is running.
 #[cfg(unix)]
 fn heartbeat_for(app_id: u32) -> Option<String> {
+    // **None for rFactor 2: a quiet page there is a paused game.** rFactor 2
+    // pauses itself when its window loses focus ("Pause If Focus Lost" is on
+    // by default), and its telemetry stops with it. With a heartbeat, five
+    // seconds of Alt+Tab blanked every page, every screen emptied, and coming
+    // back filled them again — the overlay and the radio "turning on at
+    // random". A game that has exited is noticed by its process going
+    // instead: the front ends stop the bridge, which takes its pages with it.
     if app_id == crate::games::rfactor2::APP_ID {
-        // Rewritten every physics step while a car is out, and still once
-        // the session ends — what Assetto Corsa's physics page is to it.
-        return Some(
-            crate::games::rfactor2::layout::pages::TELEMETRY
-                .0
-                .to_string(),
-        );
+        return None;
     }
     wineshm::page::preset_heartbeat("assetto-corsa").map(str::to_string)
 }
@@ -1147,8 +1148,8 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("--heartbeat $rFactor2SMMP_Telemetry$"),
-            "{said}"
+            !said.contains("--heartbeat"),
+            "a paused rFactor 2 is not a closed one: {said}"
         );
         assert!(!said.contains("--handoff"), "{said}");
     }

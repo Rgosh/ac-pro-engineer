@@ -575,8 +575,15 @@ async fn main() -> Result<(), anyhow::Error> {
                 // — so it has no use for a Wine process in somebody's Proton
                 // prefix, and fifteen seconds of container setup before a
                 // screenshot run is fifteen seconds of nothing.
+                //
+                // **Only if the game is already up.** A bridge in the prefix
+                // before the game keeps the prefix's wineserver alive, and
+                // Proton starts a game by waiting for that wineserver to exit
+                // — so Steam sat at "launching" for as long as this ran. A
+                // game started afterwards gets its bridge from the loop below
+                // the moment its process appears.
                 #[cfg(target_os = "linux")]
-                if !args.demo {
+                if !args.demo && app.is_game_running {
                     let prefix = platform::linux::prefix_of(app.game);
                     terminal.draw(|f| renderer.render(f, &app))?;
                     _mem_bridge = match platform::linux::SharedMemoryBridge::start(prefix).await {
@@ -621,12 +628,60 @@ async fn main() -> Result<(), anyhow::Error> {
             }
         });
 
+        // When the game was last seen gone while a bridge was up, and when a
+        // bridge was last tried — see the block at the top of the loop.
+        #[cfg(target_os = "linux")]
+        let (mut game_gone_since, mut bridge_tried): (Option<Instant>, Option<Instant>) =
+            (None, None);
+
         loop {
             let rate = {
                 let app_lock = app_arc.safe_lock();
                 app_lock.config.update_rate
             };
             let start = Instant::now();
+
+            // **The bridge follows the game**, as RG Pro Engineer's does: up
+            // when the game's process appears, down six seconds after it has
+            // gone. Down, because a bridge left in the prefix keeps its
+            // wineserver alive and Steam will not start the game again until
+            // it exits; up again on the next start, so the order in which the
+            // two programs are opened stops mattering. A failed start is tried
+            // again after half a minute rather than every frame.
+            #[cfg(target_os = "linux")]
+            if !args.demo {
+                let (running, game) = {
+                    let app_lock = app_arc.safe_lock();
+                    (app_lock.is_game_running, app_lock.game)
+                };
+                match (_mem_bridge.is_some(), running) {
+                    (false, true)
+                        if bridge_tried
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) =>
+                    {
+                        bridge_tried = Some(Instant::now());
+                        let prefix = platform::linux::prefix_of(game);
+                        _mem_bridge = match platform::linux::SharedMemoryBridge::start(prefix).await
+                        {
+                            Ok(bridge) => Some(bridge),
+                            Err(error) => {
+                                error!(error = ?error, "Could not start the bridge");
+                                None
+                            }
+                        };
+                    }
+                    (true, false) => {
+                        let since = *game_gone_since.get_or_insert_with(Instant::now);
+                        if since.elapsed() >= Duration::from_secs(6) {
+                            _mem_bridge = None;
+                            game_gone_since = None;
+                            bridge_tried = None;
+                        }
+                    }
+                    (true, true) => game_gone_since = None,
+                    _ => {}
+                }
+            }
 
             {
                 let mut app_lock = app_arc.safe_lock();
