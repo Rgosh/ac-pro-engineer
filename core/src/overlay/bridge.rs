@@ -379,12 +379,13 @@ pub fn how_to_start(app_id: u32, exe: &Path) -> Invocation {
     // and it is written down in the launcher's plan in as many words:
     // `proton run`, not `files/bin/wine`.
     if let Some(through_proton) = wineshm::launch::game::how_to_start(app_id) {
-        let (program, mut args) = through_proton.command(exe);
+        let (program, args) = through_proton.command(exe);
+        let mut args = as_a_helper(args);
         args.extend(what_to_tell_it(app_id, exe));
         return Invocation {
             program,
             args,
-            env: through_proton.env(),
+            env: helper_env(through_proton.env()),
             working_dir: wineshm::launch::Launch::working_dir(exe),
             how: How::Steam,
         };
@@ -400,6 +401,34 @@ pub fn how_to_start(app_id: u32, exe: &Path) -> Invocation {
     };
     let (program, _) = plan.command(exe);
     dressed(app_id, plan, program, exe, how)
+}
+
+/// `proton runinprefix` rather than `proton run`, for the bridge.
+///
+/// **`run` starts the program as the game.** Proton wraps it in its own
+/// `steam.exe`, which tells the Steam client that app `<appid>` is running.
+/// For a helper that is a lie with two consequences, both seen with rFactor 2
+/// on 11 December: Steam refuses to start the real game while the bridge is
+/// up ("waiting for the previous process", then AppError_16), and a game
+/// already running is closed within seconds of the bridge connecting — the
+/// client now has two copies of one app. `runinprefix` runs the same binary
+/// in the same prefix with the same environment and no `steam.exe` around it.
+#[cfg(unix)]
+fn as_a_helper(mut args: Vec<String>) -> Vec<String> {
+    if args.first().is_some_and(|verb| verb == "run") {
+        args[0] = "runinprefix".to_string();
+    }
+    args
+}
+
+/// The environment the game is started with, less what makes Steam take the
+/// bridge for the game: its app and game ids. The compat paths stay — Proton
+/// will not start without them.
+#[cfg(unix)]
+fn helper_env(env: Vec<(String, String)>) -> Vec<(String, String)> {
+    env.into_iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "SteamAppId" | "SteamGameId"))
+        .collect()
 }
 
 /// Turn the bridge crate's plan into this program's [`Invocation`], with the
@@ -1201,6 +1230,34 @@ mod tests {
                 .collect(),
         }
         .render()
+    }
+
+    /// The bridge is a helper, not the game: Proton must not wrap it in the
+    /// `steam.exe` that registers an app with the Steam client, and it must
+    /// not carry the game's Steam ids. Started as the game, it kept rFactor 2
+    /// from launching and closed a running one within seconds.
+    #[cfg(unix)]
+    #[test]
+    fn the_bridge_is_not_started_as_the_game() {
+        let args = as_a_helper(vec!["run".to_string(), "/x/wineshm.exe".to_string()]);
+        assert_eq!(args, ["runinprefix", "/x/wineshm.exe"]);
+        let env = helper_env(vec![
+            (
+                "STEAM_COMPAT_DATA_PATH".to_string(),
+                "/c/365960".to_string(),
+            ),
+            (
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH".to_string(),
+                "/steam".to_string(),
+            ),
+            ("SteamAppId".to_string(), "365960".to_string()),
+            ("SteamGameId".to_string(), "365960".to_string()),
+        ]);
+        let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH"]
+        );
     }
 
     /// A bridge for rFactor 2 is judged by the plugin's telemetry section,
