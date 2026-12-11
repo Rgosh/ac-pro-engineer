@@ -92,8 +92,9 @@ impl Readiness {
     }
 }
 
-/// Where a game is installed, by its id.
-fn install_of(id: &str) -> Option<PathBuf> {
+/// Where a game is installed, by its id. `None` for a game that is not on
+/// this machine, and for one nobody has written a reader for.
+pub fn install_of(id: &str) -> Option<PathBuf> {
     match id {
         assetto_corsa::GAME_ID => assetto_corsa::paths::ac_install_root(None),
         assetto_corsa_competizione::GAME_ID => {
