@@ -208,7 +208,8 @@ And three about rFactor 2:
   with `EnableDirectMemoryAccess` at 0 (at 1 the game crashes at startup),
   and under Proton the stock TrackIR plugin switched off (it crashes the game
   the same way). The program says which of these is wrong while it waits for
-  the game, and RG Pro Engineer can set all three with one button.
+  the game, and RG Pro Engineer can install the plugin and set all three with
+  one button — it downloads it from its author's link and checks it first.
 - **The map comes from the game's own archives.** The first time you drive a
   circuit, its layout files are taken out with the game's own `ModMgr.exe` and
   kept, which takes a few seconds in the background. Encrypted paid circuits
