@@ -1,5 +1,5 @@
 ========================================
-       PRO ENGINEER v0.5.8
+       PRO ENGINEER v0.5.9
 ========================================
 
 Telemetry and race engineering for Assetto Corsa and Assetto Corsa
