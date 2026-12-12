@@ -195,6 +195,11 @@ pub struct Detail {
     pub force_feedback: f32,
     pub air_temp_c: f32,
     pub road_temp_c: f32,
+    /// Wheels off the track at this instant, where the game counts them.
+    /// Defaulted: a lap saved before it was carried reads none off, and
+    /// [`crate::incidents`] says so rather than drawing a clean lap.
+    #[serde(default)]
+    pub tyres_off: u8,
 }
 
 impl Detail {
@@ -224,6 +229,7 @@ impl Detail {
             force_feedback: car.force_feedback,
             air_temp_c: car.air_temp_c,
             road_temp_c: car.road_temp_c,
+            tyres_off: car.tyres_off_track.clamp(0, 4) as u8,
         }
     }
 
@@ -257,6 +263,9 @@ impl Detail {
             force_feedback: mix(from.force_feedback, to.force_feedback),
             air_temp_c: mix(from.air_temp_c, to.air_temp_c),
             road_temp_c: mix(from.road_temp_c, to.road_temp_c),
+            // The more of the two: an excursion between two samples of an
+            // even grid is still an excursion.
+            tyres_off: from.tyres_off.max(to.tyres_off),
         }
     }
 }
