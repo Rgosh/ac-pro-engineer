@@ -694,8 +694,17 @@ impl AppState {
         // it cannot reasonably mean "stay quiet while the panel is broken", and
         // the alternative is a driver hunting through the game for a fault that
         // is not there.
+        //
+        // **Not running is not broken.** The bridge follows the game now, so
+        // at startup it is not running at all — the ordinary state, and the
+        // one that lets Steam start the game. Counted as broken, it put this
+        // card over the launcher on every start, "do not show" or not.
         if state.game_has_a_panel()
             && !state.bridge_status.is_workable()
+            && !matches!(
+                state.bridge_status,
+                ac_core::overlay::bridge::BridgeStatus::NotRunning
+            )
             && state.overlay_report.current
             && state.onboarding == OverlayOnboarding::Done
         {
