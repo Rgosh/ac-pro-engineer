@@ -117,6 +117,14 @@ fn append(action: &mut String, note: &str) {
     if action.contains(note) {
         return;
     }
+    // **A sentence ends before the next one starts.** Actions are written
+    // short — "Cool tyres" — and the note joined on read "Cool tyres
+    // Pressure moves this too" on every screen that showed both.
+    let trimmed = action.trim_end();
+    if !trimmed.is_empty() && !trimmed.ends_with(['.', '!', '?', '…', ':']) {
+        action.truncate(trimmed.len());
+        action.push('.');
+    }
     if !action.is_empty() && !action.ends_with(' ') {
         action.push(' ');
     }
@@ -128,6 +136,17 @@ mod tests {
     #![allow(clippy::indexing_slicing)]
     use super::*;
     use crate::engineer::Parameter;
+
+    /// "Cool tyres" and its note were one run-on line on every screen.
+    #[test]
+    fn a_note_starts_a_new_sentence() {
+        let mut action = "Cool tyres".to_string();
+        append(&mut action, "Pressure moves this too.");
+        assert_eq!(action, "Cool tyres. Pressure moves this too.");
+        let mut ended = "Lower the pressure.".to_string();
+        append(&mut ended, "Then three laps.");
+        assert_eq!(ended, "Lower the pressure. Then three laps.");
+    }
 
     fn rec(category: &str, component: &str, severity: Severity, change: bool) -> Recommendation {
         Recommendation {
