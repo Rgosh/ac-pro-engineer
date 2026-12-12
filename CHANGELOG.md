@@ -87,6 +87,12 @@ through a team radio, on the straights and never under braking.
 
 ### Fixed
 
+- **One engineer on the machine.** With the terminal and RG Pro Engineer
+  both running, both spoke every line, a moment apart. The first to speak
+  holds the radio; the other shows subtitles and takes over if the first
+  closes.
+- **A line is timed by the voice that says it**, and the radio's clicks
+  around it, rather than by the male voice's clips.
 - **Two personal bests a few minutes apart are both said.** The radio's
   four-minute cooldown held back the second.
 - **A car's setups are listed before the server answers.** The folder's

@@ -46,6 +46,9 @@ pub const BETWEEN: u64 = 6 * 1000;
 pub const SUBTITLE_AFTER: u64 = 2500;
 /// Fuel is reported every this many laps, and every lap under five.
 pub const FUEL_EVERY: i32 = 5;
+/// What the radio adds around a clip, in milliseconds — see
+/// [`voice::on_the_radio`] — and a player's start-up besides.
+const RADIO_AROUND_MS: u64 = 400;
 /// "Steady", in milliseconds: three tenths, what the line says.
 pub const CLOSE_MS: i32 = 300;
 /// The slowest lap the radio still says the gap for — beyond it the gap is
@@ -216,7 +219,9 @@ impl Radio {
             .get(&waiting.call.key)
             .copied()
             .unwrap_or_else(|| estimated_seconds(&waiting.call.said));
-        let ends = m.now_ms + (seconds * 1000.0) as u64;
+        // The clip, and the radio around it: the lead-in, the button's click
+        // either side, and the time a player takes to start.
+        let ends = m.now_ms + (seconds * 1000.0) as u64 + RADIO_AROUND_MS;
         self.speaking_until = ends;
         self.last_spoke = Some(ends);
         self.subtitle = Some((waiting.call.subtitle.clone(), ends + SUBTITLE_AFTER));
@@ -582,6 +587,14 @@ impl Station {
             return;
         }
         let sound = config.sound();
+        // **The lengths of the voice that speaks.** Taken from the male pack
+        // once, so a female line could still be playing when the radio
+        // thought it had ended.
+        if self.sound.is_none_or(|was| was.voice != sound.voice) {
+            self.radio.lengths = pack::Pack::embedded(sound.voice)
+                .map(|p| p.lengths())
+                .unwrap_or_default();
+        }
         match (&self.player, self.sound) {
             (Some(player), Some(was)) if was != sound => player.set(sound),
             (Some(_), _) => {}

@@ -275,6 +275,43 @@ fn running_as_a_test() -> bool {
         .unwrap_or(false)
 }
 
+/// **One voice on the machine.** The terminal and RG Pro Engineer each hold a
+/// radio, and somebody running both heard every line twice, a moment apart,
+/// two engineers talking over each other. The first copy to speak takes this
+/// lock and keeps it for as long as it runs; any other copy shows its
+/// subtitles and stays quiet, and takes the radio over once the first closes.
+/// One per process, so HEAR IT in the settings speaks in the copy that has
+/// the radio.
+static HELD: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Whether this copy may speak now — taking the radio if nobody has it.
+pub fn ours() -> bool {
+    take(&HELD, &std::env::temp_dir().join("pro-engineer-radio.lock"))
+}
+
+fn take(slot: &std::sync::Mutex<Option<std::fs::File>>, path: &std::path::Path) -> bool {
+    let mut held = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if held.is_some() {
+        return true;
+    }
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+    else {
+        // Nowhere to lock: speak, as before.
+        return true;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            *held = Some(file);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn speak(inbox: Receiver<Order>, mut sound: Sound) {
     let mut pack = Pack::embedded(sound.voice).ok();
     let out = Speakers::find();
@@ -288,6 +325,9 @@ fn speak(inbox: Receiver<Order>, mut sound: Sound) {
                 sound = next;
             }
             Order::Say(key) => {
+                if !ours() {
+                    continue;
+                }
                 let Some(wav) = pack.as_ref().and_then(|p| render(p, &key, sound)) else {
                     continue;
                 };
@@ -380,6 +420,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_one_copy_holds_the_radio() {
+        let path = std::env::temp_dir().join(format!("pe-radio-test-{}.lock", std::process::id()));
+        // Two slots, as two programs would each have one.
+        let first = std::sync::Mutex::new(None);
+        let second = std::sync::Mutex::new(None);
+        assert!(take(&first, &path));
+        assert!(take(&first, &path), "the holder keeps it");
+        assert!(!take(&second, &path), "a second copy stays quiet");
+        *first.lock().unwrap() = None;
+        assert!(
+            take(&second, &path),
+            "and takes over once the first is gone"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn louder_never_clips() {
         for volume in [0.5, 1.0, 1.5, LOUDEST, 5.0] {
             for sample in [-1.0f32, -0.5, 0.0, 0.3, 0.89, 1.0] {
@@ -436,6 +493,10 @@ mod tests {
             render(&pack, "bias.front", Sound::default()).unwrap();
         }
         let each = started.elapsed() / 10;
-        assert!(each.as_millis() < 150, "{each:?} a line");
+        // A debug build, beside every other test on the machine: about a
+        // hundred milliseconds here is a few in the release build. A real
+        // regression — the radio walked twice, a filter per sample made
+        // quadratic — is seconds.
+        assert!(each.as_millis() < 400, "{each:?} a line");
     }
 }
