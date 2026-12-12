@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ac_core"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "ac_tui"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "ac_core",
  "anyhow",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "kn5"
-version = "0.5.9"
+version = "0.6.0"
 
 [[package]]
 name = "kurbo"
@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "tests_suite"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "ac_core",
  "ac_tui",

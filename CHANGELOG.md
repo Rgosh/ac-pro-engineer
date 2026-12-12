@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.6.0] - 2026-12-12
 
 **rFactor 2**, and the engineer on the team radio. rFactor 2 is the third
 game the core reads — tyres across the tread, wear, brakes, ride height,
