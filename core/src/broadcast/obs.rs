@@ -37,6 +37,23 @@ pub const DEFAULT_PORT: u16 = 7878;
 const PAGE: &str = include_str!("obs.html");
 
 /// Serves the stream overlay and keeps the newest frame for it.
+/// The parts of the page that can be left out, by the name the address uses
+/// for each: `?hide=speed,gear`.
+pub const PARTS: [&str; 4] = ["radio", "speed", "gear", "delta"];
+
+/// The page's address on this machine, leaving out `hide`.
+pub fn address(port: u16, hide: &[String]) -> String {
+    let hide: Vec<&str> = PARTS
+        .iter()
+        .copied()
+        .filter(|part| hide.iter().any(|h| h == part))
+        .collect();
+    match hide.is_empty() {
+        true => format!("http://127.0.0.1:{port}/"),
+        false => format!("http://127.0.0.1:{port}/?hide={}", hide.join(",")),
+    }
+}
+
 pub struct ObsSink {
     latest: Arc<Mutex<Vec<u8>>>,
     stop: Arc<AtomicBool>,
@@ -159,6 +176,27 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn the_address_carries_what_is_left_out_in_a_fixed_order() {
+        assert_eq!(address(9500, &[]), "http://127.0.0.1:9500/");
+        let hide = vec![
+            "gear".to_string(),
+            "radio".to_string(),
+            "nonsense".to_string(),
+        ];
+        assert_eq!(
+            address(9500, &hide),
+            "http://127.0.0.1:9500/?hide=radio,gear"
+        );
+    }
+
+    #[test]
+    fn every_part_the_address_names_is_on_the_page() {
+        for part in PARTS {
+            assert!(PAGE.contains(&format!("data-part=\"{part}\"")), "{part}");
+        }
+    }
     use crate::overlay::frame::flags;
 
     fn get(address: &str, path: &str) -> String {

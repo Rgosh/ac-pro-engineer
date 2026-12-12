@@ -30,21 +30,28 @@
 </style>
 </head>
 <body>
-  <div class="radio" id="radio">
+  <div class="radio" id="radio" data-part="radio">
     <div class="who">ENGINEER · RADIO</div>
     <div class="said" id="said"></div>
     <div class="detail" id="detail"></div>
   </div>
   <div class="chip off" id="chip">
-    <span><b id="speed">0</b> km/h</span>
-    <span>gear <b id="gear">N</b></span>
-    <span id="delta"></span>
+    <span data-part="speed"><b id="speed">0</b> km/h</span>
+    <span data-part="gear">gear <b id="gear">N</b></span>
+    <span id="delta" data-part="delta"></span>
     <span class="brand">PRO ENGINEER · proengineer.app</span>
   </div>
 <script>
   // Five times a second, from the program on this machine. A request that
   // fails — the program closed — leaves the last picture and tries again.
   const $ = (id) => document.getElementById(id);
+  // What the address leaves out — `?hide=speed,gear` — so each OBS scene
+  // can carry its own selection. Set once; the page never changes it.
+  const hidden = new Set((new URLSearchParams(location.search).get("hide") || "")
+    .split(",").map((part) => part.trim()).filter(Boolean));
+  for (const element of document.querySelectorAll("[data-part]")) {
+    if (hidden.has(element.dataset.part)) element.style.display = "none";
+  }
   const gear = (g) => (g < 0 ? "R" : g === 0 ? "N" : String(g));
   async function tick() {
     try {

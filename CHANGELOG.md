@@ -36,10 +36,22 @@ through a team radio, on the straights and never under braking.
   right. The terminal's launcher shows it; **I** sets up the rest.
 - **The engineer talks about your pace, not only your car.** A lap under
   your own stored record for that car and circuit — over every session the
-  program has kept, not just this one — is called as a record; a lap within
-  three tenths of the session best is "close one"; three laps within three
-  tenths of each other are "that's the rhythm". One line about pace a lap,
-  the best news of them, in both voices.
+  program has kept, not just this one — is called as a record; every other
+  lap gets its gap to the best in tenths ("zero point four off your best",
+  up to a second and a half); three laps within three tenths of each other
+  are "that's the rhythm". One line about pace a lap, the best news of them.
+- **And about the race.** Laps to go (15, 10, the last five, and "last
+  lap, bring it home"), minutes to go in a race to a clock, and your place
+  once it has changed and held for four seconds — never the grid, never a
+  pass and a pass back in one corner. Only in a race.
+- **Louder.** The radio's volume goes to 200 %, held under a soft limiter
+  so it carries over an engine without clipping; the default is 100 %.
+- **Where a lap left the road** (`incidents`): the trace keeps how many
+  wheels were off at each instant, and `off_track` turns it into stretches —
+  three wheels or more, Assetto Corsa's own rule. A lap saved before this
+  says nothing rather than claiming it was clean.
+- **The stream overlay shows what you choose**: `?hide=radio,speed,gear,
+  delta` in its address, so two OBS scenes can carry two sets.
 - **The terminal shows your record here** — `REC:` beside the session's
   best in the footer, your own fastest at this circuit over every session
   kept (`RecordManager::own_best`, which never answers with the static
