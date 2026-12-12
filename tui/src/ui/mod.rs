@@ -420,6 +420,15 @@ impl UIRenderer {
             (0.0, 0.0, 0.0, 0, 0)
         };
 
+        let record = (!app.is_demo_mode)
+            .then(|| {
+                app.record_manager.own_best(
+                    &app.session_info.car_name,
+                    &app.session_info.track_name,
+                    &app.session_info.track_config,
+                )
+            })
+            .flatten();
         let car = if app.session_info.car_name.is_empty() {
             "No Car".to_string()
         } else {
@@ -483,6 +492,17 @@ impl UIRenderer {
                 Style::default().bg(Color::Magenta).fg(Color::White),
             ),
             Span::raw(" "),
+            // **The record to beat**: this driver's own fastest here over
+            // every session kept, today's included. Nothing in demo, where
+            // nothing is anybody's record.
+            Span::styled(
+                match record {
+                    Some(ms) => format!(" REC: {} ", fmt_lap(ms)),
+                    None => String::new(),
+                },
+                Style::default().bg(Color::Yellow).fg(Color::Black),
+            ),
+            Span::raw(if record.is_some() { " " } else { "" }),
             Span::styled(
                 format!(" 🌡️ A:{:.0}° R:{:.0}° ", air, road),
                 Style::default().bg(Color::Yellow).fg(Color::Black),

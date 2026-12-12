@@ -40,6 +40,10 @@ through a team radio, on the straights and never under braking.
   three tenths of the session best is "close one"; three laps within three
   tenths of each other are "that's the rhythm". One line about pace a lap,
   the best news of them, in both voices.
+- **The terminal shows your record here** — `REC:` beside the session's
+  best in the footer, your own fastest at this circuit over every session
+  kept (`RecordManager::own_best`, which never answers with the static
+  reference).
 - **"Not measured", not zero, for aids and the delta**: two capabilities,
   `aids` and `lap_delta`. rFactor 2 publishes neither, and its screens
   say so instead of "TC 0" and "+0.000".
