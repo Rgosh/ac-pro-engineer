@@ -333,6 +333,9 @@ pub struct SetupManager {
 
     pub details_scroll: Arc<Mutex<usize>>,
     pub loading_tick: Arc<Mutex<usize>>,
+    /// The car whose folders have been read at least once — see
+    /// [`SetupManager::has_looked`].
+    looked_for: Arc<Mutex<String>>,
 
     /// Configured AC Documents folder, empty when auto-detecting. Shared so
     /// the background scan thread resolves the same directory the UI does.
@@ -410,6 +413,7 @@ impl SetupManager {
 
             details_scroll: Arc::new(Mutex::new(0)),
             loading_tick: Arc::new(Mutex::new(0)),
+            looked_for: Arc::new(Mutex::new(String::new())),
 
             documents_override: Arc::new(Mutex::new(PathBuf::new())),
 
@@ -427,6 +431,7 @@ impl SetupManager {
         let fetch_state_clone = manager.fetch_state.clone();
         let documents_clone = manager.documents_override.clone();
         let manifest_clone = manager.manifest.clone();
+        let looked_clone = manager.looked_for.clone();
 
         let shutdown_loop = shutdown.clone();
 
@@ -486,6 +491,18 @@ impl SetupManager {
                         Some(store) => (store.scan)(&car, &track, &configured_docs),
                         None => Vec::new(),
                     };
+                    // **What is on disk, before asking the network.** The list
+                    // used to be published once the server had answered, so on
+                    // a slow connection — or none — a car with a dozen setups
+                    // in its folder read "none found" for as long as the
+                    // request took. Only when the list is empty or of another
+                    // car: on a routine rescan the one already shown carries
+                    // the server's setups, and replacing it with the local half
+                    // would blink them out and back.
+                    if context_changed || setups_clone.safe_lock().is_empty() {
+                        *setups_clone.safe_lock() = all_setups.clone();
+                    }
+                    *looked_clone.safe_lock() = car.clone();
                     let current_state = fetch_state_clone.safe_lock().clone();
 
                     match current_state {
@@ -704,6 +721,13 @@ impl SetupManager {
             *self.fetch_state.safe_lock() = FetchState::Idle;
             *self.details_scroll.safe_lock() = 0;
         }
+    }
+
+    /// Whether the folders of the current car have been read yet. Until they
+    /// have, an empty list is "still looking", not "there are none".
+    pub fn has_looked(&self) -> bool {
+        let car = self.current_car.safe_lock().clone();
+        !car.is_empty() && *self.looked_for.safe_lock() == car
     }
 
     pub fn get_setups(&self) -> Vec<CarSetup> {
