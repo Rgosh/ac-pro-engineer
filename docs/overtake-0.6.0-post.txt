@@ -1,0 +1,46 @@
+🎙️ v0.6.0 — rFactor 2, And The Engineer On The Radio
+
+The engineer used to only write. Now it speaks — what is happening to the car, why, and what to do — on the straights and never under braking. And the core reads a third game: rFactor 2. Website: https://proengineer.app
+
+Still free. No account, no paid tier, nothing to unlock. The core stays open source (AGPL).
+
+
+ RFACTOR 2
+
+* Read through TheIronWolf's rF2 Shared Memory Map Plugin (GPL-3.0, https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin): tyres across the tread, wear, brakes, ride height, sectors and track limits, force feedback, and the class the game names.
+* The map from the circuit's own files: the AI's line, the road's width, the pit lane and the DRS zones.
+* The plugin installs on a key: [I] on the start screen fetches it from its author's link, checks it against the 3.7.15.1 release, puts it in Bin64/Plugins and switches it on — saying first that it is someone else's program.
+* What it does not publish — aids and a delta — reads "not measured", never zero.
+* On Linux, a paused rFactor 2 (it pauses on Alt+Tab) is not taken for a closed one, and the bridge is started as a helper rather than as the game, so Steam neither refuses the next launch nor closes a running game.
+
+
+ THE RADIO
+
+* A line for every finding the engineer makes, written for the ear. Two voices, male and female, built into the program — nothing to download, works offline. Ctrl+R turns the voice off and on; the subtitles stay in the footer.
+* Your pace: the gap to your best after every lap, a new best, a record over every session kept at that circuit, three steady laps.
+* The race: laps to go, the last lap, minutes to go in a race to a clock, your position once it has changed and held.
+* Fuel every few laps, and every lap when it is short.
+* Volume up to 200 % under a limiter.
+* One voice on the machine: with RG Pro Engineer open too, the first to speak holds the radio and the other shows subtitles.
+* A stream overlay for OBS: a transparent page with the engineer's line as a subtitle, speed, gear and delta — choose which by its address.
+
+
+ Also New
+
+* READY TO DRIVE on the start screen: every game, planned ones included, what each needs, and [I] to set up the rest.
+* REC: in the footer — your own record at the circuit beside today's best.
+* Where a lap left the road is kept with every lap, for the map.
+
+
+ Fixed
+
+* Two personal bests a few minutes apart are both said.
+* A car's setups on disk are listed before the server answers, not after.
+* The terminal's bridge follows the game: started when it starts, stopped when it closes.
+
+
+ How to Update
+
+The terminal offers the update itself. Or download v0.6.0 from the GitHub release: https://github.com/Rgosh/ac-pro-engineer/releases/latest
+
+https://proengineer.app
