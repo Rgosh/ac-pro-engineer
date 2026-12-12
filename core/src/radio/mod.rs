@@ -9,9 +9,10 @@
 //!
 //! 1. **What is worth saying.** A finding of the engineer's that has a line in
 //!    [`lines::LINES`], or an event: the radio check, a personal best (of
-//!    the session, or of every session kept), a lap close to the best, three
-//!    steady laps, fuel every few laps, the start of a drift. One line about
-//!    pace a lap, the best news of them. A finding is said once and then
+//!    the session, or of every session kept), how far a lap was off the best,
+//!    three steady laps, fuel every few laps, the start of a drift — and in a
+//!    race, the laps or minutes left and a place gained or lost. One line
+//!    about pace a lap, the best news of them. A finding is said once and then
 //!    not again for [`REPEAT_AFTER`], unless it gets worse.
 //! 2. **What first.** Urgent before anything (a locking rear, fuel gone),
 //!    then the engineer's own order — most severe first, which is the order
@@ -45,8 +46,20 @@ pub const BETWEEN: u64 = 6 * 1000;
 pub const SUBTITLE_AFTER: u64 = 2500;
 /// Fuel is reported every this many laps, and every lap under five.
 pub const FUEL_EVERY: i32 = 5;
-/// "Close" and "steady", in milliseconds: three tenths, what the lines say.
+/// "Steady", in milliseconds: three tenths, what the line says.
 pub const CLOSE_MS: i32 = 300;
+/// The slowest lap the radio still says the gap for — beyond it the gap is
+/// a mistake, not pace, and the driver knows.
+pub const OFF_SAID_UP_TO_MS: i32 = 1500;
+/// Laps left in a race that are said: the last five, ten and fifteen.
+const LAPS_SAID: [i32; 6] = [15, 10, 5, 4, 3, 2];
+/// Minutes left in a race to a clock that are said.
+const MINUTES_SAID: [i32; 6] = [15, 10, 5, 3, 2, 1];
+/// A place has to hold this long before it is said, so a pass and a pass
+/// back in one corner are not two lines.
+const PLACE_HELD_MS: u64 = 4_000;
+/// And places are said no more often than this.
+const PLACE_EVERY_MS: u64 = 20_000;
 
 /// What the car and the engineer are doing this tick. Filled in by the front
 /// end from what it already holds; nothing in it is computed for the radio.
@@ -67,6 +80,15 @@ pub struct Moment<'a> {
     /// This driver's own best in this car here before this session, from
     /// the records the program keeps. 0 when they have none.
     pub record_ms: i32,
+    /// A race, rather than practice or qualifying — laps left and places are
+    /// only said in one.
+    pub race: bool,
+    /// Laps in a lap-limited race, 0 when it runs to a clock.
+    pub total_laps: i32,
+    /// Time left in the session, in milliseconds; 0 when the game says none.
+    pub time_left_ms: f32,
+    /// The driver's place, 0 when the game does not say.
+    pub position: i32,
     /// Laps of fuel left, when the engineer knows.
     pub fuel_laps: Option<f32>,
     /// The engineer reads the driving as a drift (see [`crate::drift`]).
@@ -128,6 +150,12 @@ pub struct Radio {
     record_ms: i32,
     /// The last three lap times, newest last, for "steady".
     recent: Vec<i32>,
+    /// Minutes left as last seen, rounded up; 0 before the first look.
+    minutes_left: i32,
+    /// The place now and since when; the place last said; when it was said.
+    place: (i32, u64),
+    place_said: i32,
+    place_called: Option<u64>,
     lap_seen: i32,
     was_drifting: bool,
     /// How long each clip lasts, from the voice pack, for when the subtitle
@@ -224,6 +252,14 @@ impl Radio {
             if lap > 0 {
                 self.pace(m, lap, first);
             }
+            if m.race && m.total_laps > 0 {
+                let left = m.total_laps - m.lap_count;
+                if left == 1 {
+                    self.event(Event::LastLap, None, m.now_ms, String::new());
+                } else if LAPS_SAID.contains(&left) {
+                    self.event(Event::LapsToGo, Some(left as u32), m.now_ms, String::new());
+                }
+            }
             if let Some(laps) = m.fuel_laps {
                 let whole = laps.floor() as i32;
                 if whole >= 2 && (whole < 5 || m.lap_count % FUEL_EVERY == 0) {
@@ -235,10 +271,60 @@ impl Radio {
                 }
             }
         }
+        self.notice_the_race(m);
         if m.drifting && !self.was_drifting {
             self.event(Event::Drifting, None, m.now_ms, String::new());
         }
         self.was_drifting = m.drifting;
+    }
+
+    /// Minutes left in a race to a clock, and a place that has changed.
+    fn notice_the_race(&mut self, m: &Moment<'_>) {
+        if !m.race {
+            return;
+        }
+        if m.total_laps == 0 && m.time_left_ms > 0.0 {
+            // Rounded up, so "ten minutes" is said as the clock passes 10:00.
+            let minutes = (m.time_left_ms / 60_000.0).ceil() as i32;
+            let crossed = self.minutes_left > 0 && minutes < self.minutes_left;
+            if crossed && minutes == 1 {
+                self.event(Event::LastMinute, None, m.now_ms, String::new());
+            } else if crossed && MINUTES_SAID.contains(&minutes) {
+                self.event(
+                    Event::MinutesToGo,
+                    Some(minutes as u32),
+                    m.now_ms,
+                    String::new(),
+                );
+            }
+            self.minutes_left = minutes;
+        }
+        if m.position > 0 {
+            if m.position != self.place.0 {
+                self.place = (m.position, m.now_ms);
+            }
+            let (place, since) = self.place;
+            // The grid is where the race starts, not news.
+            if self.place_said == 0 {
+                self.place_said = place;
+            }
+            let held = m.now_ms.saturating_sub(since) >= PLACE_HELD_MS;
+            let rested = self
+                .place_called
+                .is_none_or(|at| m.now_ms.saturating_sub(at) >= PLACE_EVERY_MS);
+            let said_up_to = lines::for_event(Event::Position)
+                .and_then(|line| line.values)
+                .map_or(0, |(_, high)| high as i32);
+            if place != self.place_said && held && rested && place <= said_up_to {
+                let detail = match place < self.place_said {
+                    true => format!("up from P{}", self.place_said),
+                    false => format!("down from P{}", self.place_said),
+                };
+                self.place_said = place;
+                self.place_called = Some(m.now_ms);
+                self.event(Event::Position, Some(place as u32), m.now_ms, detail);
+            }
+        }
     }
 
     /// One line about the lap that just closed, the best news of them: a
@@ -283,9 +369,13 @@ impl Radio {
             self.event(Event::Steady, None, m.now_ms, detail);
             return;
         }
-        if lap - session_best <= CLOSE_MS {
-            let detail = format!("{} — {} off", lap_time(lap), gap(lap - session_best));
-            self.event(Event::CloseToBest, None, m.now_ms, detail);
+        // **The gap, every lap**, the way an engineer gives it: "zero point
+        // four off your best". Rounded to the tenth the clip says.
+        let off = lap - session_best;
+        if (1..=OFF_SAID_UP_TO_MS).contains(&off) {
+            let tenths = ((off + 50) / 100).clamp(1, 15) as u32;
+            let detail = format!("{} — {} off", lap_time(lap), gap(off));
+            self.event(Event::OffBest, Some(tenths), m.now_ms, detail);
         }
     }
 
@@ -477,6 +567,10 @@ impl Station {
             last_lap_ms: session.last_lap_ms,
             best_lap_ms: session.best_lap_ms,
             record_ms,
+            race: session.kind == crate::games::SessionKind::Race,
+            total_laps: session.total_laps,
+            time_left_ms: session.session_time_left_ms,
+            position: session.position,
             fuel_laps: (fuel > 0.0).then_some(fuel),
             drifting: engineer.drifting(session),
             advice,
@@ -658,15 +752,120 @@ mod tests {
     }
 
     #[test]
-    fn a_lap_close_to_the_best_is_said_and_a_slow_one_is_not() {
-        assert_eq!(keys(&laps(0, &[100_000, 100_250])), ["lap.close"]);
-        assert!(keys(&laps(0, &[100_000, 101_000])).is_empty());
+    fn the_gap_to_the_best_is_said_in_tenths_and_a_mistake_is_not() {
+        assert_eq!(keys(&laps(0, &[100_000, 100_250])), ["lap.off.0.3"]);
+        assert_eq!(keys(&laps(0, &[100_000, 101_440])), ["lap.off.1.4"]);
+        assert!(keys(&laps(0, &[100_000, 104_000])).is_empty());
+        let off = laps(0, &[100_000, 100_250]);
+        assert_eq!(off.last().unwrap().said, "Zero point three off your best.");
     }
 
     #[test]
-    fn three_steady_laps_say_so_instead_of_close() {
+    fn three_steady_laps_say_so_instead_of_the_gap() {
         let said = laps(0, &[100_000, 100_200, 100_100]);
-        assert_eq!(keys(&said), ["lap.close", "lap.steady"], "{said:?}");
+        assert_eq!(keys(&said), ["lap.off.0.2", "lap.steady"], "{said:?}");
+    }
+
+    /// A race of `total` laps, driven lap by lap, at a constant pace.
+    fn race(total: i32) -> Vec<Call> {
+        let mut radio = Radio::new();
+        let mut said = Vec::new();
+        let mut t = 0;
+        for done in 0..total {
+            for _ in 0..1_200 {
+                let mut m = moment(t, &[]);
+                m.race = true;
+                m.total_laps = total;
+                m.lap_count = done;
+                m.last_lap_ms = if done > 0 { 100_000 } else { 0 };
+                said.extend(radio.tick(&m));
+                t += 50;
+            }
+        }
+        said
+    }
+
+    #[test]
+    fn the_laps_left_are_counted_down_and_the_last_is_its_own_line() {
+        let said = race(12);
+        let about_the_race: Vec<&str> = keys(&said)
+            .into_iter()
+            .filter(|key| key.starts_with("race."))
+            .collect();
+        assert_eq!(
+            about_the_race,
+            [
+                "race.laps.10",
+                "race.laps.5",
+                "race.laps.4",
+                "race.laps.3",
+                "race.laps.2",
+                "race.last"
+            ],
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn minutes_are_said_as_the_clock_passes_them() {
+        let mut radio = Radio::new();
+        let mut said = Vec::new();
+        let mut t = 0;
+        let mut left = 12.0 * 60_000.0;
+        while left > 0.0 {
+            let mut m = moment(t, &[]);
+            m.race = true;
+            m.time_left_ms = left;
+            said.extend(radio.tick(&m));
+            t += 50;
+            left -= 50.0;
+        }
+        assert_eq!(
+            keys(&said),
+            [
+                "race.minutes.10",
+                "race.minutes.5",
+                "race.minutes.3",
+                "race.minutes.2",
+                "race.minute"
+            ],
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_place_is_said_once_it_holds_and_the_grid_is_not() {
+        let mut radio = Radio::new();
+        let mut said = Vec::new();
+        // P5 off the grid, a pass and a pass back inside a second, then P4
+        // for good.
+        let places = [(5, 0u64), (4, 30_000), (5, 30_800), (4, 40_000)];
+        let mut t = 0;
+        while t < 80_000 {
+            let place = places.iter().rev().find(|(_, from)| t >= *from).unwrap().0;
+            let mut m = moment(t, &[]);
+            m.race = true;
+            m.position = place;
+            said.extend(radio.tick(&m));
+            t += 50;
+        }
+        assert_eq!(keys(&said), ["race.position.4"], "{said:?}");
+        let call = said.iter().find(|c| c.key == "race.position.4").unwrap();
+        assert_eq!(call.subtitle.detail, "up from P5");
+    }
+
+    #[test]
+    fn nothing_about_the_race_outside_one() {
+        let mut radio = Radio::new();
+        let mut said = Vec::new();
+        for (i, t) in (0..60_000).step_by(50).enumerate() {
+            let mut m = moment(t, &[]);
+            m.total_laps = 10;
+            m.time_left_ms = 300_000.0 - i as f32 * 50.0;
+            m.position = if t > 10_000 { 2 } else { 3 };
+            said.extend(radio.tick(&m));
+        }
+        assert!(keys(&said).is_empty(), "{said:?}");
     }
 
     #[test]

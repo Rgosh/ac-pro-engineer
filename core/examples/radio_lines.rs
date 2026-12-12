@@ -15,6 +15,17 @@ fn main() {
     for line in LINES {
         let said = line.said;
         match line.values {
+            // Tenths go to the voice bank as `t=0.1..1.5`, which it labels
+            // `0.1` — the same key `clip_key` asks for.
+            Some((low, high)) if line.in_tenths() => println!(
+                "{}.{{t}}\t{}\t{said}\tt={}.{}..{}.{}",
+                line.id,
+                line.style.name(),
+                low / 10,
+                low % 10,
+                high / 10,
+                high % 10
+            ),
             Some((low, high)) => println!(
                 "{}.{{n}}\t{}\t{said}\tn={low}..{high}",
                 line.id,

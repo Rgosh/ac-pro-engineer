@@ -269,6 +269,11 @@ pub struct OverlayConfig {
     /// The port OBS's browser source reads, on 127.0.0.1.
     #[serde(default = "default_obs_port")]
     pub obs_port: u16,
+    /// What the stream overlay leaves out: any of `radio`, `speed`, `gear`,
+    /// `delta`. Carried in the page's address, so two OBS scenes can show
+    /// two different sets from one program.
+    #[serde(default)]
+    pub obs_hide: Vec<String>,
     /// Listen here for frames another machine is broadcasting, as `ip:port`.
     /// Empty is off.
     ///
@@ -322,7 +327,8 @@ pub struct RadioConfig {
     pub subtitles: bool,
     #[serde(default)]
     pub voice: crate::radio::pack::Voice,
-    /// 0..1.
+    /// 0..2. Above 1 the voice is made louder and held under a limiter, so
+    /// it carries over an engine without clipping.
     #[serde(default = "default_radio_volume")]
     pub volume: f32,
     /// The team-radio effect; off is the voice plainly.
@@ -335,7 +341,7 @@ fn default_obs_port() -> u16 {
 }
 
 fn default_radio_volume() -> f32 {
-    0.8
+    1.0
 }
 
 impl Default for RadioConfig {
@@ -355,7 +361,7 @@ impl RadioConfig {
     pub fn sound(&self) -> crate::radio::voice::Sound {
         crate::radio::voice::Sound {
             voice: self.voice,
-            volume: self.volume.clamp(0.0, 1.0),
+            volume: self.volume.clamp(0.0, crate::radio::voice::LOUDEST),
             radio: self.effect,
         }
     }
@@ -430,6 +436,7 @@ impl Default for OverlayConfig {
             broadcast_name: String::new(),
             obs_enabled: false,
             obs_port: default_obs_port(),
+            obs_hide: Vec::new(),
             receive_from: String::new(),
             receive_enabled: true,
             subscriptions: true,

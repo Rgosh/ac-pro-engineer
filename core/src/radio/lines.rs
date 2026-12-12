@@ -67,10 +67,20 @@ pub enum Event {
     /// A lap faster than this driver has ever been in this car here — not
     /// just this session, every session the program has kept.
     BestEver,
-    /// A lap within [`super::CLOSE_MS`] of the session best without beating it.
-    CloseToBest,
+    /// How far the lap that just closed was off the session best, in tenths.
+    OffBest,
     /// Three laps running within [`super::CLOSE_MS`] of each other.
     Steady,
+    /// A race with laps left to run.
+    LapsToGo,
+    /// The last lap of a race.
+    LastLap,
+    /// A race to a clock, minutes left.
+    MinutesToGo,
+    /// The last minute of a race to a clock.
+    LastMinute,
+    /// The driver's place in a race, once it has changed and held.
+    Position,
 }
 
 /// One thing the engineer can say.
@@ -151,18 +161,53 @@ pub const LINES: &[Line] = &[
         Event::BestEver,
         "That's the fastest you've ever been here. New personal record.",
     ),
-    event(
-        "lap.close",
-        Report,
-        Event::CloseToBest,
-        "Close one. That's within three tenths of your best.",
-    ),
+    Line {
+        id: "lap.off",
+        style: Report,
+        trigger: Trigger::Event(Event::OffBest),
+        said: "{t} off your best.",
+        values: Some((1, 15)),
+    },
     event(
         "lap.steady",
         Praise,
         Event::Steady,
         "Three laps within three tenths. That's the rhythm, keep it there.",
     ),
+    // ── The race ─────────────────────────────────────────────────────────
+    Line {
+        id: "race.laps",
+        style: Report,
+        trigger: Trigger::Event(Event::LapsToGo),
+        said: "{n} laps to go.",
+        values: Some((2, 15)),
+    },
+    event(
+        "race.last",
+        Urgent,
+        Event::LastLap,
+        "Last lap. Bring it home.",
+    ),
+    Line {
+        id: "race.minutes",
+        style: Report,
+        trigger: Trigger::Event(Event::MinutesToGo),
+        said: "{n} minutes to go.",
+        values: Some((2, 15)),
+    },
+    event(
+        "race.minute",
+        Urgent,
+        Event::LastMinute,
+        "One minute to go. Keep it clean.",
+    ),
+    Line {
+        id: "race.position",
+        style: Report,
+        trigger: Trigger::Event(Event::Position),
+        said: "Position {n}.",
+        values: Some((1, 24)),
+    },
     Line {
         id: "fuel.laps",
         style: Report,
@@ -258,7 +303,7 @@ pub const LINES: &[Line] = &[
         "Camber",
         None,
         None,
-        "Camber's off. One edge of the tyre is doing all the work. The temperatures are on your screen.",
+        "Camber's off. One edge of the tyre is doing all the work. Worth a look when you're in.",
     ),
     advice(
         "rejoin.cold",
@@ -419,16 +464,35 @@ pub fn spoken_number(n: u32) -> String {
 /// A line's text with its value in, the way the voice bank speaks it.
 pub fn spoken(line: &Line, value: Option<u32>) -> String {
     match value {
+        Some(n) if line.in_tenths() => {
+            let said = format!("{} point {}", spoken_number(n / 10), spoken_number(n % 10));
+            // A sentence starts with a capital, whatever the value.
+            let mut chars = said.chars();
+            let said = chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default();
+            line.said.replace("{t}", &said)
+        }
         Some(n) => line.said.replace("{n}", &spoken_number(n)),
         None => line.said.to_string(),
     }
 }
 
-/// The clip's name for a line and its value.
+/// The clip's name for a line and its value: `fuel.laps.12`, and for a value
+/// in tenths `lap.off.0.3` — the voice bank's own label for 0.3.
 pub fn clip_key(line: &Line, value: Option<u32>) -> String {
     match value {
+        Some(n) if line.in_tenths() => format!("{}.{}.{}", line.id, n / 10, n % 10),
         Some(n) => format!("{}.{n}", line.id),
         None => line.id.to_string(),
+    }
+}
+
+impl Line {
+    /// The value is a number of tenths, `{t}`, said "zero point three".
+    pub fn in_tenths(&self) -> bool {
+        self.said.contains("{t}")
     }
 }
 
@@ -451,9 +515,9 @@ mod tests {
     fn a_value_line_has_a_value_and_only_then() {
         for line in LINES {
             assert_eq!(
-                line.said.contains("{n}"),
+                line.said.contains("{n}") || line.said.contains("{t}"),
                 line.values.is_some(),
-                "{}: `{{n}}` and `values` must come together",
+                "{}: `{{n}}` or `{{t}}`, and `values`, must come together",
                 line.id
             );
         }

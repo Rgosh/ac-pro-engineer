@@ -119,6 +119,24 @@ impl Noise {
     }
 }
 
+/// The loudest the volume goes: twice the clip's own level, under
+/// [`limited`].
+pub const LOUDEST: f32 = 2.0;
+
+/// A sample after the volume, held under full scale by a soft knee rather
+/// than clipped: untouched up to 0.7, and the rest bent towards 1.0. Turning
+/// the radio up past the clip's own level makes it denser and louder —
+/// which is what carries over an engine — instead of distorted.
+pub fn limited(sample: f32, volume: f32) -> f32 {
+    const KNEE: f32 = 0.7;
+    let x = sample * volume.clamp(0.0, LOUDEST);
+    let a = x.abs();
+    if a <= KNEE {
+        return x;
+    }
+    x.signum() * (KNEE + (1.0 - KNEE) * ((a - KNEE) / (1.0 - KNEE)).tanh())
+}
+
 /// A clean clip, as a driver hears it on the radio.
 pub fn on_the_radio(clean: &[f32], rate: u32, volume: f32) -> Vec<f32> {
     let lead = (0.05 * rate as f32) as usize;
@@ -168,8 +186,8 @@ pub fn on_the_radio(clean: &[f32], rate: u32, volume: f32) -> Vec<f32> {
     }
     out.extend((0..click).map(|_| noise.next() * 0.25));
     let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-6);
-    let gain = 0.89 / peak * volume.clamp(0.0, 1.0);
-    out.iter_mut().for_each(|s| *s *= gain);
+    let gain = 0.89 / peak;
+    out.iter_mut().for_each(|s| *s = limited(*s * gain, volume));
     out
 }
 
@@ -202,7 +220,7 @@ pub fn render(pack: &Pack, key: &str, sound: Sound) -> Option<Vec<u8>> {
     let samples = if sound.radio {
         on_the_radio(&clean, rate, sound.volume)
     } else {
-        clean.iter().map(|s| s * sound.volume).collect()
+        clean.iter().map(|s| limited(*s, sound.volume)).collect()
     };
     Some(wav(&samples, rate))
 }
@@ -360,6 +378,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn louder_never_clips() {
+        for volume in [0.5, 1.0, 1.5, LOUDEST, 5.0] {
+            for sample in [-1.0f32, -0.5, 0.0, 0.3, 0.89, 1.0] {
+                let out = limited(sample, volume);
+                assert!(out.abs() <= 1.0, "{sample} at {volume} → {out}");
+            }
+        }
+        // Quiet passages are untouched, and louder is louder.
+        assert_eq!(limited(0.3, 1.0), 0.3);
+        assert!(limited(0.6, 2.0) > limited(0.6, 1.0));
+    }
 
     #[test]
     fn a_clip_decodes_to_its_length() {
