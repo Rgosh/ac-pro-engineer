@@ -8,8 +8,10 @@
 //! What it decides, in order:
 //!
 //! 1. **What is worth saying.** A finding of the engineer's that has a line in
-//!    [`lines::LINES`], or an event: the radio check, a personal best, fuel
-//!    every few laps, the start of a drift. A finding is said once and then
+//!    [`lines::LINES`], or an event: the radio check, a personal best (of
+//!    the session, or of every session kept), a lap close to the best, three
+//!    steady laps, fuel every few laps, the start of a drift. One line about
+//!    pace a lap, the best news of them. A finding is said once and then
 //!    not again for [`REPEAT_AFTER`], unless it gets worse.
 //! 2. **What first.** Urgent before anything (a locking rear, fuel gone),
 //!    then the engineer's own order — most severe first, which is the order
@@ -43,6 +45,8 @@ pub const BETWEEN: u64 = 6 * 1000;
 pub const SUBTITLE_AFTER: u64 = 2500;
 /// Fuel is reported every this many laps, and every lap under five.
 pub const FUEL_EVERY: i32 = 5;
+/// "Close" and "steady", in milliseconds: three tenths, what the lines say.
+pub const CLOSE_MS: i32 = 300;
 
 /// What the car and the engineer are doing this tick. Filled in by the front
 /// end from what it already holds; nothing in it is computed for the radio.
@@ -60,6 +64,9 @@ pub struct Moment<'a> {
     pub lap_count: i32,
     pub last_lap_ms: i32,
     pub best_lap_ms: i32,
+    /// This driver's own best in this car here before this session, from
+    /// the records the program keeps. 0 when they have none.
+    pub record_ms: i32,
     /// Laps of fuel left, when the engineer knows.
     pub fuel_laps: Option<f32>,
     /// The engineer reads the driving as a drift (see [`crate::drift`]).
@@ -117,6 +124,10 @@ pub struct Radio {
     subtitle: Option<(Subtitle, u64)>,
     checked: bool,
     best_ms: i32,
+    /// The record this session has to beat, lowered by every lap that does.
+    record_ms: i32,
+    /// The last three lap times, newest last, for "steady".
+    recent: Vec<i32>,
     lap_seen: i32,
     was_drifting: bool,
     /// How long each clip lasts, from the voice pack, for when the subtitle
@@ -197,16 +208,21 @@ impl Radio {
             self.checked = true;
             self.event(Event::RadioCheck, None, m.now_ms, String::new());
         }
+        // The record as it stood before the lap that is closing now: read on
+        // every tick without a new lap, so a front end that writes this lap
+        // into the records on the same tick cannot make it its own record.
+        if m.lap_count <= self.lap_seen && m.record_ms > 0 {
+            self.record_ms = match self.record_ms {
+                0 => m.record_ms,
+                mine => mine.min(m.record_ms),
+            };
+        }
         if m.lap_count > self.lap_seen {
             let first = self.lap_seen == 0 && self.best_ms == 0;
             self.lap_seen = m.lap_count;
-            if m.last_lap_ms > 0 && (self.best_ms == 0 || m.last_lap_ms < self.best_ms) {
-                // The first timed lap is a best by definition and says
-                // nothing; a best is news when it beats one.
-                if self.best_ms > 0 && !first {
-                    self.event(Event::PersonalBest, None, m.now_ms, lap_time(m.last_lap_ms));
-                }
-                self.best_ms = m.last_lap_ms;
+            let lap = m.last_lap_ms;
+            if lap > 0 {
+                self.pace(m, lap, first);
             }
             if let Some(laps) = m.fuel_laps {
                 let whole = laps.floor() as i32;
@@ -225,13 +241,64 @@ impl Radio {
         self.was_drifting = m.drifting;
     }
 
+    /// One line about the lap that just closed, the best news of them: a
+    /// record over every session, a best of this one, three steady laps, a
+    /// lap close to the best. Two at once would be the radio talking over
+    /// its own good news.
+    fn pace(&mut self, m: &Moment<'_>, lap: i32, first: bool) {
+        let session_best = self.best_ms;
+        self.recent.push(lap);
+        if self.recent.len() > 3 {
+            self.recent.remove(0);
+        }
+        let record = self.record_ms;
+        if record > 0 && lap < record {
+            self.record_ms = lap;
+            if lap < session_best || session_best == 0 {
+                self.best_ms = lap;
+            }
+            let detail = format!(
+                "{} — {} under your record",
+                lap_time(lap),
+                gap(record - lap)
+            );
+            self.event(Event::BestEver, None, m.now_ms, detail);
+            return;
+        }
+        if session_best == 0 || lap < session_best {
+            self.best_ms = lap;
+            // The first timed lap is a best by definition and says nothing; a
+            // best is news when it beats one.
+            if session_best > 0 && !first {
+                self.event(Event::PersonalBest, None, m.now_ms, lap_time(lap));
+            }
+            return;
+        }
+        let spread = self.recent.iter().max().zip(self.recent.iter().min());
+        if self.recent.len() == 3
+            && let Some((slowest, fastest)) = spread
+            && slowest - fastest <= CLOSE_MS
+        {
+            let detail = format!("{} to {}", lap_time(*fastest), lap_time(*slowest));
+            self.event(Event::Steady, None, m.now_ms, detail);
+            return;
+        }
+        if lap - session_best <= CLOSE_MS {
+            let detail = format!("{} — {} off", lap_time(lap), gap(lap - session_best));
+            self.event(Event::CloseToBest, None, m.now_ms, detail);
+        }
+    }
+
     fn event(&mut self, event: Event, value: Option<u32>, now: u64, detail: String) {
         let Some(line) = lines::for_event(event) else {
             return;
         };
         // An event that repeats by nature — fuel each lap — is not held back
-        // by the cooldown; one that is news once is.
-        if value.is_none() && self.recently(line, now, 0) {
+        // by the cooldown; one that is news once is. **A best is news every
+        // time**: two bests three minutes apart are two things worth hearing,
+        // and the cooldown silenced the second.
+        let news = matches!(event, Event::PersonalBest | Event::BestEver);
+        if value.is_none() && !news && self.recently(line, now, 0) {
             return;
         }
         if self.queue.iter().any(|w| w.id == line.id) {
@@ -329,6 +396,9 @@ pub struct Station {
     player: Option<voice::Player>,
     sound: Option<voice::Sound>,
     started: std::time::Instant,
+    /// Where the car is — car, circuit, layout — and this driver's own best
+    /// there, read from the records once each time the place changes.
+    here: Option<([String; 3], i32)>,
 }
 
 impl Default for Station {
@@ -347,6 +417,7 @@ impl Station {
             player: None,
             sound: None,
             started: std::time::Instant::now(),
+            here: None,
         }
     }
 
@@ -354,10 +425,38 @@ impl Station {
         self.started.elapsed().as_millis() as u64
     }
 
+    /// This driver's own best where the car is now. The records are read
+    /// once per car and circuit — a file, never once a tick.
+    fn record_here(&mut self, fixed: &crate::games::Fixed) -> i32 {
+        let same = self.here.as_ref().is_some_and(|(place, _)| {
+            place[0] == fixed.car_model && place[1] == fixed.track && place[2] == fixed.track_config
+        });
+        if !same {
+            let best = match fixed.car_model.is_empty() || fixed.track.is_empty() {
+                true => None,
+                false => crate::records::RecordManager::new().own_best(
+                    &fixed.car_model,
+                    &fixed.track,
+                    &fixed.track_config,
+                ),
+            };
+            self.here = Some((
+                [
+                    fixed.car_model.clone(),
+                    fixed.track.clone(),
+                    fixed.track_config.clone(),
+                ],
+                best.unwrap_or(0),
+            ));
+        }
+        self.here.as_ref().map_or(0, |(_, best)| *best)
+    }
+
     /// One tick, from what the front end already holds.
     pub fn tick(
         &mut self,
         config: &crate::config::RadioConfig,
+        fixed: &crate::games::Fixed,
         car: &crate::games::Car,
         session: &crate::games::Session,
         engineer: &crate::engineer::Engineer,
@@ -367,6 +466,7 @@ impl Station {
             return;
         }
         let fuel = engineer.stats.fuel_laps_remaining;
+        let record_ms = self.record_here(fixed);
         let moment = Moment {
             now_ms: self.now_ms(),
             connected: true,
@@ -376,6 +476,7 @@ impl Station {
             lap_count: session.completed_laps,
             last_lap_ms: session.last_lap_ms,
             best_lap_ms: session.best_lap_ms,
+            record_ms,
             fuel_laps: (fuel > 0.0).then_some(fuel),
             drifting: engineer.drifting(session),
             advice,
@@ -433,6 +534,11 @@ fn english(text: &str) -> String {
 /// half words a second on the radio.
 pub fn estimated_seconds(said: &str) -> f32 {
     (said.split_whitespace().count() as f32 / 2.6).max(1.0)
+}
+
+/// A gap between two laps as the subtitle shows it: "0.214 s".
+fn gap(ms: i32) -> String {
+    format!("{:.3} s", ms.max(0) as f32 / 1000.0)
 }
 
 fn lap_time(ms: i32) -> String {
@@ -494,6 +600,73 @@ mod tests {
             t += 50;
         }
         said
+    }
+
+    /// Drive a sequence of laps — each a minute of straight road ending on
+    /// the lap line — and collect what was said, with a stored record.
+    fn laps(record_ms: i32, times: &[i32]) -> Vec<Call> {
+        let mut radio = Radio::new();
+        let mut said = Vec::new();
+        let mut t = 0;
+        let mut last = 0;
+        for (done, time) in std::iter::once(0).chain(times.iter().copied()).enumerate() {
+            if done > 0 {
+                last = time;
+            }
+            for _ in 0..1_200 {
+                let mut m = moment(t, &[]);
+                m.lap_count = done as i32;
+                m.last_lap_ms = last;
+                m.record_ms = record_ms;
+                said.extend(radio.tick(&m));
+                t += 50;
+            }
+        }
+        said
+    }
+
+    fn keys(said: &[Call]) -> Vec<&str> {
+        said.iter()
+            .map(|c| c.key.as_str())
+            .filter(|k| *k != "radio.check")
+            .collect()
+    }
+
+    #[test]
+    fn a_lap_under_the_stored_record_is_a_record_not_just_a_best() {
+        let said = laps(100_000, &[101_000, 99_500]);
+        assert_eq!(keys(&said), ["lap.ever"], "{said:?}");
+        let ever = said.iter().find(|c| c.key == "lap.ever").unwrap();
+        assert!(
+            ever.subtitle.detail.contains("0.500 s under"),
+            "{:?}",
+            ever.subtitle
+        );
+    }
+
+    #[test]
+    fn the_first_lap_can_be_a_record_when_there_is_one_to_beat() {
+        assert_eq!(keys(&laps(100_000, &[99_000])), ["lap.ever"]);
+        // With nothing stored, a first lap is only a first lap.
+        assert!(keys(&laps(0, &[99_000])).is_empty());
+    }
+
+    #[test]
+    fn two_bests_minutes_apart_are_both_said() {
+        let said = laps(0, &[102_000, 101_000, 100_000]);
+        assert_eq!(keys(&said), ["best.lap", "best.lap"], "{said:?}");
+    }
+
+    #[test]
+    fn a_lap_close_to_the_best_is_said_and_a_slow_one_is_not() {
+        assert_eq!(keys(&laps(0, &[100_000, 100_250])), ["lap.close"]);
+        assert!(keys(&laps(0, &[100_000, 101_000])).is_empty());
+    }
+
+    #[test]
+    fn three_steady_laps_say_so_instead_of_close() {
+        let said = laps(0, &[100_000, 100_200, 100_100]);
+        assert_eq!(keys(&said), ["lap.close", "lap.steady"], "{said:?}");
     }
 
     #[test]

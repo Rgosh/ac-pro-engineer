@@ -1545,13 +1545,18 @@ impl AppState {
             self.engineer.stats.current_delta = delta;
         }
 
-        self.radio.tick(
-            &self.config.radio,
-            &car,
-            &session,
-            &self.engineer,
-            &self.recommendations,
-        );
+        // Put away above; borrowed back from there, a field apart from the
+        // radio's own.
+        if let Some(reading) = &self.reading {
+            self.radio.tick(
+                &self.config.radio,
+                &reading.fixed,
+                &car,
+                &session,
+                &self.engineer,
+                &self.recommendations,
+            );
+        }
         self.publish_overlay_frame(&car, &session);
 
         // Sector splits are captured on the transition *out* of a sector,

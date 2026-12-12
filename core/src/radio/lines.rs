@@ -64,6 +64,13 @@ pub enum Event {
     /// The driver started drifting, and the engineer says it will stay quiet
     /// about grip — the same rule the advice already follows.
     Drifting,
+    /// A lap faster than this driver has ever been in this car here — not
+    /// just this session, every session the program has kept.
+    BestEver,
+    /// A lap within [`super::CLOSE_MS`] of the session best without beating it.
+    CloseToBest,
+    /// Three laps running within [`super::CLOSE_MS`] of each other.
+    Steady,
 }
 
 /// One thing the engineer can say.
@@ -137,6 +144,24 @@ pub const LINES: &[Line] = &[
         Calm,
         Event::Drifting,
         "Copy, you're drifting. I'll keep quiet about grip.",
+    ),
+    event(
+        "lap.ever",
+        Praise,
+        Event::BestEver,
+        "That's the fastest you've ever been here. New personal record.",
+    ),
+    event(
+        "lap.close",
+        Report,
+        Event::CloseToBest,
+        "Close one. That's within three tenths of your best.",
+    ),
+    event(
+        "lap.steady",
+        Praise,
+        Event::Steady,
+        "Three laps within three tenths. That's the rhythm, keep it there.",
     ),
     Line {
         id: "fuel.laps",

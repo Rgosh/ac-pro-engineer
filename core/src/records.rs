@@ -228,6 +228,20 @@ impl RecordManager {
         }
     }
 
+    /// This driver's own best for a car at a circuit, as stored — never the
+    /// static database's reference or an estimate. `None` when they have not
+    /// driven it, which is what the radio needs to tell a record from a lap.
+    pub fn own_best(&self, car_id: &str, track_name: &str, track_config: &str) -> Option<i32> {
+        [
+            format!("{car_id}|{track_name}|{track_config}"),
+            format!("{car_id}|{track_name}|"),
+        ]
+        .iter()
+        .filter_map(|key| self.records.get(key))
+        .find(|rec| was_driven(rec) && rec.time_ms >= MIN_PLAUSIBLE_LAP_MS)
+        .map(|rec| rec.time_ms)
+    }
+
     pub fn get_or_calculate_record(
         &mut self,
         car_id: &str,

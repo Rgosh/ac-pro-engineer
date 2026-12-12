@@ -34,6 +34,12 @@ through a team radio, on the straights and never under braking.
   planned ones included — installed or not, the Linux bridge, Assetto
   Corsa's panel, rFactor 2's plugin — and `fix_all` for what can be put
   right. The terminal's launcher shows it; **I** sets up the rest.
+- **The engineer talks about your pace, not only your car.** A lap under
+  your own stored record for that car and circuit — over every session the
+  program has kept, not just this one — is called as a record; a lap within
+  three tenths of the session best is "close one"; three laps within three
+  tenths of each other are "that's the rhythm". One line about pace a lap,
+  the best news of them, in both voices.
 - **"Not measured", not zero, for aids and the delta**: two capabilities,
   `aids` and `lap_delta`. rFactor 2 publishes neither, and its screens
   say so instead of "TC 0" and "+0.000".
@@ -65,6 +71,12 @@ through a team radio, on the straights and never under braking.
 
 ### Fixed
 
+- **Two personal bests a few minutes apart are both said.** The radio's
+  four-minute cooldown held back the second.
+- **A car's setups are listed before the server answers.** The folder's
+  were published only after the network fetch, so on a slow connection a
+  car with a dozen setups read "none found"; `has_looked` says whether the
+  folders have been read at all.
 - **The Linux bridge is started as a helper, not as the game.** `proton
   run` registered it with Steam under the game's app id, so Steam refused
   to start the game while it ran and closed a running rFactor 2 when it
