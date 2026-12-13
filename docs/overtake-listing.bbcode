@@ -1,117 +1,188 @@
-[SIZE=6][B]Pro Engineer — a race engineer for Assetto Corsa and Competizione, in your terminal and in the car[/B][/SIZE]
+[CENTER][SIZE=7][B]PRO ENGINEER[/B][/SIZE]
+[SIZE=5]The open-source race engineer for Assetto Corsa, Competizione and rFactor 2 — in your terminal, and now on the radio[/SIZE]
 
-Telemetry tools show you numbers. The hard part was never reading them — it is knowing which of the forty on screen is the one costing you the lap.
+[B]Fix your car faster. Understand why you're slow. Hear the engineer while you drive.[/B]
 
-This one answers that in sentences, on a second screen and inside the car.
+🌐 [URL]https://proengineer.app[/URL]
+⭐ [URL]https://github.com/Rgosh/ac-pro-engineer[/URL]
+⬇️ [URL]https://github.com/Rgosh/ac-pro-engineer/releases/latest[/URL][/CENTER]
 
-[IMG]https://proengineer.app/screenshots/Dashboard.png[/IMG]
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Launcher_Game.png[/IMG]
 
-[B]Free and open source.[/B] No account, no tier, nothing uploaded. AGPL v3, and every threshold, every piece of advice and every read of the game's memory is in the repository where anyone can check it.
+Pro Engineer (formerly AC Pro Engineer) is a standalone real-time telemetry tool and race engineer, built in Rust as a Terminal User Interface: zero lag, negligible CPU, and engineering advice that tells you what to change and why — while you are on track. Since 0.6.0 it reads [B]three simulators[/B] and the engineer [B]speaks on a team radio[/B].
 
-[HR][/HR]
-[SIZE=5][B]The engineer[/B][/SIZE]
-
-Advice grouped and ranked, with the reasoning under each line and a confidence marker in front of it. Four cold tyres is one sentence, not four.
-
-[IMG]https://proengineer.app/screenshots/Engineer.png[/IMG]
-
-[QUOTE][B]Fronts: outer edge hotter (I-O: -6 °C)[/B]
-More neg. camber (now: -1.5°). If maxed → soften ARB.
-[I]the tyre is standing too upright, so the outer shoulder takes the load in a corner[/I][/QUOTE]
-
-Every rule says what it read, what it concluded and how you will know whether the change worked. Advice that rests on a measurement your game does not publish [B]stays quiet[/B] rather than guessing — that is the whole reason the two simulators are told apart.
+100 % open source (AGPL v3), free, no account, no paid tier.
 
 [HR][/HR]
-[SIZE=5][B]Two simulators, and what each one measures[/B][/SIZE]
+[SIZE=5][B]🔥 WHY USE IT?[/B][/SIZE]
+
+🎙️ [B]An engineer you can hear — new in 0.6.0.[/B] Every finding said on the straights, never under braking: the gap to your best after each lap, a new record, laps to go, your position, fuel. Male or female voice, built in, works offline. Ctrl+R turns the voice off; the subtitles stay.
+
+🏁 [B]rFactor 2 — new in 0.6.0.[/B] The third simulator, with the map from the circuit's own files. [I] on the launcher installs the plugin it needs.
+
+⚙️ [B]Real engineer advice, not just data.[/B] Understeer, oversteer, overheating, aero balance — and exactly which setting to change, by how much, and why.
+
+🎯 [B]It knows what car you're in.[/B] Tyre windows and brake ceilings per class — Formula, GTE/GT2, GT3, GT4/Cup, touring, road, vintage — instead of one band borrowed from road cars.
+
+✅ [B]READY TO DRIVE — new in 0.6.0.[/B] The launcher says, for every game, whether this machine is ready — and [I] sets up the rest: the Linux bridge, Assetto Corsa's in-game panel, rFactor 2's plugin.
+
+🚀 [B]No FPS impact.[/B] Negligible CPU and minimal RAM — fine for competitive racing, VR and low-end PCs.
+
+📈 [B]Pro-grade analytics, simplified.[/B] Corner-by-corner losses, braking zones, traces and consistency — what usually lives behind Motec, in plain words.
+
+🔄 [B]Smart auto-updater.[/B] Updates itself with a safe rollback.
+
+[HR][/HR]
+[SIZE=5][B]🎙️ THE ENGINEER, ON THE RADIO — NEW IN 0.6.0[/B][/SIZE]
 
 [LIST]
-[*][B]Assetto Corsa[/B] — everything, plus the in-game panel
-[*][B]Assetto Corsa Competizione[/B] — telemetry, strategy and lap analysis; no tread temperatures and no tyre wear, because the game publishes neither, so those verdicts are withheld and brake pad life takes their place
-[/LIST]
-
-You pick the game on the launcher. It is not detected: both publish under the same three names, and a confident wrong answer costs a Proton prefix and an engineer running the other game's numbers.
-
-[IMG]https://proengineer.app/screenshots/Launcher_Game.png[/IMG]
-
-[HR][/HR]
-[SIZE=5][B]NEW in v0.5.5 — a coach after every lap[/B][/SIZE]
-
-After every lap the corner that cost the most against your best becomes one instruction in units you can feel — [I]"Brake 12 m later into T5"[/I], [I]"Back on the throttle 0.20 s sooner out of T9"[/I] — with what it cost and what the next lap has to show. It stays on that corner until it is fixed, then moves on.
-
-[LIST]
-[*]Load a faster lap as the ghost and that is the lap you are coached against
-[*]How many laps in a row you have kept within half a percent of your best, and the longest run of the session
-[*]A session report you can post — R on ANALYSIS writes the whole session as Markdown
-[*]The first lap after a break is called a warm-up, with how much the tyres lost while the car stood
-[*]And a program left open for an evening now stays as good as it was when it started
-[/LIST]
-
-[HR][/HR]
-[SIZE=5][B]Somebody else's session, on your screens[/B][/SIZE]
-
-Two people, two machines, one network. One drives; the other presses one key and their own screens fill with the driving happening on the other machine — the dashboard, the traces, the map, the corner table and the engineer.
-
-[IMG]https://proengineer.app/screenshots/LAN.png[/IMG]
-
-[B]Not a summary of it.[/B] The whole reading travels, so the watching copy finds the laps, builds the traces and writes its own advice — in [I]its[/I] units and [I]its[/I] language.
-
-[LIST]
-[*]Open [B]LAN[/B] (key [B]0[/B]), press [B]S[/B] to share or [B]W[/B] to watch
-[*]The copies find each other on the network — nobody reads an IP address out loud
-[*]It works between this and the graphical front end in either direction
-[*]What is announced carries a name, a role and a port, and nothing about the driving
-[*]No server in the middle, because there is no server. Nothing leaves your network
-[/LIST]
-
-Across the internet it works through a mesh VPN — Tailscale or ZeroTier, both free — at about half a megabit a second. The guide is in the repository.
-
-[HR][/HR]
-[SIZE=5][B]In the car[/B][/SIZE]
-
-Five windows drawn by a Custom Shaders Patch Lua app: the panel, the engineer, telemetry, status and the lap debrief. Each opens and closes on its own, every block switches off, and the whole thing is readable at 4K.
-
-[IMG]https://proengineer.app/screenshots/Overlay_Main.png[/IMG]
-
-[B]It computes nothing.[/B] Lua runs on Assetto Corsa's render thread, where a millisecond is a sixth of the frame budget at 165 Hz — so everything is worked out on the desktop side and copied in. The application installs the panel itself, every time it starts.
-
-Assetto Corsa only: CSP is an AC mod and Competizione is Unreal Engine. For an overlay on Competizione — or on AC without CSP — the graphical program, RG Pro Engineer, draws one inside the game itself with no mod at all: [URL='https://proengineer.app/rg/#overlay']proengineer.app/rg[/URL].
-
-[HR][/HR]
-[SIZE=5][B]The lap, afterwards[/B][/SIZE]
-
-[IMG]https://proengineer.app/screenshots/Analysis_Corners.png[/IMG]
-
-Corner by corner against a reference lap, each loss priced in seconds and named — braking point, entry, minimum and exit speed, and one instruction resting on two measured numbers. Plus sector splits, a ghost against your own best lap rather than the game's, MoTeC-compatible CSV export, and a sixteen-chapter setup guide built in.
-
-[HR][/HR]
-[SIZE=5][B]Linux and Steam Deck[/B][/SIZE]
-
-Both are first-class. Under Proton the game's telemetry lives inside the Wine prefix, so a small bridge runs in it and mirrors the pages out — the application fetches it, starts it and tells you what it found. One screen answers "why is the panel blank" by naming which of the application, the bridge and the panel does not fit.
-
-[HR][/HR]
-[SIZE=5][B]What it costs to run[/B][/SIZE]
-
-[LIST]
-[*]About [B]0.1 % of one CPU core[/B]
-[*]Nothing in your game folder except its own panel, which it can also remove
-[*]No account, no telemetry sent anywhere you did not choose
+[*]A line for every finding the engineer makes, written for the ear — what is happening, why, and what to do — said on a straight, never under braking or loaded in a corner.
+[*][B]Your pace:[/B] the gap to your best after every lap ("zero point four off your best"), a new best, a record over every session kept at that circuit, three steady laps.
+[*][B]The race:[/B] laps to go, the last lap, minutes to go in a race to a clock, and your position once it has changed and held — never the grid.
+[*]Two voices built in, a team-radio sound, volume up to 200 % under a limiter. Nothing to download.
+[*]Subtitles in the footer and in the in-game panel, and a page for OBS that puts the engineer's words on your stream.
+[*][B]REC:[/B] in the footer — your own record at the circuit beside today's best.
+[*]Running RG Pro Engineer too? Only one of them speaks.
 [/LIST]
 
 [HR][/HR]
-[SIZE=5][B]Download[/B][/SIZE]
+[SIZE=5][B]🏁 THREE SIMULATORS[/B][/SIZE]
+
+[B]Assetto Corsa[/B] — everything, including the in-game overlay.
+[B]Assetto Corsa Competizione[/B] — the full terminal: dashboard, tyres, brakes, fuel strategy, corner-by-corner lap analysis.
+[B]rFactor 2 — new in 0.6.0[/B] — tyres across the tread, wear, brakes, ride height, sectors and track limits, through TheIronWolf's rF2 Shared Memory Map Plugin (GPL-3.0, [URL]https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin[/URL]). [I] on the launcher fetches it from its author's link, checks it and switches it on — and says first that it is someone else's program.
 
 [LIST]
-[*][URL='https://github.com/Rgosh/ac-pro-engineer/releases/latest'][B]Latest release on GitHub[/B][/URL] — Windows and Linux
-[*][URL='https://proengineer.app/']proengineer.app[/URL] — what it does, screen by screen
+[*][B]Honest about what it can see.[/B] What a game does not publish — tyre wear on ACC, aids and a delta on rFactor 2 — reads "not measured", never a zero, and the advice that would need it stays silent.
+[*][B]Uses what each game does report[/B] — brake pad and disc life on ACC, track limits so an invalid lap never sets a best sector.
+[*]The in-game CSP panel is Assetto Corsa's alone (CSP is an AC mod). On ACC and rFactor 2 the product is the terminal.
 [/LIST]
 
-Every archive is published with a SHA-256 beside it, and the in-app updater checks what it downloads against that list.
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Dashboard.png[/IMG]
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Dashboard_ACC.png[/IMG]
 
 [HR][/HR]
-[SIZE=5][B]Free, and open[/B][/SIZE]
+[SIZE=5][B]📊 PRO RACE ENGINEER & LIVE TELEMETRY[/B][/SIZE]
 
-AGPL v3: [URL='https://github.com/Rgosh/ac-pro-engineer']github.com/Rgosh/ac-pro-engineer[/URL]
+[LIST]
+[*]🌡️ [B]Tyres and brakes:[/B] 3-zone tyre temperatures (I/M/O) and brake disc heat, with camber advice measured over the corners you actually drive, in the degrees the game shows.
+[*]📏 [B]Aero and ride height:[/B] bottoming out, rake and chassis roll asymmetry, in real time.
+[*]⚖️ [B]Balance advisor:[/B] understeer and oversteer, and which wing, splitter, ARB or suspension element to adjust.
+[*]🎯 [B]Grouped advice:[/B] four corners of one problem are one line, not four.
+[*]🧊 [B]Per-class thresholds:[/B] anything you set yourself always wins, and an unrecognised mod car keeps your own numbers.
+[/LIST]
 
-There is also a [URL='https://proengineer.app/rg/']graphical front end[/URL] on the same engine — free as well, and a window rather than a terminal.
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Telemetry.png[/IMG]
 
-⭐ If it is useful, a star on the repository is the only marketing this project has.
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Engineer.png[/IMG]
+
+Post-stint, it separates the car from the driving: a problem on every lap is the car; one that comes and goes with the lap is you.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Engineer_PostStint.png[/IMG]
+
+[HR][/HR]
+[SIZE=5][B]🔍 LAP ANALYSIS, CORNER BY CORNER[/B][/SIZE]
+
+The lap taken apart against your reference — where the time went, corner by corner, with a filter for the ones that cost more than a tenth. A coach after every lap: the one corner that cost the most, and the one thing to do there.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Analysis_Overview.png[/IMG]
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Analysis_Corners.png[/IMG]
+
+[B]Braking:[/B] the point, the distance, the peak and the release, against the reference.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Analysis_Braking.png[/IMG]
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Analysis_Traces.png[/IMG]
+
+[LIST]
+[*]💾 Save laps as .json with full metadata, load a reference lap as a ghost, export CSV.
+[*]📝 R writes the whole session as Markdown, ready to post.
+[/LIST]
+
+[HR][/HR]
+[SIZE=5][B]⛽ STRATEGY, FFB AND SETUPS[/B][/SIZE]
+
+🧮 [B]Finish calculator:[/B] pace against time left, and critical fuel alerts — "Short 3.5 L — Save Fuel / Box".
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Strategy.png[/IMG]
+
+📉 [B]FFB clipping analyzer[/B] — warns when the gain is too high and you are losing road detail — and input traces for steering, grip use and pedals.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/FFB_Tuning.png[/IMG]
+
+☁️ [B]Setup cloud (Assetto Corsa):[/B] B browses the online setup database, D downloads and installs into your AC folder.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Setup_cloud.png[/IMG]
+
+📖 [B]Engineering handbook[/B] built in — the physics behind the advice, without alt-tabbing.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Guide.png[/IMG]
+
+[HR][/HR]
+[SIZE=5][B]📡 WATCH EACH OTHER ON THE NETWORK[/B][/SIZE]
+
+The LAN tab shares your session with another copy on your network, or watches somebody else's — every screen then draws their car with your own units and language.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/LAN.png[/IMG]
+
+[HR][/HR]
+[SIZE=5][B]🖥️ IN-GAME OVERLAY (ASSETTO CORSA)[/B][/SIZE]
+
+A CSP Lua panel with the numbers, the engineer's advice and now its radio subtitle — no alt-tab, works in VR, and appears in the game's own screenshots and replays.
+
+⚡ [B]The overlay performs no calculations.[/B] Everything is computed by the desktop application outside the game; the panel reads one small block of shared memory and draws it — no maths, no file access and no network on the render thread, text formatted once per frame that arrives. It cannot cost you a stutter.
+
+Five windows you place and size independently — main panel, engineer advice, lap debrief, raw telemetry, status — over a hundred settings, presets for 1080p / 1440p / 4K / VR, °C or °F, psi or bar, km/h or mph.
+
+[IMG size="396x532"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Overlay_Main.png[/IMG]
+[IMG size="416x242"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Overlay_Engineer.png[/IMG]
+[IMG size="336x342"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Overlay_Debrief.png[/IMG]
+
+⚠️ Requires Custom Shaders Patch. Enable "AC Pro Engineer" from the app sidebar in game.
+
+[HR][/HR]
+[SIZE=5][B]⌨️ CONTROLS[/B][/SIZE]
+
+Every key is a default and can be rebound in Settings → KEYS.
+
+[B]Launcher:[/B] LEFT / RIGHT on GAME to choose the simulator · I sets up everything the game needs · ENTER on START.
+[B]Everywhere:[/B] 1–9 and 0 switch tabs (Dashboard, Telemetry, Engineer, Setup, Analysis, Strategy, FFB, Settings, Guide, LAN) · Tab / Shift+Tab · F1 help · Esc back, then quit · Ctrl+L language · Ctrl+R the engineer's voice on/off · Ctrl+S screenshot.
+[B]Analysis:[/B] S save · L load · C compare · E export CSV · F filter · R session report.
+[B]Setup:[/B] B browser · D download.
+[B]LAN:[/B] S share · W watch · Enter pick · O off.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Settings_Keys.png[/IMG]
+
+[HR][/HR]
+[SIZE=5][B]🐧 LINUX & STEAM DECK[/B][/SIZE]
+
+The application is a native Linux binary. The games run under Proton, so a small open-source helper — [B]wineshm.exe[/B], [URL]https://github.com/Rgosh/wineshm[/URL] — runs inside the game's prefix to pass the telemetry out. It ships with the release, and the app fetches and verifies it for you.
+
+It follows the game: started when the game starts, stopped a few seconds after it closes, and run as a helper rather than as the game — so Steam never refuses a launch or closes a running game because of it. If anything doesn't line up, press C on the launcher for a diagnosis of all three pieces: the application, the panel and the bridge.
+
+[IMG size="2832x1696"]https://raw.githubusercontent.com/Rgosh/ac-pro-engineer/main/screenshots/Overlay_Diagnostics.png[/IMG]
+
+The archive attached here runs on glibc 2.31 and newer — Ubuntu 20.04, Debian 11, SteamOS; the build on the GitHub release page needs 2.35 (Ubuntu 22.04 and newer).
+
+[HR][/HR]
+[SIZE=5][B]🔒 SECURITY & TRANSPARENCY[/B][/SIZE]
+
+100 % open source, AGPL v3 since v0.4.0 (v0.3.6 and earlier remain MIT). Free — no account, no paid tier.
+
+It reads game memory to work, so some antivirus software (like Windows Defender) may flag it as a false positive. Don't trust the .exe blindly — audit the code on GitHub or build it yourself; if it is flagged, add the folder to your antivirus exclusions.
+
+[HR][/HR]
+[SIZE=5][B]🔗 THE FAMILY[/B][/SIZE]
+
+[LIST]
+[*][B]Pro Engineer[/B] — this one: the engineer in a terminal, open source.
+[*][B]RG Pro Engineer[/B] — the same engineer in a desktop window, with an overlay inside the game: [URL]https://proengineer.app/rg/[/URL]
+[*][B]Pro Launcher[/B] — the Assetto Corsa launcher that knows how you drive: [URL]https://proengineer.app/launcher/[/URL]
+[/LIST]
+
+Three programs over one shared core, all at version 0.6.0, so they can never tell you different things about the same lap.
+
+🌐 Website: [URL]https://proengineer.app[/URL]
+⭐ GitHub: [URL]https://github.com/Rgosh/ac-pro-engineer[/URL]
