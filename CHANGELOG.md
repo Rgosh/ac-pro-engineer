@@ -11,9 +11,33 @@ All notable changes to this project will be documented in this file.
   its game, so all four are still listed as planned; `ACPE_DRAFT_GAMES=1`
   makes them selectable for a first drive, and the `game_probe` example prints
   what they read. What each still needs is in `docs/plan-more-sims.md`.
+- **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**
+  These send their telemetry over the network themselves, so on Linux they
+  need no bridge. Tested on made-up packets only, and planned like the others.
 
 ### Fixed
 
+- **rFactor 2 no longer crashes at startup after SET UP.** 0.6.0 wrote the
+  game's plugin settings with Unix line endings, and the game stops on such a
+  file. It is now written exactly as the game writes it, and the set-up button
+  repairs a file 0.6.0 left behind.
+- A plugin settings file that cannot be read is left alone instead of being
+  replaced by one holding only our entries.
+- **The Linux bridge is fetched by its own version number**, not the
+  program's: 0.6.0 fetched bridge 0.6.0 where it needed 0.7.0.
+- Competizione: the player's car on the map is found by its id. The id was
+  used as a position in the list, which could show somebody else's car.
+- Watching a friend who has gone quiet no longer hides your own game, and
+  their laps are not mixed with yours.
+- Fuel and tyre wear are no longer averaged over a lap joined halfway; fresh
+  tyres start a new stint; a game that publishes no suspension travel or no
+  tyre wear is not told it has a problem.
+- A records file that cannot be read is kept as `records.json.bak`.
+- **An update is installed only when its checksum is published and matches**,
+  and a failed swap puts the old program back.
+- Setting up no longer reinstalls or downgrades a bridge that is new enough.
+- The OBS page answers only requests addressed to this computer, and one slow
+  client no longer holds up the rest.
 - A game that publishes no tyre pressure is no longer told its four tyres are
   flat.
 - **A name from somewhere else can no longer leave the folder it belongs in.**

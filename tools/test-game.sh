@@ -47,7 +47,8 @@ case "$game" in
     ;;
   drafts)
     # Written before the games were here, so there are no layout tests yet.
-    for draft in assetto_corsa_evo automobilista2 iracing le_mans_ultimate drafts page; do
+    for draft in assetto_corsa_evo automobilista2 iracing le_mans_ultimate \
+      beamng forza_horizon dirt_rally datagram drafts page; do
       cargo test -p ac_core --lib "games::$draft::"
     done
     module=""
@@ -68,7 +69,7 @@ case "$game" in
     echo "  ac    Assetto Corsa's folder and its layout tests, then the core" >&2
     echo "  acc   Competizione's, then the core" >&2
     echo "  rf2   rFactor 2's, then the core" >&2
-    echo "  drafts  EVO's, LMU's, iRacing's and AMS2's, then the core" >&2
+    echo "  drafts  every planned game's, then the core" >&2
     echo "  core  everything that does not name a simulator" >&2
     echo "  all   the whole workspace" >&2
     exit 2

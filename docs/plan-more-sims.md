@@ -172,6 +172,15 @@ unchanged: a recording pins the layout, and then the entry becomes `Playable`.
 | iRacing | `iracing` | the SDK's header; variables are found by name | 266410 |
 | Automobilista 2 | `automobilista2` | the game's `SharedMemory.h` v14, as CREST2-AMS2 keeps it | 1066890 |
 
+Four more send UDP themselves, so they need no bridge under Proton. Their
+option has to be switched on in the game once:
+
+| Game | Folder | Port | Where to switch it on |
+|---|---|---|---|
+| BeamNG.drive | `beamng` | 4444 | Options → Other → Protocols: OutGauge and MotionSim |
+| Forza Horizon 4, 5 | `forza_horizon` | 20440 | HUD settings: Data Out, to 127.0.0.1 |
+| DiRT Rally | `dirt_rally` | 20777 | `hardware_settings_config.xml`: `<udp enabled="true" extradata="3" ip="127.0.0.1" port="20777" delay="1" />` |
+
 What that settled without the games:
 
 - **LMU publishes by itself, no plugin**, and its car, wheel, session and
@@ -208,6 +217,8 @@ Check, because the headers do not say or are known to be wrong elsewhere:
 - **iRacing:** whether it runs under Proton at all; that
   `SteeringWheelAngleMax` is half of lock to lock; whether `VertAccel` counts
   gravity.
+- **Forza Horizon:** suspension travel is sent as 0 to 1, and the bottoming
+  rule reads metres; a fully extended wheel may set it off.
 - **AMS2:** shared memory set to "Project CARS 2"; pressure really is PSI;
   tyre wear counts up from 0; the time remaining is milliseconds; tread left
   and right are the car's.
