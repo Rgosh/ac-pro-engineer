@@ -171,6 +171,7 @@ in the wrong prefix, or a race engineer running the other game's thresholds.
 | Sector times | ✅ | ✅ | ✅ |
 | TC, ABS and engine map | ✅ | ✅ | ❌ |
 | A live delta of the game's own¹ | ✅ | ✅ | ❌ |
+| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ |
 | Bodywork damage | ✅ | ✅ | ❌ |
 | The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ✅ |
 | Setups read from disk | ✅ | ❌ | ❌ |
@@ -179,6 +180,9 @@ in the wrong prefix, or a race engineer running the other game's thresholds.
 
 ¹ Where the game has none, the delta is measured against your own best lap of
 the session, and shows a dash until there is one.
+
+² Competizione publishes where the other cars are and nothing else: no names,
+classes, places or laps.
 
 **A cross is a feature, not a gap.** A field a game does not publish reads as
 zero, and zero is a confident wrong answer — four tyres with no tread left, a

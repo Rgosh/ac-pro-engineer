@@ -4,6 +4,7 @@ use super::layout::{self, vehicle as lmu};
 use crate::games::Reading;
 use crate::games::page::{f64_at, i32_at, u8_at};
 use crate::games::rfactor2::layout::{info, scoring_vehicle as sv, vehicle as vt};
+use crate::games::rfactor2::others;
 use crate::games::rfactor2::reading::{self as rf2, Snapshot};
 
 /// A slot copied until two looks at it agree.
@@ -71,6 +72,21 @@ pub fn reading_of(page: &[u8]) -> Option<Reading> {
     reading.session.tc_cut = u8_at(t, lmu::TC_CUT) as i32;
     reading.session.engine_map = u8_at(t, lmu::MOTOR_MAP) as i32;
     reading.session.lap_is_valid &= !flag(lmu::LAP_INVALIDATED);
+    // Read once and not until two looks agree: the lists are a quarter of a
+    // megabyte, and a rival half a tick out is still where he is.
+    let list = |at: usize| page.get(at..).unwrap_or_default();
+    reading.around = Some(others::around_of(
+        (
+            list(layout::SCORING_VEHICLES),
+            i32_at(&snapshot.info, info::NUM_VEHICLES),
+        ),
+        (
+            list(layout::TELEMETRY_VEHICLES),
+            u8_at(page, layout::ACTIVE_VEHICLES) as i32,
+        ),
+        t,
+        f64_at(&snapshot.info, info::LAP_DIST),
+    ));
     Some(reading)
 }
 
@@ -115,6 +131,21 @@ pub mod tests {
         assert_eq!(reading.fixed.car_class, "Hyper");
         assert!(reading.session.lap_is_valid);
         assert!(reading.capabilities.aids && reading.capabilities.lap_delta);
+    }
+
+    #[test]
+    fn the_others_are_on_the_reading_and_the_driver_is_not() {
+        let mut page = a_page();
+        page[layout::ACTIVE_VEHICLES] = 2;
+        page[layout::TELEMETRY_VEHICLES..][..4].copy_from_slice(&5i32.to_le_bytes());
+        page[layout::TELEMETRY_VEHICLES + vt::POS..][..8].copy_from_slice(&7.5f64.to_le_bytes());
+        let rival = layout::SCORING_VEHICLES + sv::SIZE;
+        page[rival..rival + 4].copy_from_slice(&5i32.to_le_bytes());
+        page[rival + sv::VEHICLE_CLASS..][..4].copy_from_slice(b"LMP3");
+        let around = reading_of(&page).and_then(|r| r.around).expect("a list");
+        assert_eq!(around.cars.len(), 1);
+        assert_eq!(around.cars[0].class.as_str(), "LMP3");
+        assert_eq!(around.cars[0].position_m, Some([7.5, 0.0, 0.0]));
     }
 
     #[test]

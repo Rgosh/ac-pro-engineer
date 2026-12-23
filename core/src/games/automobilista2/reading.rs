@@ -1,6 +1,7 @@
 //! Automobilista 2's numbers, in the program's units and conventions.
 
 use super::layout::{self as at, participant};
+use crate::games::around::{Around, OtherCar};
 use crate::games::page::{G, KELVIN, f32_at, f32s_at, i32_at, ms_of, text_at, u8_at, u32_at};
 use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionKind, Status};
 
@@ -112,6 +113,37 @@ fn car_of(p: &[u8], version: u32) -> Car {
     }
 }
 
+/// Everybody but the car being viewed.
+///
+/// **No side for the spotter to call.** The page has the driver's heading as
+/// an angle, and which way it counts — and so which side of it is left — is
+/// not written down. Guessed, "car left" is right half the time. To be
+/// settled on the first drive.
+fn others_of(p: &[u8], viewed: usize, length: f32) -> Around {
+    let count = usize::try_from(i32_at(p, at::NUM_PARTICIPANTS)).unwrap_or_default();
+    let cars = (0..count.min(at::MAX_PARTICIPANTS))
+        .filter(|&n| n != viewed)
+        .map(|n| (n, at::PARTICIPANTS + n * participant::SIZE))
+        .filter(|&(_, car)| u8_at(p, car + participant::IS_ACTIVE) != 0)
+        .map(|(n, car)| OtherCar {
+            id: n as i32,
+            name: Name::new(&text_at(p, car + participant::NAME, 64)),
+            place: Some(i32_at(p, car + participant::RACE_POSITION)).filter(|&place| place > 0),
+            track_position: (length > 0.0)
+                .then(|| (f32_at(p, car + participant::LAP_DISTANCE) / length).clamp(0.0, 1.0)),
+            position_m: Some(f32s_at(p, car + participant::WORLD_POSITION))
+                .filter(|at| *at != [0.0; 3]),
+            laps: Some(i32_at(p, car + participant::LAPS_COMPLETED).max(0)),
+            ..OtherCar::default()
+        })
+        .collect();
+    Around {
+        cars,
+        facing: None,
+        beside: None,
+    }
+}
+
 /// One tick, or `None` where the page is another version's, or has nobody on
 /// it.
 pub fn reading_of(p: &[u8]) -> Option<Reading> {
@@ -177,6 +209,7 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
             car_class: text_at(p, at::CAR_CLASS, 64),
         },
         capabilities,
+        around: Some(others_of(p, viewed, length)),
     })
 }
 
@@ -488,6 +521,28 @@ pub mod tests {
         assert_eq!(reading_of(&p).expect("a car").session.position, 9);
         put_u32(&mut p, at::VIEWED, 64);
         assert_eq!(reading_of(&p), None);
+    }
+
+    #[test]
+    fn the_other_participants_are_listed_and_empty_places_are_not() {
+        let mut p = a_page(14);
+        put_u32(&mut p, at::NUM_PARTICIPANTS, 4);
+        for n in [0, 1, 3, 5] {
+            let car = at::PARTICIPANTS + n * participant::SIZE;
+            p[car] = 1;
+            p[car + 1..car + 4].copy_from_slice(b"Ann");
+            put(&mut p, car + participant::LAP_DISTANCE, 3000.0);
+            put_u32(&mut p, car + participant::RACE_POSITION, n as u32 + 1);
+        }
+        let around = reading_of(&p).and_then(|r| r.around).expect("a list");
+        // One is the driver, two is empty and five is past the count.
+        let ids: Vec<i32> = around.cars.iter().map(|car| car.id).collect();
+        assert_eq!(ids, [0, 3]);
+        assert_eq!(around.cars[1].name.as_str(), "Ann");
+        assert_eq!(around.cars[1].track_position, Some(0.75));
+        assert_eq!(around.cars[1].place, Some(4));
+        assert_eq!(around.cars[1].position_m, None, "nobody is at the origin");
+        assert!(around.facing.is_none(), "no side until one is known");
     }
 
     #[test]

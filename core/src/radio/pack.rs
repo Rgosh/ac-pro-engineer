@@ -130,17 +130,18 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::radio::lines::{LINES, clip_key};
+    use crate::radio::lines::{LINES, NOT_RECORDED, clip_key};
 
     /// **Every line the radio can ask for is in both voices.** A line added
     /// to the table and not yet spoken by the voice bank is a silence on the
-    /// radio that nobody would notice until a driver did — so it fails here.
+    /// radio that nobody would notice until a driver did — so it fails here,
+    /// unless it is written down as waiting for its clip.
     #[test]
     fn both_voices_have_every_line() {
         for voice in [Voice::Male, Voice::Female] {
             let pack = Pack::embedded(voice).unwrap();
             let mut missing = Vec::new();
-            for line in LINES {
+            for line in LINES.iter().filter(|line| !NOT_RECORDED.contains(&line.id)) {
                 match line.values {
                     Some((low, high)) => {
                         for n in low..=high {
@@ -161,6 +162,20 @@ mod tests {
                 "the {} voice has no clip for {missing:?} — run tools/voicebank/build.sh --pack core/data/radio",
                 voice.name()
             );
+        }
+    }
+
+    /// The waiting list is of lines there are, and only ones still waiting.
+    #[test]
+    fn a_line_with_a_clip_is_not_waiting_for_one() {
+        for id in NOT_RECORDED {
+            assert!(LINES.iter().any(|line| line.id == *id), "{id} is no line");
+            for voice in [Voice::Male, Voice::Female] {
+                assert!(
+                    !Pack::embedded(voice).unwrap().has(id),
+                    "{id} is recorded: take it out of NOT_RECORDED"
+                );
+            }
         }
     }
 

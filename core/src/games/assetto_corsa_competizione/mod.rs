@@ -108,6 +108,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // `iDeltaLapTime` on the graphics page.
     lap_delta: true,
     windows_unproven: false,
+    // An id and a point in space for each of sixty slots. No name, class,
+    // place, lap or pit lane: ACC gives those only over its broadcasting
+    // port, which this does not read.
+    other_cars: true,
 };
 
 /// A connection to a running Assetto Corsa Competizione.

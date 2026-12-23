@@ -42,6 +42,9 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     lap_delta: false,
     windows_unproven: true,
+    // The participants. Without a class, and with no side the spotter could
+    // call: see `reading::others_of`.
+    other_cars: true,
 };
 
 pub struct Automobilista2 {

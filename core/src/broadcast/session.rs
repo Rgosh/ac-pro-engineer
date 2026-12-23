@@ -761,6 +761,15 @@ mod tests {
             },
         };
         let json = |sequence| serde_json::to_value(envelope(sequence)).expect("it serialises");
+        // The other cars are not sent: sixty of them are not a datagram, and
+        // an older copy at the far end has never heard of them.
+        let mut full = envelope(2);
+        full.reading.around = Some(crate::games::Around {
+            cars: vec![crate::games::OtherCar::default(); 60],
+            ..Default::default()
+        });
+        let full = serde_json::to_value(full).expect("it serialises");
+        assert!(full["reading"].get("around").is_none());
 
         for sequence in [0, u64::MAX, u64::MAX, 0, u64::MAX] {
             let arrived = heard(json(sequence).to_string().as_bytes());

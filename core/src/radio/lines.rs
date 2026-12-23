@@ -81,6 +81,14 @@ pub enum Event {
     LastMinute,
     /// The driver's place in a race, once it has changed and held.
     Position,
+    /// The spotter's, from [`crate::spotter::Spotted`].
+    CarLeft,
+    CarRight,
+    BothSides,
+    ClearLeft,
+    ClearRight,
+    Clear,
+    FasterClass,
 }
 
 /// One thing the engineer can say.
@@ -215,6 +223,25 @@ pub const LINES: &[Line] = &[
         said: "You've got fuel for {n} more laps.",
         values: Some((2, 40)),
     },
+    // ── The spotter ──────────────────────────────────────────────────────
+    // Two words, because the driver has the time for two.
+    event("spot.left", Urgent, Event::CarLeft, "Car left."),
+    event("spot.right", Urgent, Event::CarRight, "Car right."),
+    event("spot.both", Urgent, Event::BothSides, "Cars both sides."),
+    event("spot.clear", Report, Event::Clear, "Clear."),
+    event("spot.clear.left", Report, Event::ClearLeft, "Clear left."),
+    event(
+        "spot.clear.right",
+        Report,
+        Event::ClearRight,
+        "Clear right.",
+    ),
+    event(
+        "spot.faster",
+        Urgent,
+        Event::FasterClass,
+        "Faster class behind.",
+    ),
     // ── Brakes ───────────────────────────────────────────────────────────
     advice(
         "bias.rear",
@@ -388,6 +415,23 @@ pub const LINES: &[Line] = &[
         None,
         "Fuel's critical. Box, box, box.",
     ),
+];
+
+/// Lines written since the voices were last made, which have no clip yet.
+///
+/// They are shown and not heard: a player asked for a clip its pack has not
+/// got plays nothing, and the radio times the subtitle by the words. Take a
+/// line out of here when `tools/voicebank/build.sh --pack core/data/radio`
+/// has spoken it — a test fails while a line here has a clip, and while a
+/// line without one is not here.
+pub const NOT_RECORDED: &[&str] = &[
+    "spot.left",
+    "spot.right",
+    "spot.both",
+    "spot.clear",
+    "spot.clear.left",
+    "spot.clear.right",
+    "spot.faster",
 ];
 
 /// The line for a piece of advice, if there is one.

@@ -7,7 +7,7 @@
 
 use super::variables::header;
 use crate::games::page::i32_at;
-use crate::games::reading::SessionKind;
+use crate::games::reading::{Name, SessionKind};
 
 /// The text out of the page, up to its terminator.
 pub fn text_of(page: &[u8]) -> String {
@@ -25,6 +25,21 @@ pub fn decode(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The most entries kept: the sim has sixty-four places, and a text torn half
+/// way must not size a list.
+const MOST_ENTRIES: usize = 64;
+
+/// One line of the entry list.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Entry {
+    /// Its place in every `CarIdx` variable.
+    pub car: usize,
+    pub name: Name,
+    pub number: Name,
+    pub class: Name,
+    pub pace_car: bool,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct SessionInfo {
     pub track: String,
@@ -39,6 +54,10 @@ pub struct SessionInfo {
     pub tank_litres: f32,
     /// By `SessionNum`.
     kinds: Vec<(i32, SessionKind)>,
+    /// Everybody in the session, the driver's own entry included.
+    pub entries: Vec<Entry>,
+    /// Which entry is the driver's.
+    pub driver_car: Option<usize>,
     /// Where each sector starts, 0..1.
     pub sector_starts: Vec<f32>,
 }
@@ -88,17 +107,39 @@ impl SessionInfo {
         let mut fuel_share = 1.0;
         let (mut latitude, mut longitude) = (None, None);
         for (key, value, _) in text.lines().filter_map(split) {
+            if let Some(entry) = info.entries.last_mut() {
+                match key {
+                    "UserName" => entry.name = Name::new(value),
+                    "CarNumber" => entry.number = Name::new(value),
+                    "CarClassShortName" => entry.class = Name::new(value),
+                    "CarIsPaceCar" => entry.pace_car = value == "1",
+                    _ => {}
+                }
+            }
             match key {
                 "TrackDisplayName" => info.track = value.to_string(),
                 "TrackConfigName" if value != "null" => info.track_config = value.to_string(),
                 "TrackLength" => info.track_length_m = number(value) * 1000.0,
                 "TrackLatitude" => latitude = degrees(value),
                 "TrackLongitude" => longitude = degrees(value),
-                "DriverCarIdx" => player = Some(value.to_string()),
+                "DriverCarIdx" => {
+                    player = Some(value.to_string());
+                    info.driver_car = value.parse().ok();
+                }
                 "DriverCarRedLine" => info.redline = number(value),
                 "DriverCarFuelMaxLtr" => info.tank_litres = number(value),
                 "DriverCarMaxFuelPct" => fuel_share = number(value),
-                "CarIdx" => driver = Some(value.to_string()),
+                "CarIdx" => {
+                    driver = Some(value.to_string());
+                    if let Ok(car) = value.parse()
+                        && info.entries.len() < MOST_ENTRIES
+                    {
+                        info.entries.push(Entry {
+                            car,
+                            ..Entry::default()
+                        });
+                    }
+                }
                 "UserName" if driver == player => info.driver = value.to_string(),
                 "CarScreenName" if driver == player => info.car = value.to_string(),
                 "CarClassShortName" if driver == player => info.car_class = value.to_string(),
@@ -275,6 +316,17 @@ SplitTimeInfo:
         assert_eq!(say(64, 3), "Jos");
         assert_eq!(say(64, 1000), "", "past the end of the page");
         assert_eq!(say(-1, -1), "");
+    }
+
+    #[test]
+    fn everybody_on_the_entry_list_is_kept() {
+        let entries = SessionInfo::parse(TEXT).entries;
+        assert_eq!(entries.len(), 2);
+        assert_eq!((entries[0].car, entries[1].car), (3, 12));
+        assert_eq!(entries[0].name.as_str(), "Some: One \"Else");
+        assert_eq!(entries[0].class.as_str(), "LMP2");
+        let many = "- CarIdx: 1\n".repeat(5_000);
+        assert_eq!(SessionInfo::parse(&many).entries.len(), MOST_ENTRIES);
     }
 
     #[test]

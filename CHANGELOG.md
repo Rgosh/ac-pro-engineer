@@ -26,6 +26,12 @@ All notable changes to this project will be documented in this file.
 - **`--import-ibt FILE`** reads the laps out of an iRacing recording without
   the game, and says which were left out and why. Tested on made-up
   recordings only.
+- **The cars around you**: the gap to each ahead and behind and whether it is
+  closing, in rFactor 2 and Competizione. Assetto Corsa publishes only your
+  own car, and is said to.
+- **A spotter on the team radio**: a car left, right or on both sides, clear,
+  and a faster class behind. In subtitles; the recorded voice does not have
+  these lines yet. It can be switched off in the settings.
 
 ### Fixed
 

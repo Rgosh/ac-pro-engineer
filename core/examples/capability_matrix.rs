@@ -38,6 +38,7 @@ const ROWS: &[Row] = &[
     ("TC, ABS and engine map", |c| c.aids),
     ("live delta", |c| c.lap_delta),
     ("tyre and brake windows", |c| !c.windows_unproven),
+    ("the other cars", |c| c.other_cars),
     ("in-game panel", |c| c.in_game_panel),
 ];
 

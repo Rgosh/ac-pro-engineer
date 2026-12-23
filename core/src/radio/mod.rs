@@ -22,6 +22,13 @@
 //!    the brakes to come off. One line at a time, and a line that waited
 //!    longer than [`STALE_AFTER`] is dropped rather than said late.
 //!
+//! **The spotter does not queue.** "Car left" is about this second and the next
+//! one, under braking most of all, so it goes over the top of whatever is being
+//! said, waits for no straight, and is dropped after [`SPOTTER_STALE`] rather
+//! than said late. A newer call replaces one still waiting. While anybody is
+//! alongside the engineer keeps the calm lines to himself. See
+//! [`crate::spotter`], which decides what is called.
+//!
 //! What it never does: think about the car. Every verdict is the engineer's;
 //! the radio only picks which of them to say aloud and when.
 
@@ -32,6 +39,9 @@ pub mod voice;
 use std::collections::HashMap;
 
 use crate::engineer::{Recommendation, Severity};
+use crate::i18n::Translate;
+use crate::rivals::{Picture, Rivals};
+use crate::spotter::{Spotted, Spotter};
 use lines::{Event, Line, Style};
 
 /// Straight road needed before a calm line is said, in milliseconds.
@@ -40,6 +50,10 @@ pub const CALM_FOR: u64 = 900;
 pub const REPEAT_AFTER: u64 = 4 * 60 * 1000;
 /// A line that could not be said for this long is dropped, in milliseconds.
 pub const STALE_AFTER: u64 = 45 * 1000;
+/// A call about who is alongside is dropped after this, in milliseconds.
+pub const SPOTTER_STALE: u64 = 1_500;
+/// And one about a faster class behind, which is news for a little longer.
+pub const FASTER_STALE: u64 = 4_000;
 /// The gap between two lines, so the radio is a voice and not a stream.
 pub const BETWEEN: u64 = 6 * 1000;
 /// How long the subtitle stays up after the line ends, in milliseconds.
@@ -96,6 +110,12 @@ pub struct Moment<'a> {
     pub fuel_laps: Option<f32>,
     /// The engineer reads the driving as a drift (see [`crate::drift`]).
     pub drifting: bool,
+    /// What the spotter has to say this tick.
+    pub spotted: Option<Spotted>,
+    /// Somebody is alongside.
+    pub alongside: bool,
+    /// The screen is in Russian.
+    pub russian: bool,
     /// The engineer's findings, most severe first, in the screen's language.
     pub advice: &'a [Recommendation],
 }
@@ -111,6 +131,10 @@ pub struct Call {
     /// What the subtitle shows: the line in the screen's language where there
     /// is a translation, and the finding's measurement under it.
     pub subtitle: Subtitle,
+    /// Another line is still being spoken. The subtitle changes at once; a
+    /// voice cannot, and a clip queued behind that line would say "car left"
+    /// seconds after he has gone.
+    pub over_another: bool,
 }
 
 /// What the overlay shows while the engineer speaks.
@@ -147,6 +171,10 @@ pub struct Radio {
     speaking_until: u64,
     last_spoke: Option<u64>,
     subtitle: Option<(Subtitle, u64)>,
+    /// The spotter's call, until it is said or too old, and when that is.
+    spotting: Option<(Call, u64)>,
+    /// Until when the spotter's last call is being said.
+    spotting_until: u64,
     checked: bool,
     best_ms: i32,
     /// The record this session has to beat, lowered by every lap that does.
@@ -181,6 +209,7 @@ impl Radio {
     pub fn tick(&mut self, m: &Moment<'_>) -> Option<Call> {
         if !m.connected {
             self.calm_since = None;
+            self.spotting = None;
             return None;
         }
         self.notice_events(m);
@@ -199,6 +228,9 @@ impl Radio {
 
         self.queue
             .retain(|w| m.now_ms.saturating_sub(w.since) < STALE_AFTER);
+        if let Some(call) = self.spot(m, off_brakes) {
+            return Some(call);
+        }
         if m.now_ms < self.speaking_until {
             return None;
         }
@@ -209,23 +241,63 @@ impl Radio {
             if w.urgent {
                 off_brakes
             } else {
-                rested && (parked || calm_for >= CALM_FOR)
+                rested && !m.alongside && (parked || calm_for >= CALM_FOR)
             }
         })?;
         let waiting = self.queue.remove(pick);
         self.said.insert(waiting.id, (m.now_ms, waiting.level));
+        self.say(&waiting.call, m.now_ms);
+        Some(waiting.call)
+    }
+
+    /// The channel is this line's until it has been said. Returns when.
+    fn say(&mut self, call: &Call, now: u64) -> u64 {
         let seconds = self
             .lengths
-            .get(&waiting.call.key)
+            .get(&call.key)
             .copied()
-            .unwrap_or_else(|| estimated_seconds(&waiting.call.said));
+            .unwrap_or_else(|| estimated_seconds(&call.said));
         // The clip, and the radio around it: the lead-in, the button's click
         // either side, and the time a player takes to start.
-        let ends = m.now_ms + (seconds * 1000.0) as u64 + RADIO_AROUND_MS;
+        let ends = now + (seconds * 1000.0) as u64 + RADIO_AROUND_MS;
         self.speaking_until = ends;
         self.last_spoke = Some(ends);
-        self.subtitle = Some((waiting.call.subtitle.clone(), ends + SUBTITLE_AFTER));
-        Some(waiting.call)
+        self.subtitle = Some((call.subtitle.clone(), ends + SUBTITLE_AFTER));
+        ends
+    }
+
+    /// The spotter's call, if there is one and this is the moment.
+    ///
+    /// Who is alongside goes now, whatever is being said and whatever the
+    /// driver's feet are doing; only the spotter's own last two words are let
+    /// finish. A faster class behind can wait for the brakes to come off.
+    fn spot(&mut self, m: &Moment<'_>, off_brakes: bool) -> Option<Call> {
+        if let Some(spotted) = m.spotted
+            && let Some((call, stale)) = spotters_call(spotted, m.russian)
+        {
+            self.spotting = Some((call, m.now_ms + stale));
+        }
+        let (_, until) = self.spotting.as_ref()?;
+        if m.now_ms > *until {
+            self.spotting = None;
+            return None;
+        }
+        let speaking = m.now_ms < self.speaking_until;
+        let faster = self
+            .spotting
+            .as_ref()
+            .is_some_and(|(call, _)| call.key == FASTER_KEY);
+        let ready = match faster {
+            true => off_brakes && !speaking && !m.alongside,
+            false => m.now_ms >= self.spotting_until,
+        };
+        if !ready {
+            return None;
+        }
+        let (mut call, _) = self.spotting.take()?;
+        call.over_another = speaking;
+        self.spotting_until = self.say(&call, m.now_ms);
+        Some(call)
     }
 
     /// What to show while a line is said, and a moment after.
@@ -451,6 +523,7 @@ impl Radio {
         let call = Call {
             key: lines::clip_key(line, value),
             style: line.style,
+            over_another: false,
             said: lines::spoken(line, value),
             subtitle: Subtitle {
                 text: lines::spoken(line, value),
@@ -482,6 +555,39 @@ impl Radio {
     }
 }
 
+const FASTER_KEY: &str = "spot.faster";
+
+/// The line for what the spotter saw, and how long it stays true.
+fn spotters_call(spotted: Spotted, russian: bool) -> Option<(Call, u64)> {
+    let (event, detail, stale) = match spotted {
+        Spotted::CarLeft => (Event::CarLeft, String::new(), SPOTTER_STALE),
+        Spotted::CarRight => (Event::CarRight, String::new(), SPOTTER_STALE),
+        Spotted::BothSides => (Event::BothSides, String::new(), SPOTTER_STALE),
+        Spotted::ClearLeft => (Event::ClearLeft, String::new(), SPOTTER_STALE),
+        Spotted::ClearRight => (Event::ClearRight, String::new(), SPOTTER_STALE),
+        Spotted::Clear => (Event::Clear, String::new(), SPOTTER_STALE),
+        Spotted::FasterClass { class, gap_s } => (
+            Event::FasterClass,
+            format!("{class} \u{b7} {gap_s:.1} {}", "s|gap".tr(russian)),
+            FASTER_STALE,
+        ),
+    };
+    let line = lines::for_event(event)?;
+    let call = Call {
+        key: line.id.to_string(),
+        style: line.style,
+        over_another: false,
+        said: line.said.to_string(),
+        subtitle: Subtitle {
+            text: line.said.tr(russian).to_string(),
+            detail,
+            style: Some(line.style),
+            critical: line.style == Style::Urgent,
+        },
+    };
+    Some((call, stale))
+}
+
 /// The radio as a front end holds it: what to say, the voice that says it,
 /// and the clock. **One call a tick and nothing else** — the terminal and the
 /// window each own one and do the same two things with it, which is what
@@ -494,6 +600,12 @@ pub struct Station {
     /// Where the car is — car, circuit, layout — and this driver's own best
     /// there, read from the records once each time the place changes.
     here: Option<([String; 3], i32)>,
+    /// See [`Self::hold_clock`].
+    held_ms: Option<u64>,
+    rivals: Rivals,
+    spotter: Spotter,
+    /// What the spotter saw on the last look, until it is on the radio.
+    spotted: Option<Spotted>,
 }
 
 impl Default for Station {
@@ -513,11 +625,45 @@ impl Station {
             sound: None,
             started: std::time::Instant::now(),
             here: None,
+            held_ms: None,
+            rivals: Rivals::default(),
+            spotter: Spotter::default(),
+            spotted: None,
         }
     }
 
+    /// Look at the cars around, before [`Self::tick`] on the same reading.
+    ///
+    /// Here because the gaps, the spotter and what is said about either have
+    /// to be of one moment and by one clock.
+    pub fn look(&mut self, reading: &crate::games::Reading) {
+        let now = self.now_ms();
+        let gaps = self.rivals.update(now, reading);
+        // A call a tick had no use for is of a moment that has gone.
+        self.spotted = self.spotter.update(now, reading, gaps);
+    }
+
+    /// The gaps to the cars around, as of the last look.
+    pub fn gaps(&self) -> &Picture {
+        self.rivals.picture()
+    }
+
+    /// Who is alongside, as last called.
+    pub fn alongside(&self) -> crate::games::Beside {
+        self.spotter.alongside()
+    }
+
+    /// It is this moment, in milliseconds, until told otherwise: for a session
+    /// that is not going by at the speed of the wall's clock. Every gap is in
+    /// seconds, and has to be in that session's. Nothing is spoken from here
+    /// on — nobody can talk along to twenty minutes in ten seconds.
+    pub fn hold_clock(&mut self, now_ms: u64) {
+        self.held_ms = Some(now_ms);
+    }
+
     fn now_ms(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        self.held_ms
+            .unwrap_or_else(|| self.started.elapsed().as_millis() as u64)
     }
 
     /// This driver's own best where the car is now. The records are read
@@ -557,9 +703,11 @@ impl Station {
         engineer: &crate::engineer::Engineer,
         advice: &[Recommendation],
     ) {
+        let spotted = self.spotted.take();
         if !config.voice_on && !config.subtitles {
             return;
         }
+        let beside = self.spotter.alongside();
         let fuel = engineer.stats.fuel_laps_remaining;
         let record_ms = self.record_here(fixed);
         let moment = Moment {
@@ -578,12 +726,15 @@ impl Station {
             position: session.position,
             fuel_laps: (fuel > 0.0).then_some(fuel),
             drifting: engineer.drifting(session),
+            spotted: spotted.filter(|_| config.spotter),
+            alongside: config.spotter && (beside.left || beside.right),
+            russian: engineer.is_ru(),
             advice,
         };
         let Some(call) = self.radio.tick(&moment) else {
             return;
         };
-        if !config.voice_on {
+        if !config.voice_on || call.over_another || self.held_ms.is_some() {
             return;
         }
         let sound = config.sound();
@@ -1022,7 +1173,6 @@ mod tests {
 
     #[test]
     fn a_russian_screen_gets_the_same_line() {
-        use crate::i18n::Translate;
         let mut radio = Radio::new();
         let category = "Overheat".tr(true).to_string();
         let component = "Tyres".tr(true).to_string();
@@ -1032,5 +1182,145 @@ mod tests {
         let hot = [finding(&category, &component, &cause, Severity::Warning)];
         let said = drive(&mut radio, 0, 30_000, &hot, 0.0);
         assert!(said.iter().any(|c| c.key == "tyres.hot"), "{said:?}");
+    }
+
+    fn spotted(now_ms: u64, what: Spotted) -> Moment<'static> {
+        Moment {
+            spotted: Some(what),
+            alongside: true,
+            ..moment(now_ms, &[])
+        }
+    }
+
+    /// Over the top of a longer line, under braking: now, and not after it.
+    #[test]
+    fn a_car_alongside_goes_over_whatever_is_being_said() {
+        let mut radio = Radio::new();
+        let slow = drive(&mut radio, 0, 60_000, &[], 0.0);
+        assert!(!slow.is_empty(), "the radio check at least");
+        let hot = [finding(
+            "Overheat",
+            "Tyres",
+            "the tyre is being given more energy",
+            Severity::Critical,
+        )];
+        let mut now = 60_000;
+        let first = loop {
+            now += 50;
+            assert!(now < 120_000, "the finding is said in the end");
+            if let Some(call) = radio.tick(&moment(now, &hot)) {
+                break call;
+            }
+        };
+        assert!(!first.over_another);
+        let mut m = spotted(now + 50, Spotted::CarLeft);
+        m.brake = 0.9;
+        let call = radio.tick(&m).expect("at once");
+        assert_eq!(call.key, "spot.left");
+        assert!(call.over_another, "the voice has to know it would be late");
+        let shown = radio.subtitle(now + 60).expect("on screen");
+        assert_eq!(shown.text, "Car left.");
+        assert!(shown.critical);
+    }
+
+    /// Two calls in a row: the first is finished, then the newest, and one
+    /// that has waited too long is not said at all.
+    #[test]
+    fn the_spotter_says_the_newest_and_never_an_old_one() {
+        let mut radio = Radio::new();
+        assert!(radio.tick(&spotted(0, Spotted::CarLeft)).is_some());
+        assert!(radio.tick(&spotted(100, Spotted::BothSides)).is_none());
+        assert!(radio.tick(&spotted(200, Spotted::ClearLeft)).is_none());
+        let mut said = Vec::new();
+        for now in (220..5_000).step_by(20) {
+            said.extend(radio.tick(&Moment {
+                alongside: true,
+                ..moment(now, &[])
+            }));
+        }
+        assert_eq!(keys(&said), ["spot.clear.left"]);
+
+        let mut radio = Radio::new();
+        radio.tick(&spotted(0, Spotted::CarLeft));
+        radio.tick(&spotted(20, Spotted::Clear));
+        let late = radio.tick(&moment(20 + SPOTTER_STALE + 1, &[]));
+        assert!(late.is_none_or(|call| call.key != "spot.clear"));
+    }
+
+    /// The engineer keeps a calm line to himself while a car is alongside,
+    /// and a faster class behind waits for the brakes.
+    #[test]
+    fn calm_talk_waits_for_a_clear_road() {
+        let mut radio = Radio::new();
+        for now in (0..8_000).step_by(50) {
+            let said = radio.tick(&Moment {
+                alongside: true,
+                ..moment(now, &[])
+            });
+            assert_eq!(said, None, "at {now}");
+        }
+        assert!(!drive(&mut radio, 8_000, 10_000, &[], 0.0).is_empty());
+
+        let mut radio = Radio::new();
+        let faster = Spotted::FasterClass {
+            class: crate::games::reading::Name::new("LMP2"),
+            gap_s: 2.13,
+        };
+        let mut m = spotted(0, faster);
+        m.alongside = false;
+        m.brake = 0.8;
+        m.russian = true;
+        assert_eq!(radio.tick(&m), None);
+        let mut said = Vec::new();
+        for now in (50..3_000).step_by(50) {
+            said.extend(radio.tick(&moment(now, &[])));
+        }
+        let call = said.iter().find(|call| call.key == "spot.faster");
+        let subtitle = &call.expect("once off the brakes").subtitle;
+        assert_ne!(subtitle.text, "Faster class behind.", "it is in Russian");
+        assert!(subtitle.detail.starts_with("LMP2 \u{b7} 2.1 "));
+    }
+
+    /// The whole way through: a car on the page, a subtitle on the screen —
+    /// and none with the spotter turned off.
+    #[test]
+    fn a_car_on_the_page_is_a_subtitle_on_the_screen() {
+        use crate::config::RadioConfig;
+        use crate::engineer::Engineer;
+        use crate::games::{Around, Beside};
+        let engineer = Engineer::new(&crate::config::AppConfig::default());
+        for on in [true, false] {
+            let config = RadioConfig {
+                voice_on: false,
+                spotter: on,
+                ..RadioConfig::default()
+            };
+            let mut reading = crate::games::Reading::default();
+            reading.session.status = crate::games::Status::Live;
+            reading.car.speed_kmh = 150.0;
+            reading.around = Some(Around {
+                beside: Some(Beside {
+                    left: true,
+                    right: false,
+                }),
+                ..Around::default()
+            });
+            let mut station = Station::new();
+            let mut shown = None;
+            for tick in 0..20 {
+                station.hold_clock(tick * 20);
+                station.look(&reading);
+                station.tick(
+                    &config,
+                    &reading.fixed,
+                    &reading.car,
+                    &reading.session,
+                    &engineer,
+                    &[],
+                );
+                shown = shown.or(station.subtitle(&config).map(|s| s.text.clone()));
+            }
+            assert_eq!(shown.as_deref() == Some("Car left."), on, "{shown:?}");
+        }
     }
 }

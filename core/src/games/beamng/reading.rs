@@ -72,6 +72,7 @@ pub fn reading_of(gauge: &[u8], motion: Option<&[u8]>) -> Option<Reading> {
             ..Fixed::default()
         },
         capabilities: super::CAPABILITIES,
+        around: None,
     })
 }
 

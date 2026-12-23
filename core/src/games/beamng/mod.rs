@@ -41,6 +41,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: false,
     lap_delta: false,
     windows_unproven: true,
+    // One car a packet, and it is the driver's.
+    other_cars: false,
 };
 
 pub struct BeamNg {

@@ -15,7 +15,9 @@
 //! is the same choice `SharedMemory::get_stable` makes for the other games.
 
 use super::layout::{self, info, scoring, scoring_vehicle, telemetry, vehicle};
+use super::others;
 use super::reading::Snapshot;
+use crate::games::around::Around;
 use crate::memory::SharedMemory;
 
 #[cfg(target_os = "windows")]
@@ -78,6 +80,12 @@ pub fn player_scoring(page: &[u8]) -> Option<([u8; info::SIZE], [u8; scoring_veh
     })
 }
 
+/// A page's list of cars, from the first entry, and how many it says it has.
+fn listed(page: &[u8], count_at: usize, list_at: usize) -> Option<(&[u8], i32)> {
+    let base = layout::VERSION_BLOCK;
+    Some((page.get(base + list_at..)?, i32_at(page, base + count_at)))
+}
+
 /// The telemetry of the car with this id. Matched by id rather than by
 /// position: the two pages are written at different rates and list the cars
 /// in their own orders.
@@ -98,6 +106,7 @@ pub struct Memory {
     /// a connection over.
     force_feedback_mem: Option<SharedMemory<[u8; FORCE_FEEDBACK_BYTES]>>,
     snapshot: Snapshot,
+    around: Around,
     recheck: crate::memory::Recheck,
 }
 
@@ -115,6 +124,7 @@ impl Memory {
             scoring_mem: SharedMemory::connect(&page(layout::pages::SCORING))?,
             force_feedback_mem: SharedMemory::connect(&page(layout::pages::FORCE_FEEDBACK)).ok(),
             snapshot: Snapshot::default(),
+            around: Around::default(),
             recheck: crate::memory::Recheck::default(),
         };
         // A mapping shorter than the plugin's struct is a bridge that sized
@@ -147,6 +157,27 @@ impl Memory {
             .ok_or("rFactor 2 lists no car as the player's")?;
         let telemetry = stable(self.telemetry_mem.bytes(), |page| car_telemetry(page, id))
             .ok_or("rFactor 2 publishes no telemetry for the player's car")?;
+        // Each list from one untorn look at its page. The telemetry's own copy
+        // of the driver's car is a moment older than these at the most.
+        let track_length = f64::from_le_bytes(
+            info[info::LAP_DIST..info::LAP_DIST + 8]
+                .try_into()
+                .unwrap_or_default(),
+        );
+        let around = stable(self.scoring_mem.bytes(), |scored| {
+            stable(self.telemetry_mem.bytes(), |timed| {
+                Some(others::around_of(
+                    listed(
+                        scored,
+                        scoring::INFO + info::NUM_VEHICLES,
+                        scoring::VEHICLES,
+                    )?,
+                    listed(timed, telemetry::NUM_VEHICLES, telemetry::VEHICLES)?,
+                    &telemetry,
+                    track_length,
+                ))
+            })
+        });
         // One double after the version block, written at the wheel's rate,
         // and checked the same way as the large pages.
         let force_feedback = self
@@ -166,11 +197,16 @@ impl Memory {
             telemetry,
             force_feedback,
         };
+        self.around = around.unwrap_or_default();
         Ok(())
     }
 
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
+    }
+
+    pub fn around(&self) -> &Around {
+        &self.around
     }
 }
 
@@ -382,6 +418,13 @@ mod tests {
         assert_eq!(reading.fixed.track, "Monza");
         assert_eq!(reading.car.gear, 4);
         assert_eq!(reading.session.position, 5);
+        // The other car on the page, and not the driver's as well.
+        assert!(game.capabilities().other_cars);
+        let around = reading.around.expect("this game lists the others");
+        assert_eq!(
+            around.cars.iter().map(|car| car.id).collect::<Vec<_>>(),
+            [0]
+        );
     }
 
     #[cfg(not(target_os = "windows"))]

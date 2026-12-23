@@ -73,6 +73,10 @@ pub mod vehicle {
     pub const POS: usize = 160;
     pub const LOCAL_VEL: usize = 184;
     pub const LOCAL_ACCEL: usize = 208;
+    /// Three rows of three doubles that turn the car's axes into the world's:
+    /// world x is row 0 against the local vector, and so on. So its *columns*
+    /// are the car's own axes seen from the world — left, up, backwards.
+    pub const ORIENTATION: usize = 232;
     pub const GEAR: usize = 352;
     pub const ENGINE_RPM: usize = 356;
     pub const FILTERED_THROTTLE: usize = 420;

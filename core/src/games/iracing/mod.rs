@@ -56,6 +56,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     lap_delta: true,
     windows_unproven: true,
+    // The `CarIdx` arrays, and the sim's own word for who is alongside.
+    other_cars: true,
 };
 
 pub struct IRacing {

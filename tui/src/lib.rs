@@ -1565,6 +1565,7 @@ impl AppState {
         // Put away above; borrowed back from there, a field apart from the
         // radio's own.
         if let Some(reading) = &self.reading {
+            self.radio.look(reading);
             self.radio.tick(
                 &self.config.radio,
                 &reading.fixed,

@@ -198,6 +198,7 @@ pub fn reading_of(physics: &AcPhysics, graphics: &AcGraphics, stat: &AcStatic) -
         session: graphics.into(),
         fixed: stat.into(),
         capabilities: Default::default(),
+        around: None,
     }
 }
 

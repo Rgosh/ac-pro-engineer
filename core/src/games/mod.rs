@@ -20,6 +20,7 @@
 //! * a second game is a new folder beside `assetto_corsa/` rather than a set of
 //!   `if` statements through the middle of the engineer.
 
+pub mod around;
 pub mod assetto_corsa;
 pub mod assetto_corsa_competizione;
 pub mod assetto_corsa_evo;
@@ -38,6 +39,7 @@ pub mod reading;
 pub mod registry;
 pub mod rfactor2;
 
+pub use around::{Around, Beside, Facing, OtherCar};
 pub use car_class::{CarClass, ClassWindow};
 pub use catalogue::CarSpecs;
 pub use reading::{Car, Fixed, Reading, Session, SessionKind, Status};
@@ -159,6 +161,13 @@ pub struct Capabilities {
     /// build that did not send it is judged as it always was.
     #[serde(default)]
     pub windows_unproven: bool,
+    /// The other cars are published — see [`around`]. How much is said about
+    /// each differs by game, and is on each car.
+    ///
+    /// Assetto Corsa publishes the driver's car alone, so there the gaps and
+    /// the spotter say so and nothing else.
+    #[serde(default)]
+    pub other_cars: bool,
 }
 
 impl Capabilities {
@@ -184,6 +193,7 @@ impl Capabilities {
             aids: true,
             lap_delta: true,
             windows_unproven: false,
+            other_cars: true,
         }
     }
 }

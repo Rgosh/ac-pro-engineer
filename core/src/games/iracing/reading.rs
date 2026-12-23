@@ -2,6 +2,7 @@
 
 use super::session::SessionInfo;
 use super::variables::Row;
+use crate::games::around::{Around, Beside, OtherCar};
 use crate::games::page::{G, ms_of};
 use crate::games::reading::{Car, Fixed, Reading, Session, Status};
 
@@ -82,6 +83,62 @@ fn car_of(row: &Row<'_>) -> Car {
     }
 }
 
+/// `CarLeftRight`, the sim's own spotter: off, clear, left, right, both, two
+/// on the left, two on the right — `irsdk_CarLeftRight`, in that order.
+/// **Unconfirmed**, as everything in this draft is.
+fn beside_of(row: &Row<'_>) -> Option<Beside> {
+    let (left, right) = match row.get("CarLeftRight")? as i32 {
+        1 => (false, false),
+        2 | 5 => (true, false),
+        3 | 6 => (false, true),
+        4 => (true, true),
+        // Off: the sim is not looking, which is not a clear road.
+        _ => return None,
+    };
+    Some(Beside { left, right })
+}
+
+/// The entry list against the `CarIdx` variables. No positions in space:
+/// iRacing publishes none, and answers the one question they would be for.
+fn around_of(row: &Row<'_>, info: &SessionInfo) -> Around {
+    let me = row
+        .get("PlayerCarIdx")
+        .map(|car| car as usize)
+        .or(info.driver_car);
+    let cars = info
+        .entries
+        .iter()
+        .filter(|entry| Some(entry.car) != me && !entry.pace_car)
+        .filter_map(|entry| {
+            let of = |name: &str| row.nth(name, entry.car);
+            // −1 is a car that is not in the world: in the garage, or gone.
+            let track_position = of("CarIdxLapDistPct").filter(|round| *round >= 0.0)?;
+            let count = |name: &str| of(name).map(|n| n as i32);
+            let lap = |name: &str| of(name).map(ms_of).filter(|&ms| ms > 0);
+            Some(OtherCar {
+                id: entry.car as i32,
+                name: entry.name,
+                number: entry.number,
+                class: entry.class,
+                place: count("CarIdxPosition").filter(|&place| place > 0),
+                class_place: count("CarIdxClassPosition").filter(|&place| place > 0),
+                track_position: Some(track_position.min(1.0) as f32),
+                position_m: None,
+                speed_kmh: None,
+                laps: count("CarIdxLapCompleted").map(|laps| laps.max(0)),
+                last_lap_ms: lap("CarIdxLastLapTime"),
+                best_lap_ms: lap("CarIdxBestLapTime"),
+                in_pit_lane: of("CarIdxOnPitRoad").map(|on| on != 0.0),
+            })
+        })
+        .collect();
+    Around {
+        cars,
+        facing: None,
+        beside: beside_of(row),
+    }
+}
+
 pub fn reading_of(row: &Row<'_>, info: &SessionInfo) -> Reading {
     let track_position = row.float("LapDistPct").clamp(0.0, 1.0);
     let laps = row.int("SessionLapsTotal");
@@ -133,6 +190,7 @@ pub fn reading_of(row: &Row<'_>, info: &SessionInfo) -> Reading {
             car_class: info.car_class.clone(),
         },
         capabilities,
+        around: Some(around_of(row, info)),
     }
 }
 
@@ -413,6 +471,48 @@ pub mod tests {
         let c = full.capabilities;
         assert!(c.wind && c.ride_height && c.aids && c.lap_delta);
         assert!(!c.tyre_wear && !c.tyre_edge_temps, "only at a stop");
+    }
+
+    /// A list is one name with a place per car, and the entry list says whose
+    /// place is whose.
+    #[test]
+    fn the_field_is_the_entry_list_against_the_car_lists() {
+        let mut page = page_with(&[
+            ("PlayerCarIdx", INT, 1.0),
+            ("CarLeftRight", INT, 5.0),
+            ("CarIdxLapDistPct", FLOAT, 0.25),
+            // The places after the first, laid out where the list runs on.
+            ("a", FLOAT, 0.5),
+            ("b", FLOAT, -1.0),
+            ("c", FLOAT, 0.75),
+        ]);
+        let list = 200 + 2 * 144 + 8;
+        put(&mut page, list, 4);
+        let info = SessionInfo::parse(
+            "Drivers:\n- CarIdx: 0\n  UserName: Ann\n  CarNumber: \"07\"\n- CarIdx: 1\n  \
+             UserName: Me\n- CarIdx: 2\n- CarIdx: 3\n  CarIsPaceCar: 1\n- CarIdx: 63\n",
+        );
+        let table = Table::read(&page);
+        let row = table.latest(&page).expect("a row");
+        assert_eq!(row.nth("CarIdxLapDistPct", 4), None, "past the end");
+        let around = reading_of(&row, &info).around.expect("a list");
+        // The driver, one in the garage, the pace car and one with no place.
+        assert_eq!(around.cars.len(), 1);
+        let car = around.cars[0];
+        assert_eq!((car.name.as_str(), car.number.as_str()), ("Ann", "07"));
+        assert_eq!(car.track_position, Some(0.25));
+        assert_eq!(car.place, None, "a variable that is not there");
+        let left = Beside {
+            left: true,
+            right: false,
+        };
+        assert_eq!(around.beside, Some(left));
+        assert_eq!(
+            read(&[("CarLeftRight", INT, 0.0)])
+                .around
+                .and_then(|a| a.beside),
+            None
+        );
     }
 
     /// What a torn header or another program's page would look like.
