@@ -34,7 +34,9 @@ pub mod driver_vs_car;
 pub mod engineer;
 /// The handbook both front ends draw. The words live here; the styling does
 /// not — see the module note.
+pub mod first_hour;
 pub mod followup;
+pub mod glossary;
 pub mod grip;
 pub mod guide;
 pub mod i18n;

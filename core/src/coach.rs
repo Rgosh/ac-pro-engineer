@@ -87,7 +87,7 @@ impl Focus {
     /// What happened to the last one, as a sentence, when there is anything
     /// to say.
     pub fn progress_line(&self, ru: bool) -> Option<String> {
-        let seconds = |ms: i32| format!("{:.2} s", ms as f32 / 1000.0);
+        let seconds = |ms: i32| seconds(ms, ru);
         match &self.progress {
             Progress::New => None,
             Progress::Again { last_ms, laps } => Some(tr_fmt(
@@ -306,6 +306,11 @@ impl Coach {
     }
 }
 
+/// "0.31 s", with the unit in the language of the sentence it goes into.
+pub(crate) fn seconds(ms: i32, ru: bool) -> String {
+    tr_fmt("{0} s", ru, &[&format!("{:.2}", ms as f32 / 1000.0)])
+}
+
 /// The sentence for one corner.
 fn describe(
     section: &CornerComparison,
@@ -318,7 +323,7 @@ fn describe(
 ) -> Focus {
     let number = section.corner.number;
     let corner = format!("T{number}");
-    let seconds = |ms: i32| format!("{:.2} s", ms as f32 / 1000.0);
+    let seconds = |ms: i32| seconds(ms, ru);
 
     // Which part of the corner, from the clock read at entry, apex and exit.
     let index = split
@@ -408,7 +413,7 @@ fn describe(
             Some(late) => tr_fmt(
                 "Back on the throttle {0} sooner out of {1}",
                 ru,
-                &[&format!("{late:.2} s"), &corner],
+                &[&seconds((late * 1000.0).round() as i32), &corner],
             ),
             None => match section
                 .speed_deltas()
