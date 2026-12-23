@@ -26,6 +26,7 @@
 //! back exactly what the author shipped — whatever has been changed since.
 
 use crate::atomic_file::write_atomic;
+use crate::plain_name::plain_name;
 use std::path::{Path, PathBuf};
 
 /// What to change.
@@ -336,6 +337,7 @@ pub fn edit_cars(
 }
 
 fn edit_one(car_dir: &Path, id: &str, edit: &Edit, originals: &Path) -> Result<bool, String> {
+    plain_name(id).ok_or("not the name of a car's folder")?;
     let at = file_of(car_dir).ok_or("no ui_car.json")?;
     let bytes = std::fs::read(&at).map_err(|why| why.to_string())?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -353,11 +355,12 @@ fn edit_one(car_dir: &Path, id: &str, edit: &Edit, originals: &Path) -> Result<b
 
 /// Whether a car has an original kept to go back to.
 pub fn has_original(id: &str, originals: &Path) -> bool {
-    originals.join(format!("{id}.json")).is_file()
+    plain_name(id).is_some() && originals.join(format!("{id}.json")).is_file()
 }
 
 /// Put a car's description back exactly as it was before the first change.
 pub fn restore(cars_dir: &Path, id: &str, originals: &Path) -> Result<(), String> {
+    plain_name(id).ok_or("not the name of a car's folder")?;
     let kept = originals.join(format!("{id}.json"));
     let bytes = std::fs::read(&kept).map_err(|_| "no original kept for this car")?;
     let at = file_of(&cars_dir.join(id)).ok_or("no ui_car.json")?;

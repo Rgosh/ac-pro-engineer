@@ -13,6 +13,7 @@
 //! ACC keeps JSON in a different tree entirely, so this is the file that gets
 //! a sibling rather than an `if` — see §7 of `docs/roadmap.md`.
 
+use crate::plain_name::plain_name;
 use crate::setup_manager::CarSetup;
 use ini::Ini;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ pub fn setups_root(configured_docs: Option<&Path>) -> Option<PathBuf> {
 
 /// The folder a downloaded setup for `car` is installed into.
 pub fn downloaded_dir(configured_docs: Option<&Path>, car: &str) -> Option<PathBuf> {
+    let car = plain_name(car)?;
     setups_root(configured_docs).map(|root| root.join(car).join("downloaded"))
 }
 
@@ -48,11 +50,15 @@ pub fn scan_folders(
     let mut found = Vec::new();
     if let Some(root) =
         setups_root((!configured_docs.as_os_str().is_empty()).then_some(configured_docs))
+        && let Some(car_folder) = plain_name(car_model)
     {
-        let base_path = root.join(car_model);
-        if !track_name.is_empty() && track_name != "-" {
+        let base_path = root.join(car_folder);
+        // `-` is this program's word for a track nobody has named yet.
+        if let Some(track_folder) = plain_name(super::lobby::without_the_marker(track_name))
+            && track_folder != "-"
+        {
             scan_single_folder(
-                &base_path.join(track_name),
+                &base_path.join(track_folder),
                 track_name,
                 car_model,
                 &mut found,
@@ -277,5 +283,26 @@ mod tests {
     fn a_missing_setup_tree_scans_to_nothing() {
         let nowhere = std::path::Path::new("/nonexistent/documents");
         assert!(scan_folders("ks_ferrari_sf70h", "monza", nowhere).is_empty());
+    }
+
+    /// A watched driver's car and track look in the setups folder and nowhere
+    /// beside it.
+    #[test]
+    fn a_name_that_climbs_finds_no_setups() {
+        let docs = std::env::temp_dir().join(format!("acpe-setups-climb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&docs);
+        let root = setups_root(Some(&docs)).expect("a path");
+        for folder in [root.join("gt3/spa"), root.join("../outside/spa")] {
+            std::fs::create_dir_all(&folder).expect("a fixture");
+            std::fs::write(folder.join("fast.ini"), "[FUEL]\nVALUE=20\n").expect("a fixture");
+        }
+        assert_eq!(scan_folders("gt3", "spa", &docs).len(), 1);
+        assert_eq!(scan_folders("gt3", "csp/2651/../spa", &docs).len(), 1);
+        assert!(scan_folders("../outside", "spa", &docs).is_empty());
+        assert!(scan_folders("gt3", "../../outside/spa", &docs).is_empty());
+        for name in crate::plain_name::tests::WAYS_OUT {
+            assert_eq!(downloaded_dir(Some(&docs), name), None, "{name:?}");
+        }
+        let _ = std::fs::remove_dir_all(&docs);
     }
 }

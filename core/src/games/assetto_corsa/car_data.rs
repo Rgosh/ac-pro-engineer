@@ -102,6 +102,8 @@ fn read_adjustables(text: &str) -> Option<Adjustables> {
 
 /// One file out of a car's data, whichever of the two forms it is in.
 pub fn data_file(car_folder: &Path, name: &str) -> Option<String> {
+    // A car's own files name each other, and a mod wrote them.
+    let name = crate::plain_name::plain_name(name)?;
     let loose = car_folder.join("data").join(name);
     if let Ok(text) = std::fs::read_to_string(&loose) {
         return Some(text);

@@ -355,7 +355,7 @@ impl Discovery {
     /// Take one datagram. Public for the tests, which need no network to
     /// exercise the part that decides anything.
     pub fn accept(&mut self, datagram: &[u8], from: SocketAddr) {
-        let Ok(heard) = serde_json::from_slice::<Announcement>(datagram) else {
+        let Ok(mut heard) = serde_json::from_slice::<Announcement>(datagram) else {
             return;
         };
         if (heard.what != WHAT && heard.what != WHAT_WAS)
@@ -363,6 +363,16 @@ impl Discovery {
             || heard.id == self.id
         {
             return;
+        }
+        for name in [
+            &mut heard.id,
+            &mut heard.name,
+            &mut heard.car,
+            &mut heard.track,
+            &mut heard.version,
+            &mut heard.front_end,
+        ] {
+            super::shorten(name, super::LONGEST_NAME);
         }
         // Their port, our idea of their address: the one the packet came from
         // is the one that reached us.
@@ -928,5 +938,16 @@ mod tests {
         assert_eq!(found.len(), 1, "the driver announced and was not found");
         assert_eq!(found[0].name, "Kimi");
         assert_eq!(found[0].reachable_at.port(), 9001);
+    }
+
+    #[test]
+    fn a_name_as_long_as_the_datagram_is_cut() {
+        let mut discovery = quiet();
+        let (heard, from) = heard_from("one", &"é".repeat(800), 9001, "192.168.1.20:41000");
+        discovery.accept(&heard, from);
+        assert_eq!(
+            discovery.peers()[0].name.len(),
+            crate::broadcast::LONGEST_NAME
+        );
     }
 }

@@ -315,6 +315,9 @@ impl Pack {
 
 /// Switch one item on or off. Returns what happened, in words.
 pub fn switch(root: &Path, item: &Item, on: bool) -> Result<(), String> {
+    if crate::plain_name::plain_name(&item.id).is_none() {
+        return Err(format!("{:?} is not the name of a folder", item.id));
+    }
     match (item.on, on) {
         (true, false) => {
             adding::switch_off(root, &root.join("content").join(item.kind).join(&item.id))
@@ -480,6 +483,23 @@ mod tests {
         let Some(off) = off else { unreachable!() };
         assert_eq!(switch_pack(&root, &off, true), (3, None));
         assert!(root.join("content/cars/rss_b/data").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `content/cars/..` is everything the game has.
+    #[test]
+    fn an_item_that_climbs_is_not_moved() {
+        let root = std::env::temp_dir().join(format!("acpe-packs-climb-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("content/tracks/spa")).expect("a fixture");
+        std::fs::create_dir_all(root.join("content/cars")).expect("a fixture");
+        let item = Item {
+            kind: "cars",
+            id: "../tracks".to_string(),
+            on: true,
+            group: String::new(),
+        };
+        assert!(switch(&root, &item, false).is_err());
+        assert!(root.join("content/tracks/spa").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

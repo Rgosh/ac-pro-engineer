@@ -16,6 +16,17 @@ All notable changes to this project will be documented in this file.
 
 - A game that publishes no tyre pressure is no longer told its four tyres are
   flat.
+- **A name from somewhere else can no longer leave the folder it belongs in.**
+  A track, a layout or a car named by a shared session, a server, an archive
+  or a mod's own files was joined to a path as it came, so `..`, a full path
+  or a Windows network path read — and in the mod installer and the tuner,
+  wrote — outside the game. Such a name is now refused.
+- Mods are unpacked in a folder only this user can open, whole or not at all,
+  and a drop that unpacks to more than 64 GB is stopped.
+- A car tune that is interrupted can be undone: what it moves is written down
+  first.
+- A datagram with extreme numbers, a subscription at almost no rate, or a name
+  as long as the datagram no longer stops the program.
 
 ## [v0.6.0] - 2026-12-12
 

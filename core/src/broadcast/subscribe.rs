@@ -413,7 +413,11 @@ impl Client {
                     true => Standing::Subscribed {
                         hz: answer.hz.unwrap_or(self.hz),
                     },
-                    false => Standing::Refused(answer.reason.unwrap_or_default()),
+                    false => {
+                        let mut why = answer.reason.unwrap_or_default();
+                        super::shorten(&mut why, super::LONGEST_NAME);
+                        Standing::Refused(why)
+                    }
                 };
                 continue;
             }
@@ -632,5 +636,22 @@ mod tests {
 
         broadcaster.stop_subscriptions();
         assert!(broadcaster.is_empty());
+    }
+
+    /// **A rate small enough was a panic**, sent by anybody on the network the
+    /// driver had opened: one over it is longer than a `Duration` holds.
+    #[test]
+    fn a_rate_of_almost_nothing_is_a_slow_subscriber() {
+        for asked in ["1e-30", "1e-45", "-0.0", "1e300", "-1e300"] {
+            let json = format!(r#"{{"magic":"acpe","subscribe":{{"hz":{asked}}}}}"#);
+            let words = format!("acpe subscribe {asked}");
+            for request in [json, words] {
+                let Some(Request::Subscribe { hz, .. }) = parse(request.as_bytes()) else {
+                    unreachable!("{request} is a request")
+                };
+                let to = SocketAddr::from(([127, 0, 0, 1], 9));
+                assert!(UdpSink::new(to, "g", "d", hz).is_ok());
+            }
+        }
     }
 }

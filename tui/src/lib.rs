@@ -3341,4 +3341,74 @@ mod tests {
             app.overlay_install_status
         );
     }
+
+    /// **A reading is whatever the sender says it is.** A watcher takes one
+    /// from anybody who knows its address, so every number in it is driven to
+    /// the end of its type — an `f32` too large on the wire arrives as an
+    /// infinity — and the whole tick has to come through.
+    #[test]
+    fn a_hostile_reading_goes_through_the_tick() {
+        use ac_core::games::Reading;
+
+        fn push(value: &mut serde_json::Value, float: f64, whole: i64) {
+            match value {
+                serde_json::Value::Number(number) if number.is_f64() => {
+                    *value = serde_json::json!(float);
+                }
+                serde_json::Value::Number(_) => *value = serde_json::json!(whole),
+                serde_json::Value::Array(all) => {
+                    all.iter_mut().for_each(|one| push(one, float, whole));
+                }
+                serde_json::Value::Object(all) => {
+                    all.values_mut().for_each(|one| push(one, float, whole));
+                }
+                _ => {}
+            }
+        }
+
+        let mut reading = Reading::default();
+        reading.session.status = ac_core::games::Status::Live;
+        reading.fixed.car_model = "../../outside".to_string();
+        reading.fixed.track = "\\\\host\\share".to_string();
+        let plain = serde_json::to_value(&reading).expect("it serialises");
+
+        let mut watcher = AppState::new();
+        watcher.stage = AppStage::Running;
+        watcher.lan.watch_simply();
+        watcher.lan.listen_on = "127.0.0.1:0".to_string();
+        watcher.reconcile_lan();
+        let listening_on = watcher
+            .watching
+            .as_ref()
+            .expect("the watcher opened a port")
+            .listening_on()
+            .to_string();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("a socket");
+        for round in 0..20 {
+            for (float, whole) in [
+                (1e300, i64::from(i32::MAX)),
+                (-1e300, i64::from(i32::MIN)),
+                (0.5, 1),
+                (3.4e38, i64::from(i32::MAX) - round),
+                (-3.4e38, -1),
+                (1e-45, 0),
+            ] {
+                let mut wire = plain.clone();
+                push(&mut wire, float, whole);
+                let envelope = serde_json::json!({
+                    "what": ac_core::broadcast::session::WHAT,
+                    "schema": ac_core::broadcast::session::SCHEMA,
+                    "from": "nobody",
+                    "sequence": u64::MAX,
+                    "reading": wire,
+                });
+                socket
+                    .send_to(envelope.to_string().as_bytes(), &listening_on)
+                    .expect("loopback accepts");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                watcher.pump_watched_session();
+            }
+        }
+        assert_eq!(watcher.link.seen, 20 * 6, "every one of them was read");
+    }
 }

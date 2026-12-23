@@ -6,13 +6,14 @@
 //! and the Documents folder inside OneDrive on Windows. Each is checked from
 //! the files alone, so asking costs nothing and starts nothing.
 
+use crate::plain_name::plain_name;
 use std::path::Path;
 
 /// Whether a car's folder holds what the game needs to load it: its data
 /// (packed as `data.acd` or loose as `data/`) and at least one model.
 pub fn car_ready(root: &Path, car: &str) -> Result<(), String> {
     let folder = root.join("content").join("cars").join(car);
-    if !folder.is_dir() {
+    if plain_name(car).is_none() || !folder.is_dir() {
         return Err(format!("{car} is not installed"));
     }
     if !folder.join("data.acd").is_file() && !folder.join("data").is_dir() {
@@ -31,10 +32,10 @@ pub fn car_ready(root: &Path, car: &str) -> Result<(), String> {
 /// Whether a circuit's folder, and its layout when it has one, is there.
 pub fn track_ready(root: &Path, track: &str, layout: &str) -> Result<(), String> {
     let folder = root.join("content").join("tracks").join(track);
-    if !folder.is_dir() {
+    if plain_name(track).is_none() || !folder.is_dir() {
         return Err(format!("{track} is not installed"));
     }
-    if !layout.is_empty() && !folder.join(layout).is_dir() {
+    if !layout.is_empty() && (plain_name(layout).is_none() || !folder.join(layout).is_dir()) {
         return Err(format!("{track} has no layout {layout}"));
     }
     if !has_model(&folder) {
@@ -167,5 +168,22 @@ mod tests {
         assert!(!in_onedrive(Path::new("/home/me/Documents/Assetto Corsa")));
         assert!(name_is_usable("Rgosh"));
         assert!(!name_is_usable("   "));
+    }
+
+    /// A server's car and track are names, not directions.
+    #[test]
+    fn a_name_that_climbs_is_not_installed() {
+        let root = install("climb");
+        for at in ["content/cars/gt3", "content/tracks/spa/gp"] {
+            std::fs::create_dir_all(root.join(at).join("data")).expect("a fixture");
+            std::fs::write(root.join(at).join("m.kn5"), "m").expect("a fixture");
+        }
+        std::fs::write(root.join("content/tracks/spa/m.kn5"), "m").expect("a fixture");
+        assert!(car_ready(&root, "gt3").is_ok());
+        assert!(car_ready(&root, "../cars/gt3").is_err());
+        assert!(track_ready(&root, "spa", "gp").is_ok());
+        assert!(track_ready(&root, "../tracks/spa", "").is_err());
+        assert!(track_ready(&root, "spa", "../spa").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

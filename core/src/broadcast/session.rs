@@ -157,11 +157,7 @@ impl Sender {
             target: address,
             name: name.trim().to_string(),
             sequence: 0,
-            interval: if rate_hz > 0.0 {
-                Duration::from_secs_f32(1.0 / rate_hz)
-            } else {
-                Duration::ZERO
-            },
+            interval: super::interval(rate_hz),
             last_sent: None,
             sent: 0,
             held: false,
@@ -336,7 +332,7 @@ impl Listener {
         let mut arrived = Vec::new();
         while let Ok((size, sender)) = self.socket.recv_from(&mut self.buffer) {
             let datagram = &self.buffer[..size];
-            let Ok(envelope) = serde_json::from_slice::<Envelope>(datagram) else {
+            let Ok(mut envelope) = serde_json::from_slice::<Envelope>(datagram) else {
                 // Whose it was, if it says. An older copy of this program is a
                 // different answer from a stranger's datagram, and only one of
                 // the two is worth doing something about.
@@ -389,12 +385,14 @@ impl Listener {
             // is not worth reordering for at thirty a second; a gap is a
             // reading that never came, and that is worth saying out loud on
             // the screen that reports the link.
-            if let Some(last) = self.last_sequence
-                && envelope.sequence > last + 1
-            {
-                self.lost += envelope.sequence - last - 1;
+            if let Some(last) = self.last_sequence {
+                // Saturating: the number is the sender's, and the largest one
+                // there is has nothing after it.
+                let missed = envelope.sequence.saturating_sub(last).saturating_sub(1);
+                self.lost = self.lost.saturating_add(missed);
             }
             self.last_sequence = Some(envelope.sequence);
+            super::shorten(&mut envelope.from, super::LONGEST_NAME);
             self.from = Some(envelope.from);
             self.seen += 1;
             // How stale the picture had become before this arrived, kept over
@@ -411,7 +409,7 @@ impl Listener {
                 (since, worst.max(age))
             };
             self.last_arrival = Some(now);
-            arrived.push(envelope.reading);
+            arrived.push(envelope.reading.held_to_a_game(super::LONGEST_NAME));
         }
         self.measure_rate();
         arrived
@@ -727,5 +725,78 @@ mod tests {
             "and it says what happened"
         );
         assert_eq!(listener.link().seen, 0);
+    }
+
+    /// **A datagram anybody can send, and nothing it says is fatal.** Names
+    /// as long as the datagram, numbers past every type here, a count that has
+    /// nowhere left to go, arrays of the wrong length, and half a message.
+    #[test]
+    fn a_hostile_datagram_is_shortened_or_refused() {
+        let mut listener = Listener::open("127.0.0.1:0", 3.0)
+            .expect("an ephemeral port")
+            .expect("a link");
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("a socket");
+        let mut heard = |bytes: &[u8]| {
+            socket
+                .send_to(bytes, listener.listening_on())
+                .expect("loopback accepts");
+            std::thread::sleep(Duration::from_millis(20));
+            listener.poll()
+        };
+        let envelope = |sequence: u64| Envelope {
+            what: WHAT.to_string(),
+            schema: SCHEMA,
+            from: "é".repeat(5_000),
+            sequence,
+            reading: Reading {
+                fixed: crate::games::Fixed {
+                    car_model: "c".repeat(9_000),
+                    track: "é".repeat(5_000),
+                    track_config: "l".repeat(9_000),
+                    driver_name: "d".repeat(9_000),
+                    car_class: "k".repeat(1_000),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        };
+        let json = |sequence| serde_json::to_value(envelope(sequence)).expect("it serialises");
+
+        for sequence in [0, u64::MAX, u64::MAX, 0, u64::MAX] {
+            let arrived = heard(json(sequence).to_string().as_bytes());
+            let fixed = &arrived.first().expect("it is a session").fixed;
+            for name in [
+                &fixed.car_model,
+                &fixed.track,
+                &fixed.track_config,
+                &fixed.driver_name,
+                &fixed.car_class,
+            ] {
+                assert_eq!(name.len(), super::super::LONGEST_NAME);
+            }
+        }
+
+        let mut huge = json(1);
+        huge["reading"]["car"]["speed_kmh"] = serde_json::json!(1e300);
+        assert_eq!(heard(huge.to_string().as_bytes()).len(), 1);
+        for (key, wrong) in [
+            ("rpm", serde_json::json!(1e300)),
+            ("rpm", serde_json::json!(i64::MAX)),
+            ("speed_kmh", serde_json::json!("NaN")),
+            ("wheel_slip", serde_json::json!([1.0, 2.0])),
+            ("wheel_slip", serde_json::json!([1.0, 2.0, 3.0, 4.0, 5.0])),
+        ] {
+            let mut bad = json(1);
+            bad["reading"]["car"][key] = wrong;
+            assert!(heard(bad.to_string().as_bytes()).is_empty(), "{key}");
+        }
+        let whole = json(1).to_string();
+        for cut in [0, 1, 20, whole.len() / 2, whole.len() - 1] {
+            assert!(heard(&whole.as_bytes()[..cut]).is_empty());
+        }
+        let bare = whole.replacen("\"speed_kmh\":0.0", "\"speed_kmh\":NaN", 1);
+        assert_ne!(bare, whole);
+        assert!(heard(bare.as_bytes()).is_empty());
+        assert_eq!(listener.link().from.map(|name| name.len()), Some(128));
     }
 }

@@ -37,6 +37,7 @@
 
 use super::car_data;
 use super::ini;
+use crate::plain_name::plain_name;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -111,7 +112,11 @@ impl Source {
         })
     }
 
+    /// The name may be one the mod's own files gave — `POWER_CURVE` is — and
+    /// [`apply`] writes back to it, so a name that leaves the folder is a
+    /// file that is not there.
     fn file(&self, name: &str, original: bool) -> Option<String> {
+        let name = plain_name(name)?;
         if let Some((bytes, folder)) = &self.archive {
             return car_data::file_from_archive(bytes, folder, name);
         }
@@ -382,7 +387,7 @@ impl Edit {
         let file = self.file.to_lowercase();
         plain(&self.file, 64)
             && file.ends_with(".ini")
-            && !self.file.contains(['/', '\\'])
+            && plain_name(&self.file).is_some()
             && !self.file.starts_with('.')
             && plain(&self.section, 64)
             && plain(&self.key, 64)
@@ -495,12 +500,32 @@ pub fn apply(car_folder: &Path, tune: &Tune) -> Result<Note, String> {
         Some(note) => note.archive_aside,
         None => !unpacked && archive.is_file(),
     };
-    if note_before.is_none() && unpacked {
+    // **The note goes down before anything it describes is moved.** It is
+    // what `restore` works from: written last, a disk that filled up half way
+    // left the car's archive under another name and nothing that said so.
+    let write_note = || -> Result<Note, String> {
+        let note = Note {
+            unpacked,
+            archive_aside,
+            tune: tune.clone(),
+        };
+        let text = serde_json::to_string_pretty(&note).map_err(|e| e.to_string())?;
+        crate::atomic_file::write_atomic(&data.join(NOTE), text.as_bytes())
+            .map_err(|e| e.to_string())?;
+        Ok(note)
+    };
+    // Not only the first time: a note with the archive still in its place is
+    // an unpacking that was cut short, and it is done again.
+    if unpacked && archive.is_file() && !car_folder.join(ARCHIVE_KEPT).is_file() {
         let bytes = std::fs::read(&archive).map_err(|e| e.to_string())?;
         let files = car_data::unpack_all(car_folder, &bytes)
             .ok_or("this car's data.acd could not be unpacked")?;
+        write_note()?;
         for (name, body) in &files {
-            if name.contains(['/', '\\']) || name.starts_with('.') {
+            if plain_name(name).is_none()
+                || name.starts_with('.')
+                || name.eq_ignore_ascii_case(NOTE)
+            {
                 continue;
             }
             crate::atomic_file::write_atomic(&data.join(name), body).map_err(|e| e.to_string())?;
@@ -590,6 +615,7 @@ pub fn apply(car_folder: &Path, tune: &Tune) -> Result<Note, String> {
         }
     }
 
+    let note = write_note()?;
     for (name, text) in &changed {
         let at = data.join(name);
         // A mod's own file is kept once, the first time it is changed.
@@ -606,14 +632,6 @@ pub fn apply(car_folder: &Path, tune: &Tune) -> Result<Note, String> {
     if archive_aside && archive.is_file() {
         std::fs::rename(&archive, car_folder.join(ARCHIVE_KEPT)).map_err(|e| e.to_string())?;
     }
-    let note = Note {
-        unpacked,
-        archive_aside,
-        tune,
-    };
-    let text = serde_json::to_string_pretty(&note).map_err(|e| e.to_string())?;
-    crate::atomic_file::write_atomic(&data.join(NOTE), text.as_bytes())
-        .map_err(|e| e.to_string())?;
     Ok(note)
 }
 
@@ -625,6 +643,11 @@ pub fn restore(car_folder: &Path) -> Result<(), String> {
     let data = car_folder.join("data");
     if note.unpacked {
         let kept = car_folder.join(ARCHIVE_KEPT);
+        if !kept.is_file() && car_folder.join("data.acd").is_file() {
+            // The unpacking stopped before the archive was moved: it is where
+            // it always was, and only the copy of it goes.
+            return std::fs::remove_dir_all(&data).map_err(|e| e.to_string());
+        }
         if !kept.is_file() {
             return Err("the car's own data.acd is not where it was kept".to_string());
         }
@@ -938,5 +961,46 @@ mod tests {
         crate::atomic_file::write_atomic(&car.join("data/drivetrain.ini"), b"[GEARS]\nFINAL=4\n")
             .unwrap();
         assert!(Physics::read(&car).is_none());
+    }
+
+    /// **`POWER_CURVE` is a file of the car's and nothing further away.** It
+    /// comes out of the mod's own `engine.ini`, and a tune writes it back.
+    #[test]
+    fn a_power_curve_outside_the_car_is_not_written() {
+        let car = loose_car("mod_climbs");
+        let outside = car.with_file_name("theirs.lut");
+        std::fs::write(&outside, POWER).unwrap();
+        let engine = ENGINE.replace("power.lut", "../../theirs.lut");
+        std::fs::write(car.join("data/engine.ini"), engine).unwrap();
+        assert!(Physics::read(&car).is_none());
+
+        let mut tune = Tune::of(&Physics::read(&loose_car("mod_plain")).unwrap());
+        tune.power = 1.2;
+        assert!(apply(&car, &tune).is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), POWER);
+    }
+
+    /// **An unpacking cut short can be undone, and can be done again.** What
+    /// stops it here is a folder where the archive is to be set aside.
+    #[test]
+    fn a_tune_that_stopped_half_way_is_given_back() {
+        let car = packed_car("ks_halfway");
+        let before = std::fs::read(car.join("data.acd")).unwrap();
+        let tune = Tune::of(&Physics::read(&car).unwrap());
+        let in_the_way = car.join(ARCHIVE_KEPT);
+        std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+
+        assert!(apply(&car, &tune).is_err());
+        assert!(on(&car).is_some_and(|note| note.unpacked));
+        restore(&car).unwrap();
+        assert!(!car.join("data").exists());
+        assert_eq!(std::fs::read(car.join("data.acd")).unwrap(), before);
+
+        assert!(apply(&car, &tune).is_err());
+        std::fs::remove_dir_all(&in_the_way).unwrap();
+        apply(&car, &tune).unwrap();
+        assert!(!car.join("data.acd").exists(), "the game reads the folder");
+        restore(&car).unwrap();
+        assert_eq!(std::fs::read(car.join("data.acd")).unwrap(), before);
     }
 }

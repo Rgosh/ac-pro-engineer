@@ -457,7 +457,9 @@ pub fn what_is_offered() -> Result<Available, String> {
 /// path for a download and for a drop, deliberately: two ways of installing
 /// the same zip is two ways for one of them to be wrong.
 pub fn fetch(version: &str, into: &Path) -> Result<PathBuf, String> {
-    let at = into.join(format!("csp-{version}.zip"));
+    let named = format!("csp-{version}.zip");
+    let named = crate::plain_name::plain_name(&named).ok_or("not a version of the patch")?;
+    let at = into.join(named);
     if let Some(above) = at.parent() {
         std::fs::create_dir_all(above).map_err(|why| format!("{}: {why}", above.display()))?;
     }
