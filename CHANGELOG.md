@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 - **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**
   These send their telemetry over the network themselves, so on Linux they
   need no bridge. Tested on made-up packets only, and planned like the others.
+- **The licences of everything built in** come with the archive and are printed
+  by `--licences`. The libraries always asked for that and it was missing.
 
 ### Fixed
 

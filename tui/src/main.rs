@@ -131,6 +131,15 @@ struct AppArgs {
         help = "Write the in-game Lua panel into DIR/ac_pro_engineer and exit"
     )]
     export_overlay: Option<PathBuf>,
+
+    /// The archive carries the same file; a copy handed on without its
+    /// archive still has to be able to say this.
+    #[arg(
+        long = "licences",
+        alias = "licenses",
+        help = "Print the licences of the software built into this program and exit"
+    )]
+    licences: bool,
 }
 
 /// Write the embedded Lua panel into `dir/ac_pro_engineer` and say what to do
@@ -171,6 +180,9 @@ fn export_overlay(dir: &std::path::Path) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// The licence texts of everything built in, written by `tools/licences.py`.
+const LICENCES: &str = include_str!("../../THIRD-PARTY-LICENSES.txt");
+
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
     ac_core::crash_logger::init_crash_handler();
@@ -187,6 +199,13 @@ async fn main() -> Result<(), anyhow::Error> {
     }));
 
     let args = AppArgs::parse();
+
+    if args.licences {
+        use std::io::Write as _;
+        // A reader that closes early (`| head`) is not an error.
+        let _ = std::io::stdout().write_all(LICENCES.as_bytes());
+        return Ok(());
+    }
 
     // Before anything that needs a terminal, a config or a game: this writes
     // four files and exits, and it has to work on a machine where the rest of
