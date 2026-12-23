@@ -272,7 +272,7 @@ fn file_name_for(lap: &LapData) -> String {
 /// spaces and both slashes, which left `:`, `?`, `*`, `"`, `<`, `>` and `|` —
 /// all of which Windows refuses — to fail the save with an error about the
 /// file system rather than about the car's name.
-fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last_was_underscore = false;
     for ch in text.chars() {

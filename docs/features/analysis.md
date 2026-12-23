@@ -31,4 +31,8 @@
   sessions, shared with the launcher.
 - **Ghost laps and references**: a lap of your own, a friend's from the lap
   library, or one loaded from a file.
-- **MoTeC export**: the trace as CSV for i2.
+- **MoTeC export** (`motec.rs`): the whole session as a `.ld` log with its laps
+  in the `.ldx`, or one lap's trace as CSV. The log is written from published
+  descriptions of the format; opening it in i2 itself is not confirmed yet.
+- **iRacing recordings** (`games/iracing/ibt.rs`): the laps of an `.ibt` file,
+  read without the game. No real recording has been through it yet.

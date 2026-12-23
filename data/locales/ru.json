@@ -745,5 +745,15 @@
   "Laps saved: {0}, in {1}": "Кругов сохранено: {0}, папка {1}",
   "measured, the sim gave no time": "измерено, симулятор время не дал",
   "Not measured: {0}": "Не измерено: {0}",
-  "The recording is not whole": "Запись неполная"
+  "The recording is not whole": "Запись неполная",
+  "another car or track": "другая машина или трасса",
+  "it has no lap time": "у круга нет времени",
+  "it has no telemetry": "в круге нет телеметрии",
+  "part of its telemetry is missing": "часть телеметрии круга потеряна",
+  "No lap to export: {0}": "Нет круга для экспорта: {0}",
+  "No lap to export": "Нет круга для экспорта",
+  "Too many laps for one MoTeC log": "Слишком много кругов для одного лога MoTeC",
+  "Could not write the MoTeC log: {0}": "Не удалось записать лог MoTeC: {0}",
+  "MoTeC log: {0} laps, {1}": "Лог MoTeC: кругов {0}, {1}",
+  "laps left out: {0}": "кругов пропущено: {0}"
 }

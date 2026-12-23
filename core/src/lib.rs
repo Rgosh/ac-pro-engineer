@@ -48,6 +48,8 @@ pub mod library;
 /// The racing line against the reference, in metres across the road.
 pub mod line;
 pub mod memory;
+/// A session as a MoTeC log i2 opens, beside the CSV of one lap.
+pub mod motec;
 pub mod net;
 pub mod overlay;
 pub mod plain_name;

@@ -49,6 +49,7 @@ protontricks-launch --appid 244210 wineshm.exe
 | `apps/lua/love/portraits.sh` | Render every *overlay* window and settings tab to `screenshots/` as PNG. |
 | `cargo run -p ac_core --example bridge_probe` | Which bridge is on disk, which is running, and whether the overlay can work. |
 | `cargo run -p ac_core --example ibt_import -- <FILE> [save]` | The laps in an iRacing recording, and which were left out and why. |
+| `cargo run -p ac_core --example motec_export -- <OUT.ld> <LAP.json>...` | Saved laps as one MoTeC log. |
 | `cargo run -p ac_core --example engineer_probe [samples]` | The engineer's advice printed next to the telemetry that produced it. |
 | `cargo run -p ac_core --example gen_lua_layout` | Regenerate the panel's `frame_layout.lua` from the Rust struct. |
 | `cargo run -p ac_core --example publish_demo_frame` | Publish one known overlay frame, for the Lua conformance check. |

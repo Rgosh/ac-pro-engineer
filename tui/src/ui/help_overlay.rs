@@ -316,9 +316,10 @@ fn get_help_content(tab_index: usize, keys: &KeyBindings) -> (&'static str, Vec<
                 Line::from(""),
                 head("PER-MODULE KEYS"),
                 owned(format!(
-                    "⚠️ ANALYSIS: {} save lap, {} export CSV, {} load, {} compare",
+                    "⚠️ ANALYSIS: {} save lap, {} export CSV, {} MoTeC log, {} load, {} compare",
                     keys::describe(&keys.analysis_save),
                     keys::describe(&keys.analysis_export),
+                    keys::describe(&keys.analysis_motec),
                     keys::describe(&keys.analysis_load),
                     keys::describe(&keys.analysis_compare)
                 )),

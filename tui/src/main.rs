@@ -1145,6 +1145,37 @@ async fn main() -> Result<(), anyhow::Error> {
                                         .set_status("No lap to export".to_string()),
                                 }
                             }
+                            // The whole session, split into its laps, where
+                            // the CSV above is one of them.
+                            (Some(keys::Action::AnalysisMotec), _) => {
+                                let is_ru =
+                                    app_lock.config.language == ac_core::config::Language::Russian;
+                                let laps = &app_lock.analyzer.laps;
+                                let selected = app_lock
+                                    .ui_state
+                                    .analysis
+                                    .selected_lap_index
+                                    .min(laps.len().saturating_sub(1));
+                                let laps = ac_core::motec::session_of(laps, selected);
+                                // A lap from a file does not say who drove it
+                                // or in what.
+                                let details = match laps.first() {
+                                    Some(lap) if !lap.from_file => ac_core::motec::Details {
+                                        driver: app_lock.session_info.player_name.clone(),
+                                        event: app_lock.game.name.to_string(),
+                                    },
+                                    _ => ac_core::motec::Details::default(),
+                                };
+                                let folder = app_lock.config.resolve_data_path().join("exports");
+                                let status = match ac_core::motec::save(&laps, &details, &folder) {
+                                    Ok(done) => done.text(is_ru),
+                                    Err(error) => {
+                                        error!(error = ?error, "MoTeC export failed");
+                                        error.text(is_ru)
+                                    }
+                                };
+                                app_lock.ui_state.analysis.set_status(status);
+                            }
                             (_, KeyCode::Left) => app_lock.ui_state.analysis.prev_tab(),
                             (_, KeyCode::Right) => app_lock.ui_state.analysis.next_tab(),
                             (_, KeyCode::Up) => {

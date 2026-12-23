@@ -410,7 +410,10 @@ fn the_summary_names_every_lap_in_both_languages() {
     assert!(english.contains("lap 1: left out — the recording starts in the middle of it"));
     assert!(english.contains("Not measured: ") && english.contains("FuelLevel"));
     let russian = recording.summary(true);
-    assert!(russian.contains(Reason::StartedMidLap.text(true)), "{russian}");
+    assert!(
+        russian.contains(Reason::StartedMidLap.text(true)),
+        "{russian}"
+    );
     assert_ne!(
         Reason::StartedMidLap.text(true),
         Reason::StartedMidLap.text(false)

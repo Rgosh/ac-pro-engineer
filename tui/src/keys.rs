@@ -34,6 +34,8 @@ pub enum Action {
     AnalysisLoad,
     AnalysisCompare,
     AnalysisExport,
+    /// Every lap of the session as one MoTeC log.
+    AnalysisMotec,
     AnalysisFilter,
     /// Write the session down as a Markdown report.
     AnalysisReport,
@@ -372,6 +374,9 @@ pub fn resolve(key: KeyEvent, keys: &KeyBindings, tab: AppTab) -> Option<Action>
             (&keys.analysis_export, Action::AnalysisExport),
             (&keys.analysis_filter, Action::AnalysisFilter),
             (&keys.analysis_report, Action::AnalysisReport),
+            // Last: a config from before this key existed may have its letter
+            // on one of those above, and the driver's own choice wins.
+            (&keys.analysis_motec, Action::AnalysisMotec),
         ],
         AppTab::Setup => &[
             (&keys.setup_browser, Action::SetupBrowser),
@@ -497,6 +502,11 @@ pub fn all(keys: &KeyBindings) -> Vec<(&'static str, &'static str, &str)> {
             keys.analysis_export.as_str(),
         ),
         (
+            "analysis_motec",
+            "Analysis: export MoTeC log",
+            keys.analysis_motec.as_str(),
+        ),
+        (
             "analysis_filter",
             "Analysis: only real losses",
             keys.analysis_filter.as_str(),
@@ -556,6 +566,7 @@ pub fn action_of(field: &str) -> Option<Action> {
         "analysis_load" => Action::AnalysisLoad,
         "analysis_compare" => Action::AnalysisCompare,
         "analysis_export" => Action::AnalysisExport,
+        "analysis_motec" => Action::AnalysisMotec,
         "analysis_filter" => Action::AnalysisFilter,
         "analysis_report" => Action::AnalysisReport,
         "setup_browser" => Action::SetupBrowser,
@@ -586,6 +597,7 @@ pub fn hints(tab: AppTab) -> &'static [(&'static str, &'static str, &'static str
             ("analysis_load", "Load", "Загр"),
             ("analysis_compare", "Ghost", "Призрак"),
             ("analysis_export", "CSV", "CSV"),
+            ("analysis_motec", "MoTeC", "MoTeC"),
             ("analysis_filter", "Losses", "Потери"),
             ("analysis_report", "Report", "Отчёт"),
             ("help", "Help", "Помощь"),
@@ -644,6 +656,7 @@ pub fn set(keys: &mut KeyBindings, field: &str, value: String) {
         "analysis_load" => keys.analysis_load = value,
         "analysis_compare" => keys.analysis_compare = value,
         "analysis_export" => keys.analysis_export = value,
+        "analysis_motec" => keys.analysis_motec = value,
         "analysis_filter" => keys.analysis_filter = value,
         "analysis_report" => keys.analysis_report = value,
         "setup_browser" => keys.setup_browser = value,
@@ -667,7 +680,7 @@ pub fn set(keys: &mut KeyBindings, field: &str, value: String) {
 fn scope_of(field: &str) -> Option<AppTab> {
     match field {
         "analysis_save" | "analysis_load" | "analysis_compare" | "analysis_export"
-        | "analysis_filter" | "analysis_report" => Some(AppTab::Analysis),
+        | "analysis_motec" | "analysis_filter" | "analysis_report" => Some(AppTab::Analysis),
         "setup_browser" | "setup_download" => Some(AppTab::Setup),
         "overlay_install" | "overlay_uninstall" | "overlay_diagnostics" => Some(AppTab::Settings),
         _ => None,
@@ -876,6 +889,26 @@ mod tests {
     }
 
     /// Rebinding is the point, so it has to actually take effect.
+    /// A config from before the MoTeC key: it gets the default, unless the
+    /// driver had already put that letter on something else.
+    #[test]
+    fn an_older_config_gets_the_motec_key_and_keeps_its_own() {
+        let m = press(KeyCode::Char('m'));
+        let old: KeyBindings = serde_json::from_str("{}").expect("an older config");
+        assert_eq!(
+            resolve(m, &old, AppTab::Analysis),
+            Some(Action::AnalysisMotec)
+        );
+        assert_eq!(resolve(m, &old, AppTab::Setup), None);
+
+        let taken: KeyBindings =
+            serde_json::from_str(r#"{"analysis_report": "m"}"#).expect("an older config");
+        assert_eq!(
+            resolve(m, &taken, AppTab::Analysis),
+            Some(Action::AnalysisReport)
+        );
+    }
+
     #[test]
     fn a_rebound_key_replaces_the_default() {
         let mut keys = KeyBindings::default();
