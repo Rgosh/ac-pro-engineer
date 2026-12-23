@@ -577,10 +577,7 @@ fn a_russian_lesson_is_russian_throughout() {
 fn another_car_starts_again() {
     let config = AppConfig::default();
     let engineer = Engineer::new(&config);
-    let mut kept = FirstHour {
-        keeps: Keeps::Demo,
-        ..FirstHour::default()
-    };
+    let mut kept = FirstHour::new(Keeps::Demo);
     let mut reading = moving();
     reading.fixed.car_model = "one".into();
     kept.tick(&reading, &engineer, &config);
@@ -593,14 +590,20 @@ fn another_car_starts_again() {
         None,
         &config,
     );
+    let mut shown = FirstHour::default();
+    kept.show_in(&mut shown);
+    assert_eq!(shown.lessons, kept.lessons);
     kept.tick(&reading, &engineer, &config);
     assert!(kept.lessons.last_lap.is_some());
     assert_eq!(kept.laps, 1);
     reading.fixed.car_model = "two".into();
     kept.tick(&reading, &engineer, &config);
     assert_eq!(kept.lessons, Lessons::default());
-    assert_eq!((kept.laps, kept.last), (0, None));
+    assert_eq!(kept.laps, 0);
+    assert_eq!(kept.last, None);
     assert_eq!(kept.keeps, Keeps::Demo, "still a demo");
+    kept.show_in(&mut shown);
+    assert_eq!(shown.lessons, Lessons::default(), "and the screen follows");
 }
 
 // --- whether it helped -----------------------------------------------------

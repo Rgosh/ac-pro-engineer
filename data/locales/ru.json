@@ -811,12 +811,8 @@
   "SHOW ME IN FULL": "ПОКАЗАТЬ ПОДРОБНО",
   "HANDBOOK": "СПРАВОЧНИК",
   "START SCREEN": "НАЧАЛЬНЫЙ ЭКРАН",
-  "OPEN LAN": "ОТКРЫТЬ LAN",
   "DEMO — MADE-UP DATA": "ДЕМО — ДАННЫЕ ВЫДУМАНЫ",
-  "LIVE": "В ЭФИРЕ",
-  "WAITING": "ОЖИДАНИЕ",
   "sending to {0}": "отправляется на {0}",
-  "REPORT A PROBLEM": "СООБЩИТЬ О ПРОБЛЕМЕ",
   "How much do you want to see?": "Сколько показывать?",
   "One screen: your lap, and the one thing to fix.": "Один экран: ваш круг и одно, что исправить.",
   "Every screen, every channel.": "Все экраны и все каналы.",
@@ -910,5 +906,6 @@
   "Lap {0}": "Круг {0}",
   "only part of it was recorded": "записана только часть",
   "the game gave it no time": "игра не дала ему времени",
-  "does not count: the game called it invalid": "не засчитан: игра признала его недействительным"
+  "does not count: the game called it invalid": "не засчитан: игра признала его недействительным",
+  "AFTER THE LAP": "ПОСЛЕ КРУГА"
 }

@@ -351,6 +351,12 @@ pub struct Lesson {
     pub also: Option<String>,
 }
 
+/// A cost as it is written beside the headline: "−0.42 s" reads as a gain, so
+/// it carries no sign.
+pub fn cost_said(ms: i32, ru: bool) -> String {
+    crate::coach::seconds(ms, ru)
+}
+
 /// A loss this large in one corner is a stop, a spin or a trip to the pits,
 /// and no advice about braking points is worth reading for it.
 const NOT_DRIVEN_MS: i32 = 5_000;
@@ -823,11 +829,21 @@ pub struct FirstHour {
     pub keeps: Keeps,
     pub last: Option<LapNote>,
     given: Option<Given>,
+    /// Counts up whenever anything but the glance changed — see
+    /// [`FirstHour::show_in`].
+    revision: u64,
     /// The car and circuit all of it is about.
     about: (String, String),
 }
 
 impl FirstHour {
+    pub fn new(keeps: Keeps) -> Self {
+        Self {
+            keeps,
+            ..Self::default()
+        }
+    }
+
     /// Take in a reading. Every tick: it copies a few numbers.
     pub fn tick(&mut self, reading: &Reading, engineer: &Engineer, config: &AppConfig) {
         let fixed = &reading.fixed;
@@ -835,6 +851,7 @@ impl FirstHour {
             *self = Self {
                 about: (fixed.car_model.clone(), fixed.track.clone()),
                 keeps: self.keeps,
+                revision: self.revision + 1,
                 ..Self::default()
             };
         }
@@ -844,6 +861,28 @@ impl FirstHour {
         self.fuel_low = self
             .fuel_laps
             .is_some_and(|laps| laps < config.alerts.fuel_warning_laps);
+    }
+
+    /// Bring a front end's copy up to date. The sentences change once a lap
+    /// and are copied once a lap.
+    pub fn show_in(&self, shown: &mut Self) {
+        if shown.revision != self.revision {
+            shown.clone_from(self);
+            return;
+        }
+        shown.tyres = self.tyres;
+        shown.fuel_laps = self.fuel_laps;
+        shown.fuel_low = self.fuel_low;
+        shown.keeps = self.keeps;
+    }
+
+    /// Start again, with nothing driven: somebody else's session, or back.
+    pub fn restart(&mut self, keeps: Keeps) {
+        *self = Self {
+            keeps,
+            revision: self.revision + 1,
+            ..Self::default()
+        };
     }
 
     /// Take in a finished lap, the last of `laps`: note whether it was kept,
@@ -861,6 +900,7 @@ impl FirstHour {
         let Some(last) = laps.last() else {
             return;
         };
+        self.revision += 1;
         self.last = Some(LapNote::of(last, stored));
         self.lessons = lessons(laps, focus, corners, repeatable, config);
         self.helped = None;
@@ -966,13 +1006,6 @@ pub enum Standing {
     NoCar,
 }
 
-/// The button that goes with a next step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Go {
-    StartScreen,
-    Lan,
-}
-
 impl Standing {
     pub fn of(facts: &Facts<'_>) -> Self {
         if facts.watching {
@@ -1070,17 +1103,15 @@ impl Standing {
         Some((title.tr(ru).to_string(), next.tr(ru).to_string()))
     }
 
-    pub fn go(&self) -> Option<Go> {
-        match self {
+    /// Whether the next step is on the program's own start screen.
+    pub fn fixed_on_the_start_screen(&self) -> bool {
+        matches!(
+            self,
             Standing::NoGame
-            | Standing::BridgeMissing
-            | Standing::BridgeTooOld
-            | Standing::PluginMissing(_) => Some(Go::StartScreen),
-            Standing::Friend(_) | Standing::FriendQuiet(_) | Standing::NobodySending => {
-                Some(Go::Lan)
-            }
-            _ => None,
-        }
+                | Standing::BridgeMissing
+                | Standing::BridgeTooOld
+                | Standing::PluginMissing(_)
+        )
     }
 }
 
