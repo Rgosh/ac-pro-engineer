@@ -32,7 +32,7 @@ use crate::analyzer::LapData;
 use crate::i18n::{Translate, tr_fmt};
 
 /// The shortest lap anything here believes, the same floor the records use.
-const MIN_LAP_MS: i32 = 10_000;
+pub(crate) const MIN_LAP_MS: i32 = 10_000;
 
 /// The window as a share of the best lap.
 const WINDOW_SHARE: f32 = 0.005;
@@ -43,7 +43,7 @@ const WINDOW_FLOOR_MS: i32 = 300;
 /// A lap slower than this share of the best is not a racing lap — an out-lap,
 /// a spin, a trip through the pits — and is left out of the spread, though it
 /// still ends a run.
-const RACING_LAP: f32 = 1.07;
+pub(crate) const RACING_LAP: f32 = 1.07;
 
 /// The session, counted.
 #[derive(Clone, Debug, PartialEq)]

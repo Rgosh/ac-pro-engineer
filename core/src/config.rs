@@ -78,6 +78,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub review_banner_hidden: bool,
 
+    /// Whether finished sessions go into the driver's journal — see
+    /// [`crate::journal`]. Off stops the writing; what is already kept stays
+    /// until the driver deletes it.
+    #[serde(default = "default_true")]
+    pub keep_journal: bool,
+
     #[serde(default)]
     pub alerts: AlertsConfig,
 
@@ -1026,6 +1032,7 @@ impl Default for AppConfig {
             show_ghost_delta: true,
 
             review_banner_hidden: false,
+            keep_journal: true,
 
             alerts: AlertsConfig::default(),
             keys: KeyBindings::default(),
@@ -1403,6 +1410,23 @@ mod tests {
         assert_eq!(config.language, Language::English);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Settings from before there was a journal keep one: it is on until it is
+    /// switched off, and off survives being saved.
+    #[test]
+    fn an_older_config_keeps_the_journal_on() {
+        let mut saved = serde_json::to_value(AppConfig::default()).expect("written");
+        saved
+            .as_object_mut()
+            .and_then(|fields| fields.remove("keep_journal"))
+            .expect("it is saved");
+        let mut config: AppConfig = serde_json::from_value(saved).expect("read");
+        assert!(config.keep_journal);
+        config.keep_journal = false;
+        let text = serde_json::to_string(&config).expect("written");
+        let config: AppConfig = serde_json::from_str(&text).expect("read");
+        assert!(!config.keep_journal);
     }
 
     #[test]
