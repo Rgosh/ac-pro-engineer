@@ -785,6 +785,15 @@ Track
         assert!((zones[1][2] - 0.1).abs() < 1e-5, "{}", zones[1][2]);
     }
 
+    /// Beside the program's own files, and never in the game's.
+    #[test]
+    fn what_is_unpacked_is_kept_with_the_programs_own_files() {
+        assert_eq!(
+            cache_root(),
+            crate::config::app_dir().join("tracks/rfactor2")
+        );
+    }
+
     #[test]
     fn likeness_counts_the_words_worth_counting() {
         // "Park" and "Circuit", and not "GP", which is on half the folders.
@@ -940,7 +949,12 @@ Track
         let found = read_through(&cache, &game, track);
         assert_eq!(found.source, into.join("GP.AIW").to_string_lossy());
         assert_eq!(found.ai_line.len(), 3);
-        // Another circuit's folder is not opened for want of a better one.
+        // Another circuit's folder is not opened for want of a better one,
+        // even with a map in it that would answer.
+        for (name, text) in [(DONE, ""), ("Spa.gdb", "TrackName=Spa\n"), ("Spa.aiw", AIW)] {
+            dir.file(&format!("cache/Sebring_12h_Course/1.0/{name}"), text);
+        }
+        assert!(layout_in(&cache.join("Sebring_12h_Course/1.0"), "Spa").is_some());
         assert!(read_through(&cache, &game, "Spa").ai_line.is_empty());
     }
 }
