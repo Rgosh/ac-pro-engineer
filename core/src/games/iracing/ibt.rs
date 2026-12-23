@@ -231,8 +231,10 @@ impl Recording {
     /// What was found, a line to a lap, for a terminal or a message box.
     pub fn summary(&self, ru: bool) -> String {
         let mut lines = vec![format!(
-            "{} · {} {} · {}",
-            self.car, self.track, self.track_config, self.driver
+            "{} · {} · {}",
+            self.car,
+            format!("{} {}", self.track, self.track_config).trim_end(),
+            self.driver
         )];
         let number = |lap: Option<i32>| lap.map_or("?".to_string(), |n| (n + 1).to_string());
         for lap in &self.laps {
