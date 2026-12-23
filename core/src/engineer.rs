@@ -1321,7 +1321,7 @@ impl Engineer {
         advice
     }
 
-    fn is_ru(&self) -> bool {
+    pub(crate) fn is_ru(&self) -> bool {
         self.config.language == Language::Russian
     }
 

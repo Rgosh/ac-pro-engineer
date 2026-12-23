@@ -13,6 +13,9 @@ race.minutes.{n}	report	{n} minutes to go.	n=2..15
 race.minute	urgent	One minute to go. Keep it clean.
 race.position.{n}	report	Position {n}.	n=1..24
 fuel.laps.{n}	report	You've got fuel for {n} more laps.	n=2..40
+plan.box	urgent	Box this lap, box this lap.
+plan.window	report	The pit window is open.
+plan.save	report	Save fuel. A little every lap, and it saves us a stop.
 bias.rear	urgent	Rear's locking, careful! Too much braking at the back. Move the bias forward a click.
 bias.front	calm	You're locking the fronts. Too much of the braking is on the front axle. Move the bias back a click, and watch the next big stop.
 brakes.hot	calm	Brakes are cooking. More heat's going in than they can get rid of. Open the ducts a bit, or ease off the big stops.

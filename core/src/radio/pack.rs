@@ -130,7 +130,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::radio::lines::{LINES, clip_key};
+    use crate::radio::lines::{LINES, UNVOICED, clip_key};
 
     /// **Every line the radio can ask for is in both voices.** A line added
     /// to the table and not yet spoken by the voice bank is a silence on the
@@ -140,7 +140,7 @@ mod tests {
         for voice in [Voice::Male, Voice::Female] {
             let pack = Pack::embedded(voice).unwrap();
             let mut missing = Vec::new();
-            for line in LINES {
+            for line in LINES.iter().filter(|line| !UNVOICED.contains(&line.id)) {
                 match line.values {
                     Some((low, high)) => {
                         for n in low..=high {
@@ -161,6 +161,18 @@ mod tests {
                 "the {} voice has no clip for {missing:?} — run tools/voicebank/build.sh --pack core/data/radio",
                 voice.name()
             );
+        }
+    }
+
+    /// A line spoken since is a line to take off the list.
+    #[test]
+    fn the_unvoiced_lines_are_the_ones_with_no_clip() {
+        for voice in [Voice::Male, Voice::Female] {
+            let pack = Pack::embedded(voice).unwrap();
+            for id in UNVOICED {
+                assert!(LINES.iter().any(|line| line.id == *id), "{id} is no line");
+                assert!(!pack.has(id), "{id} has a clip now: take it off UNVOICED");
+            }
         }
     }
 

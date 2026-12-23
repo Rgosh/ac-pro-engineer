@@ -81,6 +81,13 @@ pub enum Event {
     LastMinute,
     /// The driver's place in a race, once it has changed and held.
     Position,
+    /// The race plan the driver follows: come in at the end of this lap.
+    PlanBox,
+    /// The same plan: the stop can be made from this lap on.
+    PlanWindow,
+    /// The same plan needs a stop more than it has, and a saving a driver can
+    /// make would spare it.
+    PlanSave,
 }
 
 /// One thing the engineer can say.
@@ -215,6 +222,25 @@ pub const LINES: &[Line] = &[
         said: "You've got fuel for {n} more laps.",
         values: Some((2, 40)),
     },
+    // ── The race plan ────────────────────────────────────────────────────
+    event(
+        "plan.box",
+        Urgent,
+        Event::PlanBox,
+        "Box this lap, box this lap.",
+    ),
+    event(
+        "plan.window",
+        Report,
+        Event::PlanWindow,
+        "The pit window is open.",
+    ),
+    event(
+        "plan.save",
+        Report,
+        Event::PlanSave,
+        "Save fuel. A little every lap, and it saves us a stop.",
+    ),
     // ── Brakes ───────────────────────────────────────────────────────────
     advice(
         "bias.rear",
@@ -389,6 +415,15 @@ pub const LINES: &[Line] = &[
         "Fuel's critical. Box, box, box.",
     ),
 ];
+
+/// Lines written and not spoken yet: the packs in this build have no clip
+/// for them, so they reach the driver as a subtitle.
+///
+/// **A list and not a silence.** `both_voices_have_every_line` still fails for
+/// any other line with no clip, and `the_unvoiced_lines_are_the_ones_with_no_clip`
+/// fails as soon as `tools/voicebank` has spoken these — which is when the
+/// list is emptied.
+pub const UNVOICED: &[&str] = &["plan.box", "plan.window", "plan.save"];
 
 /// The line for a piece of advice, if there is one.
 ///
