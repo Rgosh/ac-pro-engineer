@@ -80,6 +80,8 @@ pub mod stint;
 /// Speed runs through traffic, scored the way those servers score them.
 pub mod street;
 pub mod track;
+/// Whether this process is a test, which must not speak or be seen.
+pub mod under_test;
 pub mod updater;
 
 pub use ring_buffer::RingBuffer;

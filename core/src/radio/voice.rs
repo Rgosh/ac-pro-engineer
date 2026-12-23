@@ -245,7 +245,7 @@ impl Player {
     /// `target/<profile>/deps/`, which is what is checked: no environment
     /// variable to forget, and no effect on a build run any other way.
     pub fn start(sound: Sound) -> Result<Player> {
-        if running_as_a_test() {
+        if crate::under_test::running() {
             anyhow::bail!("the radio is silent under the test harness");
         }
         let (orders, inbox) = channel();
@@ -265,30 +265,6 @@ impl Player {
     pub fn set(&self, sound: Sound) {
         let _ = self.orders.send(Order::Sound(sound));
     }
-}
-
-/// Whether this process is a test binary.
-fn running_as_a_test() -> bool {
-    std::env::current_exe().is_ok_and(|exe| is_a_test(&exe))
-}
-
-/// Cargo gives a test binary a name ending in the build's own sixteen hex
-/// digits, and no program anybody installs has one.
-///
-/// **The name and not only the folder.** This asked whether the folder was
-/// `deps`; Cargo 1.100 builds tests into `build/<crate>/<hash>/out`, and there
-/// the answer was no — a test run could have spoken aloud.
-fn is_a_test(exe: &std::path::Path) -> bool {
-    let in_deps = exe
-        .parent()
-        .and_then(|dir| dir.file_name())
-        .is_some_and(|dir| dir == "deps");
-    let hashed = exe
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.rsplit_once('-'))
-        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-    in_deps || hashed
 }
 
 /// **One voice on the machine.** The terminal and RG Pro Engineer each hold a
@@ -429,20 +405,8 @@ mod tests {
     /// start — which is the whole point: nothing here may reach a speaker.
     #[test]
     fn a_test_never_reaches_the_speakers() {
-        assert!(super::running_as_a_test());
+        assert!(crate::under_test::running());
         assert!(super::Player::start(super::Sound::default()).is_err());
-    }
-
-    #[test]
-    fn a_test_binary_is_known_wherever_cargo_puts_it() {
-        let test = |path: &str| super::is_a_test(std::path::Path::new(path));
-        assert!(test("target/debug/deps/ac_core-52abd71ca8b567dd"));
-        assert!(test(
-            "target/debug/build/ac_core/52abd71ca8b567dd/out/ac_core-52abd71ca8b567dd.exe"
-        ));
-        assert!(!test("target/release/ac_pro_engineer"));
-        assert!(!test("/opt/rg-pro-engineer-0.6.0/rg_pro_engineer.exe"));
-        assert!(!test("/opt/rg_pro_engineer-linux"));
     }
 
     use super::*;

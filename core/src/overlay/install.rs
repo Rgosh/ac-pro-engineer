@@ -338,7 +338,13 @@ pub fn install_path(configured_install: Option<&Path>) -> Option<PathBuf> {
 ///
 /// Never returns an error: this is a convenience the application offers, and
 /// nothing about it should stop the app running.
+///
+/// **Nothing in a test.** The terminal's own tests start the program, and each
+/// one wrote this build's panel into the game of whoever ran them.
 pub fn install_on_startup(configured_install: Option<&Path>) {
+    if crate::under_test::running() {
+        return;
+    }
     match install(configured_install) {
         Ok(InstallOutcome::Installed { updated }) => {
             info!("Installed the in-game overlay ({updated} file(s) written)");
