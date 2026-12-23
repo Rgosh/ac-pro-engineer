@@ -16,8 +16,13 @@
 //! 4. Under Proton, the stock `TrackIR_rF2_Plugin.dll` is switched off. There
 //!    is no TrackIR driver under Wine and it takes the game down the same way.
 //!
-//! [`problems`] says which are false; [`settle`] puts the last three right in
-//! the JSON, touching nothing else in it and nothing in the game's own files.
+//! And a fifth, which this program caused: the same file has to be laid out
+//! the way the game lays it out. With bare LF line endings, as release 0.6.0
+//! wrote it, rFactor 2 throws `JSONBadFormat` and dies at startup. See
+//! [`as_the_game_writes_it`].
+//!
+//! [`problems`] says which are false; [`settle`] puts all but the first right
+//! in the JSON, touching nothing else in it and nothing in the game's own files.
 //!
 //! [`install_here`] does the first as well, on the driver's click: **the
 //! plugin is someone else's program** — TheIronWolf's, GPL-3.0 — and is not
@@ -78,6 +83,9 @@ pub enum Problem {
     DirectMemoryAccess,
     /// The stock TrackIR plugin would load under Proton, and crash the game.
     TrackIr,
+    /// The settings file has bare LF line endings, which the game's own
+    /// parser refuses — and it does not survive refusing it.
+    LineEndings,
 }
 
 impl Problem {
@@ -94,6 +102,10 @@ impl Problem {
             }
             Self::TrackIr => {
                 "rFactor 2's TrackIR plugin is on, and under Proton it crashes the game at startup"
+            }
+            Self::LineEndings => {
+                "rFactor 2's plugin settings file has line endings the game cannot read, \
+                 which crashes it at startup"
             }
         }
     }
@@ -158,27 +170,36 @@ pub fn download() -> Result<Vec<u8>, String> {
                 .map(|b| b.to_vec())
                 .map_err(|e| e.to_string())
         };
-        let mut why = Vec::new();
-        for source in SOURCES {
-            let fetched = if source.contains("mediafire.com/file/") {
-                get(source).and_then(|page| {
-                    let page = String::from_utf8_lossy(&page);
-                    let file = direct_link(&page).ok_or("the page names no file")?;
-                    get(&file)
-                })
-            } else {
-                get(source)
-            };
-            match fetched {
-                Ok(bytes) if sha256_hex(&bytes) == ARCHIVE_SHA256 => return Ok(bytes),
-                Ok(_) => why.push(format!(
-                    "{source}: not the {VERSION} release (checksum differs)"
-                )),
-                Err(e) => why.push(format!("{source}: {e}")),
-            }
-        }
-        Err(why.join("; "))
+        first_release(get, ARCHIVE_SHA256)
     })
+}
+
+/// The first of [`SOURCES`] that `get` answers with an archive hashing to
+/// `wanted`, or what was wrong with each.
+fn first_release(
+    get: impl Fn(&str) -> Result<Vec<u8>, String>,
+    wanted: &str,
+) -> Result<Vec<u8>, String> {
+    let mut why = Vec::new();
+    for source in SOURCES {
+        let fetched = if source.contains("mediafire.com/file/") {
+            get(source).and_then(|page| {
+                let page = String::from_utf8_lossy(&page);
+                let file = direct_link(&page).ok_or("the page names no file")?;
+                get(&file)
+            })
+        } else {
+            get(source)
+        };
+        match fetched {
+            Ok(bytes) if sha256_hex(&bytes) == wanted => return Ok(bytes),
+            Ok(_) => why.push(format!(
+                "{source}: not the {VERSION} release (checksum differs)"
+            )),
+            Err(e) => why.push(format!("{source}: {e}")),
+        }
+    }
+    Err(why.join("; "))
 }
 
 /// The file a MediaFire page hands out, out of the page.
@@ -205,7 +226,11 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// the check is here as well as in [`download`], so an archive from anywhere
 /// else cannot reach the game folder.
 pub fn install_from(archive: &[u8], install: &Path) -> Result<(), String> {
-    if sha256_hex(archive) != ARCHIVE_SHA256 {
+    install_release(archive, ARCHIVE_SHA256, install)
+}
+
+fn install_release(archive: &[u8], wanted: &str, install: &Path) -> Result<(), String> {
+    if sha256_hex(archive) != wanted {
         return Err(format!("this is not the plugin's {VERSION} release"));
     }
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(|e| e.to_string())?;
@@ -251,12 +276,32 @@ fn variables_path(install: &Path) -> PathBuf {
         .join("CustomPluginVariables.JSON")
 }
 
-fn variables(install: &Path) -> Map<String, Value> {
-    std::fs::read_to_string(variables_path(install))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+/// The game's plugin settings, or none where it has not made the file yet.
+///
+/// **A file that is there and cannot be read is an error, not an empty one.**
+/// It holds every other plugin's settings too, and [`settle`] writes back
+/// what this returns: taken as empty, a half-written file would come out
+/// holding our entries and nobody else's. A UTF-8 byte-order mark in front is
+/// what a Windows editor leaves, and is not a reason to refuse.
+fn variables(install: &Path) -> std::io::Result<Map<String, Value>> {
+    let path = variables_path(install);
+    let unreadable = |why: String| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{}: {why} — left as it was", path.display()),
+        )
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) => return Err(e),
+    };
+    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    match serde_json::from_slice(json) {
+        Ok(Value::Object(vars)) => Ok(vars),
+        Ok(_) => Err(unreadable("not a list of plugins".to_string())),
+        Err(e) => Err(unreadable(e.to_string())),
+    }
 }
 
 /// A setting as rFactor 2 writes it: a number, sometimes a string of one.
@@ -271,12 +316,27 @@ fn number(entry: Option<&Value>, key: &str) -> Option<i64> {
 /// does — which does not mean the game is running, only that it would
 /// publish if it were.
 pub fn problems(install: &Path) -> Vec<Problem> {
-    problems_in(
+    let mut found = problems_in(
         plugins(install).join(PLUGIN_DLL).is_file(),
         plugins(install).join(TRACKIR_DLL).is_file(),
-        &variables(install),
+        // A file that cannot be read says nothing is switched on, which is
+        // how it is reported; `settle` is what refuses to write over it.
+        &variables(install).unwrap_or_default(),
         cfg!(unix),
-    )
+    );
+    // Whether or not our plugin is there: the game reads the file either way.
+    if std::fs::read(variables_path(install)).is_ok_and(|bytes| has_bare_line_feeds(&bytes)) {
+        found.push(Problem::LineEndings);
+    }
+    found
+}
+
+/// Whether any line ends in LF alone. A string in JSON cannot hold a raw line
+/// feed, so every one of them is the layout's.
+fn has_bare_line_feeds(bytes: &[u8]) -> bool {
+    bytes
+        .split_inclusive(|&b| b == b'\n')
+        .any(|line| line.ends_with(b"\n") && !line.ends_with(b"\r\n"))
 }
 
 fn problems_in(
@@ -306,21 +366,130 @@ fn problems_in(
 }
 
 /// Put right everything [`Problem::settles`] says can be: the plugin on,
-/// direct memory access off, and under Proton the TrackIR plugin off.
+/// direct memory access off, under Proton the TrackIR plugin off, and the
+/// file laid out so that the game can read it.
 ///
 /// Only those keys change. Every other plugin's entry and every other
 /// setting of this one is written back as it was read, and the file is
-/// created if the game has not made it yet.
+/// created if the game has not made it yet. One that is there and does not
+/// parse is left alone and is an error — see [`variables`].
 pub fn settle(install: &Path) -> std::io::Result<()> {
-    let mut vars = variables(install);
+    let mut vars = variables(install)?;
     settle_in(&mut vars, cfg!(unix));
-    let text = serde_json::to_string_pretty(&Value::Object(vars))
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
-    let path = variables_path(install);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let text = as_the_game_writes_it(&Value::Object(vars))?;
+    crate::atomic_file::write_atomic(&variables_path(install), &text)
+}
+
+/// The settings laid out byte for byte the way rFactor 2 lays them out: two
+/// spaces a level, `"key":value` with no space, CRLF after every line and
+/// after the last brace.
+///
+/// **Not a matter of taste.** On the real game the same settings with LF line
+/// endings end in `ISIUtility::JSONBadFormat` at startup, with or without the
+/// space and the last line end; laid out like this they are read and honoured.
+fn as_the_game_writes_it(settings: &Value) -> std::io::Result<Vec<u8>> {
+    use serde::Serialize;
+    let mut text = Vec::new();
+    let mut writer = serde_json::Serializer::with_formatter(&mut text, GameStyle::default());
+    settings.serialize(&mut writer)?;
+    text.extend_from_slice(b"\r\n");
+    Ok(text)
+}
+
+/// serde_json's layout hooks. They are called between values and never inside
+/// one, so nothing in a string can be taken for layout.
+#[derive(Default)]
+struct GameStyle {
+    depth: usize,
+    /// Whether the object or list being closed had anything in it.
+    filled: bool,
+}
+
+impl GameStyle {
+    fn open<W: ?Sized + std::io::Write>(
+        &mut self,
+        out: &mut W,
+        brace: &[u8],
+    ) -> std::io::Result<()> {
+        self.depth += 1;
+        self.filled = false;
+        out.write_all(brace)
     }
-    std::fs::write(path, text)
+
+    fn close<W: ?Sized + std::io::Write>(
+        &mut self,
+        out: &mut W,
+        brace: &[u8],
+    ) -> std::io::Result<()> {
+        self.depth -= 1;
+        if self.filled {
+            self.new_line(out)?;
+        }
+        out.write_all(brace)
+    }
+
+    fn item<W: ?Sized + std::io::Write>(
+        &mut self,
+        out: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        if !first {
+            out.write_all(b",")?;
+        }
+        self.new_line(out)
+    }
+
+    fn new_line<W: ?Sized + std::io::Write>(&self, out: &mut W) -> std::io::Result<()> {
+        out.write_all(b"\r\n")?;
+        for _ in 0..self.depth {
+            out.write_all(b"  ")?;
+        }
+        Ok(())
+    }
+}
+
+impl serde_json::ser::Formatter for GameStyle {
+    fn begin_object<W: ?Sized + std::io::Write>(&mut self, out: &mut W) -> std::io::Result<()> {
+        self.open(out, b"{")
+    }
+
+    fn end_object<W: ?Sized + std::io::Write>(&mut self, out: &mut W) -> std::io::Result<()> {
+        self.close(out, b"}")
+    }
+
+    fn begin_object_key<W: ?Sized + std::io::Write>(
+        &mut self,
+        out: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        self.item(out, first)
+    }
+
+    fn end_object_value<W: ?Sized + std::io::Write>(&mut self, _: &mut W) -> std::io::Result<()> {
+        self.filled = true;
+        Ok(())
+    }
+
+    fn begin_array<W: ?Sized + std::io::Write>(&mut self, out: &mut W) -> std::io::Result<()> {
+        self.open(out, b"[")
+    }
+
+    fn end_array<W: ?Sized + std::io::Write>(&mut self, out: &mut W) -> std::io::Result<()> {
+        self.close(out, b"]")
+    }
+
+    fn begin_array_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        out: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        self.item(out, first)
+    }
+
+    fn end_array_value<W: ?Sized + std::io::Write>(&mut self, _: &mut W) -> std::io::Result<()> {
+        self.filled = true;
+        Ok(())
+    }
 }
 
 fn settle_in(vars: &mut Map<String, Value>, under_proton: bool) {
@@ -422,5 +591,311 @@ mod tests {
         assert_eq!(ours["DebugOutputLevel"], 7);
         assert_eq!(vars["StockCarRules.dll"]["DoubleFileType"], 2);
         assert_eq!(vars["StockCarRules.dll"][ENABLED], 1);
+    }
+
+    /// A game folder of this test's own, gone when it ends.
+    struct Install(PathBuf);
+
+    impl Install {
+        fn named(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("pe-rf2-plugin-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).expect("a scratch folder");
+            Self(folder)
+        }
+
+        fn json(&self) -> PathBuf {
+            self.0.join("UserData/player/CustomPluginVariables.JSON")
+        }
+
+        fn with_json(self, bytes: &[u8]) -> Self {
+            std::fs::create_dir_all(self.0.join("UserData/player")).expect("a player folder");
+            std::fs::write(self.json(), bytes).expect("the settings");
+            self
+        }
+
+        fn with_plugin(self, dll: &str) -> Self {
+            std::fs::create_dir_all(self.0.join("Bin64/Plugins")).expect("a plugin folder");
+            std::fs::write(self.0.join("Bin64/Plugins").join(dll), b"MZ").expect("a plugin");
+            self
+        }
+    }
+
+    impl Drop for Install {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The shape of the release, with nobody's program in it.
+    fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("an entry");
+            zip.write_all(bytes).expect("its bytes");
+        }
+        zip.finish().expect("an archive").into_inner()
+    }
+
+    #[test]
+    fn the_checksum_is_sha_256_in_hex() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn each_problem_says_what_it_is_and_only_the_missing_plugin_needs_a_download() {
+        for (problem, says, settles) in [
+            (Problem::NotInstalled, "no telemetry plugin", false),
+            (Problem::Disabled, "switched off", true),
+            (Problem::DirectMemoryAccess, "direct memory access", true),
+            (Problem::TrackIr, "TrackIR", true),
+            (Problem::LineEndings, "line endings", true),
+        ] {
+            assert!(problem.describe().contains(says), "{}", problem.describe());
+            assert_eq!(problem.settles(), settles, "{problem:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_is_taken_only_to_a_zip_on_mediafire() {
+        for page in [
+            r#"<a href="https://download.example.com/rf2.zip">"#,
+            r#"<a href="https://download1.mediafire.com/a/installer.exe">"#,
+        ] {
+            assert_eq!(direct_link(page), None, "{page}");
+        }
+    }
+
+    #[test]
+    fn a_setting_is_a_number_or_a_string_of_one() {
+        let entry = serde_json::json!({"n": 3, "text": " 4 ", "word": "on"});
+        assert_eq!(number(Some(&entry), "n"), Some(3));
+        assert_eq!(number(Some(&entry), "text"), Some(4));
+        assert_eq!(number(Some(&entry), "word"), None);
+        assert_eq!(number(Some(&entry), "missing"), None);
+        assert_eq!(number(None, "n"), None);
+    }
+
+    /// The author's page, then the file it names; no second place is asked
+    /// once one has answered.
+    #[test]
+    fn the_authors_own_copy_is_the_first_choice() {
+        let file = "https://download1.mediafire.com/x/rf2.zip";
+        let asked = std::cell::RefCell::new(Vec::new());
+        let got = first_release(
+            |url| {
+                asked.borrow_mut().push(url.to_string());
+                Ok(if url == file {
+                    b"the release".to_vec()
+                } else {
+                    format!(r#"<a href="{file}">"#).into_bytes()
+                })
+            },
+            &sha256_hex(b"the release"),
+        );
+        assert_eq!(got.as_deref(), Ok(b"the release".as_slice()));
+        assert_eq!(*asked.borrow(), [SOURCES[0], file]);
+    }
+
+    #[test]
+    fn the_projects_copy_is_the_fallback_and_has_to_be_the_same_bytes() {
+        let get = |url: &str| {
+            if url == SOURCES[1] {
+                Ok(b"the release".to_vec())
+            } else {
+                Err("refused".to_string())
+            }
+        };
+        assert_eq!(
+            first_release(get, &sha256_hex(b"the release")).as_deref(),
+            Ok(b"the release".as_slice())
+        );
+        let why = first_release(get, &sha256_hex(b"another")).expect_err("not that release");
+        assert!(why.contains("refused"), "{why}");
+        assert!(why.contains("checksum differs"), "{why}");
+    }
+
+    #[test]
+    fn a_checked_archive_is_unpacked_and_switched_on() {
+        let install = Install::named("installs");
+        let archive = archive(&[
+            (ARCHIVE_DLL, b"MZ the plugin"),
+            (ARCHIVE_README, b"Read me"),
+        ]);
+        install_release(&archive, &sha256_hex(&archive), &install.0).expect("installs");
+        let folder = install.0.join("Bin64/Plugins");
+        let read = |name: &str| std::fs::read(folder.join(name)).expect("written");
+        assert_eq!(read(PLUGIN_DLL), b"MZ the plugin");
+        assert_eq!(
+            read("rFactor2SharedMemoryMapPlugin64.readme.txt"),
+            b"Read me"
+        );
+        assert!(problems(&install.0).is_empty());
+    }
+
+    /// An archive that opens and has a plugin in it is still refused when it
+    /// is not the one that was checked.
+    #[test]
+    fn a_good_archive_with_the_wrong_checksum_writes_nothing() {
+        let install = Install::named("wrong-sum");
+        let archive = archive(&[(ARCHIVE_DLL, b"MZ something else")]);
+        let why = install_from(&archive, &install.0).expect_err("not the release");
+        assert!(why.contains(VERSION), "{why}");
+        assert!(!install.0.join("Bin64").exists());
+    }
+
+    #[test]
+    fn a_missing_readme_is_not_written_empty() {
+        let install = Install::named("no-readme");
+        let archive = archive(&[(ARCHIVE_DLL, b"MZ")]);
+        install_release(&archive, &sha256_hex(&archive), &install.0).expect("installs");
+        assert!(!install.0.join("Bin64/Plugins").join(README_NAME).exists());
+    }
+
+    #[test]
+    fn the_problems_are_read_off_the_games_own_folders() {
+        let install = Install::named("problems");
+        assert_eq!(problems(&install.0), [Problem::NotInstalled]);
+        let install = install.with_plugin(PLUGIN_DLL).with_json(
+            br#"{"rFactor2SharedMemoryMapPlugin64.dll":{" Enabled":1,"EnableDirectMemoryAccess":1}}"#,
+        );
+        assert_eq!(problems(&install.0), [Problem::DirectMemoryAccess]);
+        let install = install
+            .with_plugin(TRACKIR_DLL)
+            .with_json(WORKING.replace('\n', "\r\n").as_bytes());
+        assert!(problems(&install.0).is_empty());
+    }
+
+    #[test]
+    fn settling_makes_the_file_the_game_has_not_made_yet() {
+        let install = Install::named("new-file").with_plugin(PLUGIN_DLL);
+        assert_eq!(problems(&install.0), [Problem::Disabled]);
+        settle(&install.0).expect("settles");
+        assert!(install.json().is_file());
+        assert!(problems(&install.0).is_empty());
+    }
+
+    /// What a Windows editor leaves in front of the file is not a reason to
+    /// lose what is behind it.
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_settings() {
+        let install = Install::named("bom")
+            .with_plugin(PLUGIN_DLL)
+            .with_json("\u{feff}{\"StockCarRules.dll\":{\" Enabled\":1}}".as_bytes());
+        settle(&install.0).expect("settles");
+        let vars = variables(&install.0).expect("reads");
+        assert_eq!(vars["StockCarRules.dll"][ENABLED], 1);
+        assert!(problems(&install.0).is_empty());
+    }
+
+    /// **The other plugins' settings are in there too.** Taken as empty, a
+    /// file caught half-written was replaced by one with only our entries.
+    #[test]
+    fn a_file_that_does_not_parse_is_left_as_it_was() {
+        for broken in [
+            br#"{"StockCarRules.dll":{" Enabled":1,"#.as_slice(),
+            b"[]",
+            b"",
+            b"\xff\xfe{\0}\0",
+        ] {
+            let install = Install::named("broken")
+                .with_plugin(PLUGIN_DLL)
+                .with_json(broken);
+            let why = settle(&install.0).expect_err("not ours to replace");
+            assert!(why.to_string().contains("CustomPluginVariables"), "{why}");
+            assert_eq!(std::fs::read(install.json()).expect("there"), broken);
+            assert_eq!(problems(&install.0), [Problem::Disabled]);
+        }
+        // Nor is one that is there and cannot be read taken for missing.
+        let install = Install::named("unreadable");
+        std::fs::create_dir_all(install.json()).expect("a folder in its place");
+        assert!(settle(&install.0).is_err());
+        assert!(variables(&install.0).is_err());
+    }
+
+    /// The file as the game itself lays it out, and the one it started with:
+    /// anything else here is a crash at startup.
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_are_written_byte_for_byte_as_the_game_writes_them() {
+        let install = Install::named("style").with_plugin(PLUGIN_DLL);
+        settle(&install.0).expect("settles");
+        assert_eq!(
+            String::from_utf8(std::fs::read(install.json()).expect("written")).expect("text"),
+            concat!(
+                "{\r\n",
+                "  \"TrackIR_rF2_Plugin.dll\":{\r\n",
+                "    \" Enabled\":0\r\n",
+                "  },\r\n",
+                "  \"rFactor2SharedMemoryMapPlugin64.dll\":{\r\n",
+                "    \" Enabled\":1,\r\n",
+                "    \"EnableDirectMemoryAccess\":0\r\n",
+                "  }\r\n",
+                "}\r\n",
+            )
+        );
+    }
+
+    /// What looks like layout inside a string is the string's.
+    #[test]
+    fn the_layout_leaves_values_alone() {
+        let settings = serde_json::json!({
+            "a": "x\": {,\n y",
+            "b": {},
+            "c": [1, [], {"d": 0.5}],
+        });
+        let text = as_the_game_writes_it(&settings).expect("writes");
+        assert_eq!(
+            String::from_utf8(text).expect("text"),
+            concat!(
+                "{\r\n",
+                "  \"a\":\"x\\\": {,\\n y\",\r\n",
+                "  \"b\":{},\r\n",
+                "  \"c\":[\r\n",
+                "    1,\r\n",
+                "    [],\r\n",
+                "    {\r\n",
+                "      \"d\":0.5\r\n",
+                "    }\r\n",
+                "  ]\r\n",
+                "}\r\n",
+            )
+        );
+    }
+
+    /// **What release 0.6.0 left behind**: every setting right, and a game
+    /// that dies reading them. It is named, and the same button repairs it.
+    #[test]
+    fn a_file_with_bare_line_feeds_is_named_and_repaired() {
+        let mut vars = parsed(r#"{"StockCarRules.dll":{" Enabled":1,"DoubleFileType":2}}"#);
+        settle_in(&mut vars, true);
+        let left = serde_json::to_string_pretty(&Value::Object(vars.clone())).expect("text");
+        let install = Install::named("line-feeds")
+            .with_plugin(PLUGIN_DLL)
+            .with_json(left.as_bytes());
+        assert_eq!(problems(&install.0), [Problem::LineEndings]);
+        settle(&install.0).expect("settles");
+        assert!(problems(&install.0).is_empty());
+        assert_eq!(variables(&install.0).expect("reads"), vars);
+    }
+
+    /// The game reads the file whether or not our plugin is there.
+    #[test]
+    fn one_bare_line_feed_is_enough_and_a_missing_plugin_does_not_hide_it() {
+        let install = Install::named("one-line-feed").with_json(b"{\r\n}\n");
+        assert_eq!(
+            problems(&install.0),
+            [Problem::NotInstalled, Problem::LineEndings]
+        );
+        let install = install.with_json(b"{\r\n}\r\n");
+        assert_eq!(problems(&install.0), [Problem::NotInstalled]);
+        let install = install.with_json(b"{}");
+        assert_eq!(problems(&install.0), [Problem::NotInstalled]);
     }
 }

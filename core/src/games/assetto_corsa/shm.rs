@@ -76,10 +76,19 @@ pub struct Memory {
 
 impl Memory {
     pub fn try_connect() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on(SHM_MEM_DIR)
+    }
+
+    /// The same three pages under another folder — how the tests publish
+    /// some of their own without touching the ones a game may be writing.
+    pub(super) fn on(dir: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let mut memory = Self {
-            physics_mem: SharedMemory::<AcPhysics>::connect(&Self::get_mem(SHM_MEM_PHYSICS))?,
-            graphics_mem: SharedMemory::<AcGraphics>::connect(&Self::get_mem(SHM_MEM_GRAPHICS))?,
-            static_mem: SharedMemory::<AcStatic>::connect(&Self::get_mem(SHM_MEM_STATIC))?,
+            physics_mem: SharedMemory::<AcPhysics>::connect(&Self::get_mem(dir, SHM_MEM_PHYSICS))?,
+            graphics_mem: SharedMemory::<AcGraphics>::connect(&Self::get_mem(
+                dir,
+                SHM_MEM_GRAPHICS,
+            ))?,
+            static_mem: SharedMemory::<AcStatic>::connect(&Self::get_mem(dir, SHM_MEM_STATIC))?,
             ac_physics: AcPhysics::default(),
             ac_graphics: AcGraphics::default(),
             ac_static: AcStatic::default(),
@@ -129,8 +138,8 @@ impl Memory {
         Ok(())
     }
 
-    fn get_mem(name: &str) -> String {
-        format!("{}{}", SHM_MEM_DIR, name)
+    fn get_mem(dir: &str, name: &str) -> String {
+        format!("{dir}{name}")
     }
 
     pub fn physics(&self) -> &AcPhysics {
@@ -183,5 +192,132 @@ mod tests {
         let refusal = page_is_ours(&stat).expect_err("1.9 is not Assetto Corsa");
         assert!(refusal.contains("1.9"), "{refusal}");
         assert!(refusal.contains("1.7"), "{refusal}");
+    }
+
+    /// A folder of pages of this test's own, gone when it ends. Not in
+    /// `/dev/shm`: the reader maps any file, and the names there are a game's.
+    #[cfg(not(target_os = "windows"))]
+    struct Pages(std::path::PathBuf);
+
+    #[cfg(not(target_os = "windows"))]
+    impl Pages {
+        /// Third gear at 213.5 km/h, live, on a seven-lap race. The offsets
+        /// are the game's, written out.
+        fn published(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("acpe-ac-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).expect("a scratch folder");
+            let pages = Self(folder);
+
+            let mut physics = vec![0u8; 596];
+            physics[0..4].copy_from_slice(&11i32.to_le_bytes());
+            physics[16..20].copy_from_slice(&4i32.to_le_bytes());
+            physics[28..32].copy_from_slice(&213.5f32.to_le_bytes());
+            pages.write(SHM_MEM_PHYSICS, &physics);
+
+            let mut graphics = vec![0u8; 360];
+            graphics[0..4].copy_from_slice(&12i32.to_le_bytes());
+            graphics[4..8].copy_from_slice(&2i32.to_le_bytes());
+            graphics[172..176].copy_from_slice(&7i32.to_le_bytes());
+            pages.write(SHM_MEM_GRAPHICS, &graphics);
+
+            pages.version("1.7");
+            pages
+        }
+
+        fn write(&self, page: &str, bytes: &[u8]) {
+            std::fs::write(self.0.join(page), bytes).expect("a page");
+        }
+
+        /// The static page as a game speaking this version writes it.
+        fn version(&self, version: &str) {
+            let mut stat = vec![0u8; 688];
+            for (slot, unit) in stat.chunks_exact_mut(2).zip(version.encode_utf16()) {
+                slot.copy_from_slice(&unit.to_le_bytes());
+            }
+            stat[400..404].copy_from_slice(&3i32.to_le_bytes());
+            self.write(SHM_MEM_STATIC, &stat);
+        }
+
+        /// The same bytes in a new file under the same name.
+        fn made_again(&self, page: &str) {
+            let bytes = std::fs::read(self.0.join(page)).expect("the page");
+            self.write("fresh", &bytes);
+            std::fs::rename(self.0.join("fresh"), self.0.join(page)).expect("the old name");
+        }
+
+        fn connect(&self) -> Result<Memory, String> {
+            Memory::on(&format!("{}/", self.0.display())).map_err(|e| e.to_string())
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    impl Drop for Pages {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_connection_has_read_all_three_pages() {
+        let pages = Pages::published("three");
+        let mut memory = pages.connect().expect("the pages are there");
+        assert_eq!(memory.physics().speed_kmh, 213.5);
+        assert_eq!(memory.graphics().number_of_laps, 7);
+        assert_eq!(memory.stat().sector_count, 3);
+
+        // And a tick reads them again.
+        let mut physics = vec![0u8; 596];
+        physics[28..32].copy_from_slice(&90.25f32.to_le_bytes());
+        pages.write(SHM_MEM_PHYSICS, &physics);
+        memory.refresh().expect("reads");
+        assert_eq!(memory.physics().speed_kmh, 90.25);
+    }
+
+    /// The other game can start while this connection is open, and it writes
+    /// into the same files.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn the_other_game_is_refused_on_connecting_and_on_every_tick() {
+        let pages = Pages::published("other");
+        let mut memory = pages.connect().expect("ours");
+        pages.version("1.9");
+        let why = memory.refresh().expect_err("not ours any more").to_string();
+        assert!(why.contains("1.9"), "{why}");
+        assert!(pages.connect().is_err());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_page_missing_or_cut_short_is_not_a_connection() {
+        for (page, says) in [
+            (SHM_MEM_PHYSICS, "physics"),
+            (SHM_MEM_GRAPHICS, "graphics"),
+            (SHM_MEM_STATIC, "static"),
+        ] {
+            let pages = Pages::published("short");
+            pages.write(page, &[0u8; 100]);
+            let why = pages.connect().err().expect("too short");
+            assert!(why.contains(says), "{why}");
+            std::fs::remove_file(pages.0.join(page)).expect("gone");
+            assert!(pages.connect().is_err(), "{page}");
+        }
+    }
+
+    /// Any one page made again is enough, and it is asked once a second.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn pages_made_again_end_the_connection() {
+        for page in [SHM_MEM_PHYSICS, SHM_MEM_GRAPHICS, SHM_MEM_STATIC] {
+            let pages = Pages::published("replaced");
+            let mut memory = pages.connect().expect("connects");
+            pages.made_again(page);
+            memory.refresh().expect("not asked again within the second");
+            memory.recheck = crate::memory::Recheck::default();
+            let why = memory.refresh().expect_err("replaced").to_string();
+            assert_eq!(why, crate::memory::REPLACED, "{page}");
+        }
     }
 }

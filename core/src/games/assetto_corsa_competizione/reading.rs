@@ -140,11 +140,11 @@ impl From<&AccGraphics> for Session {
 
             track_position: g.normalized_car_position,
             distance_travelled_m: g.distance_traveled,
-            // The player's own car out of the sixty ACC publishes. A car id
-            // outside the array is not a position of zero, it is no position
-            // at all, so it stays at the default rather than reading a
+            // The player's own car out of the sixty ACC publishes. An id no
+            // slot carries is not a position of zero, it is no position at
+            // all, so it stays at the default rather than reading a
             // neighbour's.
-            car_position_m: g.car_coordinates.of(g.player_car_id).unwrap_or_default(),
+            car_position_m: g.player_position().unwrap_or_default(),
 
             // Not published. ACC says how the track is instead, as one of a
             // handful of named states, and turning that into a fraction would
@@ -291,6 +291,7 @@ mod tests {
         let mut graphics = AccGraphics {
             active_cars: 3,
             player_car_id: 2,
+            car_id: [0, 1, 2].as_slice().into(),
             ..Default::default()
         };
         graphics.car_coordinates[0] = [1.0, 2.0, 3.0];
@@ -299,6 +300,32 @@ mod tests {
         let session = Session::from(&graphics);
         assert!((session.car_position_m[COORD_X] - -1195.9).abs() < 0.1);
         assert!((session.car_position_m[COORD_Z] - -2077.8).abs() < 0.1);
+    }
+
+    /// **An id is not a slot.** Online the ids are the server's and the slots
+    /// are whoever is connected, so the two part company as soon as somebody
+    /// leaves; the id read as an index is another driver's dot on the map, or
+    /// none.
+    #[test]
+    fn the_player_is_found_by_id_and_not_by_counting_slots() {
+        let mut graphics = AccGraphics {
+            active_cars: 3,
+            car_id: [4, 1, 1017].as_slice().into(),
+            ..Default::default()
+        };
+        graphics.car_coordinates[0] = [1.0, 2.0, 3.0];
+        graphics.car_coordinates[1] = [4.0, 5.0, 6.0];
+        graphics.car_coordinates[2] = [7.0, 8.0, 9.0];
+
+        for (id, expected) in [
+            (4, [1.0, 2.0, 3.0]),
+            (1017, [7.0, 8.0, 9.0]),
+            // Slot 2 exists and is somebody else's.
+            (2, [0.0; 3]),
+        ] {
+            graphics.player_car_id = id;
+            assert_eq!(Session::from(&graphics).car_position_m, expected, "{id}");
+        }
     }
 
     /// A car id outside the array is no position at all rather than a
@@ -356,5 +383,60 @@ mod tests {
             fixed.track_length_m, 0.0,
             "ACC publishes no track length, and zero is how that is said"
         );
+    }
+
+    #[test]
+    fn every_session_and_status_has_its_own_name() {
+        let session = |status, session| {
+            Session::from(&AccGraphics {
+                status,
+                session,
+                ..Default::default()
+            })
+        };
+        for (raw, kind) in [
+            (3, SessionKind::Hotlap),
+            (4, SessionKind::TimeAttack),
+            (5, SessionKind::Drift),
+            (6, SessionKind::Drag),
+            (9, SessionKind::Unknown),
+        ] {
+            assert_eq!(session(0, raw).kind, kind, "session {raw}");
+        }
+        for (raw, status) in [
+            (0, Status::Off),
+            (1, Status::Replay),
+            (2, Status::Live),
+            (3, Status::Paused),
+            (4, Status::Off),
+        ] {
+            assert_eq!(session(raw, 0).status, status, "status {raw}");
+        }
+    }
+
+    /// Flags arrive as integers, and the delta as milliseconds.
+    #[test]
+    fn the_flags_are_answers_and_the_delta_is_seconds() {
+        for raw in [0, 1] {
+            let physics = AccPhysics {
+                pit_limiter_on: raw,
+                ..Default::default()
+            };
+            let graphics = AccGraphics {
+                is_in_pit_lane: raw,
+                i_delta_lap_time: -340,
+                ..Default::default()
+            };
+            let reading = reading_of(&physics, &graphics, &AccStatic::default());
+            assert_eq!(reading.car.pit_limiter, raw == 1);
+            assert_eq!(reading.session.in_pit_lane, raw == 1);
+            assert!(!reading.session.lap_is_valid);
+            assert_eq!(reading.car.reference_delta_s, -0.34);
+        }
+        let session = Session::from(&AccGraphics {
+            is_valid_lap: 1,
+            ..Default::default()
+        });
+        assert!(session.lap_is_valid);
     }
 }
