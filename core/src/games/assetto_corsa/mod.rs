@@ -134,6 +134,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     // The performance meter's delta, on the physics page.
     lap_delta: true,
+    windows_unproven: false,
 };
 
 /// A connection to a running Assetto Corsa.

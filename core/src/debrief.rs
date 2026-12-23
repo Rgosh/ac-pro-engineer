@@ -16,7 +16,9 @@
 use crate::analyzer::LapData;
 use crate::confidence::Evidence;
 use crate::config::AppConfig;
-use crate::engineer::{Chain, Recommendation, Severity, brake_ceiling, tyre_window};
+use crate::engineer::{
+    Chain, Recommendation, Severity, judged_brake_ceiling, judged_hot_pressure, judged_tyre_window,
+};
 use crate::games::CarClass;
 use crate::i18n::Translate;
 
@@ -60,7 +62,9 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
     // closes at 100 and the alert range does not. One car, one lap, two
     // answers, and the driver has no way to tell which one to believe.
     let class = CarClass::from_id(&lap.car_model);
-    let (tyre_min, tyre_max) = tyre_window(alerts, class);
+    let unproven = lap.windows_unproven;
+    let tyre_band = judged_tyre_window(alerts, class, unproven);
+    let (tyre_min, tyre_max) = tyre_band.unwrap_or_default();
     // Every figure below is a whole-lap average, so each observation is worth
     // far more than one reading — which is exactly what `averaged_over` is
     // for. Without it two corners agreeing over five thousand samples each
@@ -111,12 +115,18 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
     let target = (alerts.tyre_pressure_min + alerts.tyre_pressure_max) / 2.0;
     let mut over: Vec<usize> = Vec::new();
     let mut under: Vec<usize> = Vec::new();
+    // Nothing to be over or under in a car nobody has numbers for, unless the
+    // driver typed a band. The rule is the live engineer's.
+    let defaults = crate::config::AlertsConfig::default();
+    let typed = alerts.tyre_pressure_min != defaults.tyre_pressure_min
+        || alerts.tyre_pressure_max != defaults.tyre_pressure_max;
+    let judged = typed || judged_hot_pressure(config, class, None, unproven, 0).is_some();
     for (corner, &psi) in lap.avg_wheels_pressure.iter().enumerate().take(4) {
         // A lap that published no pressure at all is not a lap with flat
         // tyres. The live engineer learned this about wear; the same zero
         // arrives here from a session that ended before the analyser had
         // anything to average.
-        if psi <= 0.0 {
+        if psi <= 0.0 || !judged {
             continue;
         }
         if psi > alerts.tyre_pressure_max {
@@ -177,7 +187,7 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
     let mut cold: Vec<usize> = Vec::new();
     let mut hot: Vec<usize> = Vec::new();
     for (corner, &temp) in lap.avg_tyre_temp.iter().enumerate().take(4) {
-        if temp <= 0.0 {
+        if temp <= 0.0 || tyre_band.is_none() {
             continue;
         }
         if temp > tyre_max {
@@ -318,7 +328,7 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
     for (corner, &peak) in lap.max_brake_temp.iter().enumerate().take(4) {
         // Per axle, because that is how brakes work — a rear at 520 °C is
         // cooking and a front at 520 °C is working.
-        if peak > brake_ceiling(alerts, class, corner) {
+        if judged_brake_ceiling(alerts, class, unproven, corner).is_some_and(|max| peak > max) {
             cooking.push(corner);
         }
     }
@@ -844,6 +854,26 @@ mod tests {
             !advice.iter().any(|r| r.category.contains("Temperature")),
             "the edges are in the band: {advice:?}"
         );
+
+        // The same rule as the live engineer's: a lap from a game the windows
+        // were never held against, and a car with no window, are not judged.
+        for (car, unproven) in [("ks_ferrari_488_gt3", true), ("Ford Late Model", false)] {
+            let far_out = |windows_unproven| LapData {
+                car_model: car.to_string(),
+                windows_unproven,
+                avg_tyre_temp: [160.0, 160.0, 20.0, 20.0],
+                avg_wheels_pressure: [15.0, 15.0, 40.0, 40.0],
+                max_brake_temp: [1_200.0; 4],
+                ..Default::default()
+            };
+            let advice = debrief(&far_out(unproven), &AppConfig::default());
+            assert!(
+                !advice
+                    .iter()
+                    .any(|r| ["Pressure", "Temperature"].contains(&r.category.as_str())),
+                "{car}: {advice:?}"
+            );
+        }
 
         let both_ends = LapData {
             avg_tyre_temp: [max + 10.0, max + 20.0, min - 10.0, min - 10.0],

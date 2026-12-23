@@ -107,6 +107,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     // `iDeltaLapTime` on the graphics page.
     lap_delta: true,
+    windows_unproven: false,
 };
 
 /// A connection to a running Assetto Corsa Competizione.

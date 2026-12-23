@@ -986,16 +986,22 @@ fn render_pressures(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     lines.push(Line::from(""));
 
     let (class, own) = (app.car_class(), app.car_tyres());
-    for (label, target) in [
-        (
-            "Front".tr(is_ru),
-            ac_core::engineer::hot_pressure(&app.config, class, own, 0),
-        ),
-        (
-            "Rear".tr(is_ru),
-            ac_core::engineer::hot_pressure(&app.config, class, own, 2),
-        ),
-    ] {
+    let unproven = app
+        .capabilities()
+        .is_some_and(|capabilities| capabilities.windows_unproven);
+    let target_of =
+        |wheel| ac_core::engineer::judged_hot_pressure(&app.config, class, own, unproven, wheel);
+    let (Some(front), Some(rear)) = (target_of(0), target_of(2)) else {
+        // Another class's target would come out as a cold pressure to set.
+        lines.push(Line::from(
+            "No target pressure is known for this car in this game. \
+             Set your own in the settings to have it worked out."
+                .tr(is_ru),
+        ));
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+        return;
+    };
+    for (label, target) in [("Front".tr(is_ru), front), ("Rear".tr(is_ru), rear)] {
         let estimate = ColdPressureCalculator::calculate(target, ambient, grip);
         lines.push(Line::from(vec![
             Span::styled(

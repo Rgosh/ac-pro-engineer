@@ -730,5 +730,6 @@
   "[I] Set up everything marked !": "[I] Настроить всё, что отмечено !",
   "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:": "Плагин для rFactor 2 — чужой, его автор TheIronWolf (GPL-3.0); скачивается у автора:",
   "Start the game and press ENTER, in either order.": "Запустите игру и нажмите ENTER — в любом порядке.",
-  "Planned:": "В планах:"
+  "Planned:": "В планах:",
+  "No target pressure is known for this car in this game. Set your own in the settings to have it worked out.": "Для этой машины в этой игре целевое давление неизвестно. Задайте своё в настройках — тогда оно будет рассчитано."
 }

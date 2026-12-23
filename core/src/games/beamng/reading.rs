@@ -115,7 +115,11 @@ pub mod tests {
         assert_eq!(reading.fixed.car_model, "beam");
         assert!(reading.car_is_loaded());
         assert_eq!(reading.session.status, Status::Live);
-        assert_eq!(reading.capabilities, Capabilities::default());
+        let nothing_measured = Capabilities {
+            windows_unproven: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(reading.capabilities, nothing_measured);
     }
 
     use crate::games::Capabilities;

@@ -97,6 +97,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // The plugin has no delta; the front ends measure one against the best
     // lap they recorded.
     lap_delta: false,
+    windows_unproven: false,
 };
 
 /// A connection to a running rFactor 2.

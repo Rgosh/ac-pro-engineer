@@ -31,6 +31,8 @@ pub fn telemetry_is_reachable() -> bool {
 pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     lap_delta: true,
+    // Its tyres are its own, whichever class the car is in.
+    windows_unproven: true,
     ..super::rfactor2::CAPABILITIES
 };
 

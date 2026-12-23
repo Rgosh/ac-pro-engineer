@@ -185,6 +185,7 @@ fn create_populated_app_state() -> AppState {
     let mock_lap = LapData {
         lap_number: 4,
         lap_time_ms: 81452,
+        windows_unproven: false,
         sectors: [24120, 28350, 28982],
         valid: true,
         car_model: "Ferrari SF70H".to_string(),

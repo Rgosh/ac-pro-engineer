@@ -1293,6 +1293,7 @@ impl AppState {
                 let mock_lap = ac_core::analyzer::LapData {
                     lap_number: lap + 1,
                     lap_time_ms,
+                    windows_unproven: false,
                     // The three add up to the lap, which is what the sector table
                     // checks and what a driver adds up by eye.
                     sectors: [
@@ -1605,6 +1606,9 @@ impl AppState {
                 let last_lap_time = session.last_lap_ms;
                 if last_lap_time > 10000 && !self.current_lap_cars.is_empty() {
                     self.close_current_lap_sectors(last_lap_time);
+                    self.analyzer.windows_unproven = self
+                        .capabilities()
+                        .is_some_and(|capabilities| capabilities.windows_unproven);
                     self.analyzer.process_lap(
                         self.current_lap_number,
                         last_lap_time,

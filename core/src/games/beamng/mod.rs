@@ -40,6 +40,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // One light each for "working" and "switched off", which is no level.
     aids: false,
     lap_delta: false,
+    windows_unproven: true,
 };
 
 pub struct BeamNg {
