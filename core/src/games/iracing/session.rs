@@ -122,7 +122,7 @@ impl SessionInfo {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// Shaped like the sim's own, cut down to what is read and what is beside
@@ -178,6 +178,87 @@ SplitTimeInfo:
         assert_eq!(info.tank_litres, 52.0, "the series allows half the tank");
     }
 
+    /// Whoever is listed after the player does not take their place.
+    #[test]
+    fn the_drivers_after_the_player_are_not_the_player() {
+        let info = SessionInfo::parse(
+            r#"DriverInfo:
+ DriverCarIdx: 0
+ Drivers:
+ - CarIdx: 0
+   UserName: The Driver
+   CarScreenName: A GT3
+   CarClassShortName: GT3 Class
+ - CarIdx: 1
+   UserName: Some One
+   CarScreenName: Another Car
+   CarClassShortName: LMP2
+"#,
+        );
+        assert_eq!(
+            [&info.driver, &info.car, &info.car_class],
+            ["The Driver", "A GT3", "GT3 Class"]
+        );
+    }
+
+    #[test]
+    fn a_track_with_one_layout_has_no_name_for_it() {
+        assert_eq!(SessionInfo::parse(TEXT).track_config, "Grand Prix Pits");
+        let info = SessionInfo::parse("TrackConfigName: null");
+        assert_eq!(info.track_config, "");
+    }
+
+    #[test]
+    fn the_rev_limit_and_a_tank_no_series_limits() {
+        assert_eq!(SessionInfo::parse(TEXT).redline, 7400.0);
+        let tank = |text: &str| SessionInfo::parse(text).tank_litres;
+        assert_eq!(tank("DriverCarFuelMaxLtr: 104.0"), 104.0);
+        // A share nobody has filled in is not an empty tank.
+        assert_eq!(
+            tank("DriverCarFuelMaxLtr: 104.0\nDriverCarMaxFuelPct: 0.0"),
+            104.0
+        );
+    }
+
+    #[test]
+    fn the_sims_words_for_a_session() {
+        assert_eq!(
+            [
+                "Race",
+                "Practice",
+                "Offline Testing",
+                "Warmup",
+                "Open Qualify",
+                "Heat"
+            ]
+            .map(kind_of),
+            [
+                SessionKind::Race,
+                SessionKind::Practice,
+                SessionKind::Practice,
+                SessionKind::Practice,
+                SessionKind::Qualifying,
+                SessionKind::Unknown
+            ]
+        );
+    }
+
+    /// Where the header says, as long as it says, up to the zero, in Latin-1.
+    #[test]
+    fn the_text_is_cut_out_of_the_page() {
+        let mut page = vec![b'x'; 128];
+        page[64..72].copy_from_slice(b"Jos\xe9 M\0y");
+        let mut say = |at: i32, length: i32| {
+            page[header::SESSION_OFFSET..][..4].copy_from_slice(&at.to_le_bytes());
+            page[header::SESSION_LENGTH..][..4].copy_from_slice(&length.to_le_bytes());
+            text_of(&page)
+        };
+        assert_eq!(say(64, 8), "Jos\u{e9} M");
+        assert_eq!(say(64, 3), "Jos");
+        assert_eq!(say(64, 1000), "", "past the end of the page");
+        assert_eq!(say(-1, -1), "");
+    }
+
     #[test]
     fn a_session_is_known_by_its_number() {
         let info = SessionInfo::parse(TEXT);
@@ -191,6 +272,7 @@ SplitTimeInfo:
     fn sectors_come_from_where_they_start() {
         let info = SessionInfo::parse(TEXT);
         assert_eq!([0.0, 0.5, 0.99].map(|at| info.sector_at(at)), [0, 1, 2]);
+        assert_eq!(info.sector_at(0.33), 1, "the line itself is the next one");
         assert_eq!(SessionInfo::default().sector_at(0.5), 0);
     }
 }

@@ -131,3 +131,107 @@ impl Row<'_> {
         self.get(name).is_some()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(page: &mut [u8], at: usize, bytes: &[u8]) {
+        page[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+
+    fn number(page: &mut [u8], at: usize, value: i32) {
+        put(page, at, &value.to_le_bytes());
+    }
+
+    /// A table of variables one after another from byte 200, and one row at
+    /// `row`.
+    fn a_page(vars: &[(&str, i32, i32, i32)], row: &[u8]) -> Vec<u8> {
+        let rows = 200 + vars.len() * 144;
+        let mut page = vec![0u8; rows];
+        number(&mut page, 24, vars.len() as i32);
+        number(&mut page, 28, 200);
+        number(&mut page, 32, 1);
+        number(&mut page, 36, row.len() as i32);
+        number(&mut page, 48, 1);
+        number(&mut page, 52, rows as i32);
+        for (n, &(name, kind, offset, count)) in vars.iter().enumerate() {
+            let entry = 200 + n * 144;
+            number(&mut page, entry, kind);
+            number(&mut page, entry + 4, offset);
+            number(&mut page, entry + 8, count);
+            put(&mut page, entry + 16, name.as_bytes());
+        }
+        page.extend_from_slice(row);
+        page
+    }
+
+    /// `irsdk_VarType`: char, bool, int, bitfield, float, double.
+    #[test]
+    fn a_value_is_read_as_the_type_the_table_gives_it() {
+        let mut row = vec![200u8, 1];
+        row.extend((-3i32).to_le_bytes());
+        row.extend(0x10i32.to_le_bytes());
+        row.extend(2.5f32.to_le_bytes());
+        row.extend((-0.125f64).to_le_bytes());
+        let page = a_page(
+            &[
+                ("char", 0, 0, 1),
+                ("bool", 1, 1, 1),
+                ("int", 2, 2, 1),
+                ("bits", 3, 6, 1),
+                ("float", 4, 10, 1),
+                ("double", 5, 14, 1),
+                ("newer", 6, 0, 1),
+                ("none of them", 0, 0, 0),
+            ],
+            &row,
+        );
+        let table = Table::read(&page);
+        let row = table.latest(&page).expect("a row");
+        assert_eq!(
+            ["char", "bool", "int", "bits", "float", "double"].map(|name| row.get(name)),
+            [200.0, 1.0, -3.0, 16.0, 2.5, -0.125].map(Some)
+        );
+        assert_eq!((row.float("double"), row.int("int")), (-0.125, -3));
+        assert!(row.is("bool") && row.has("bool"));
+        for missing in ["newer", "none of them", "never heard of"] {
+            assert_eq!(row.get(missing), None, "{missing}");
+            assert!(!row.has(missing) && !row.is(missing));
+            assert_eq!((row.float(missing), row.int(missing)), (0.0, 0));
+        }
+    }
+
+    /// A row of zeros is a row: the pedal is up and not unknown.
+    #[test]
+    fn zero_is_a_value() {
+        let page = a_page(&[("Brake", 4, 0, 1)], &[0; 4]);
+        let table = Table::read(&page);
+        let row = table.latest(&page).expect("a row");
+        assert_eq!(row.get("Brake"), Some(0.0));
+        assert!(row.has("Brake") && !row.is("Brake"));
+    }
+
+    /// The rows are a ring, so the newest is anywhere among them.
+    #[test]
+    fn the_newest_row_is_wherever_its_count_is_highest() {
+        let mut page = a_page(&[("Lap", 2, 0, 1)], &[]);
+        number(&mut page, 32, 4);
+        number(&mut page, 36, 4);
+        for (n, tick) in [(0, 8), (1, 9), (2, 6), (3, 7)] {
+            number(&mut page, 48 + n * 16, tick);
+            let at = page.len() as i32;
+            number(&mut page, 52 + n * 16, at);
+            page.extend(tick.to_le_bytes());
+        }
+        let lap = |page: &[u8]| {
+            let table = Table::read(page);
+            table.latest(page).map(|row| row.int("Lap"))
+        };
+        assert_eq!(lap(&page), Some(9));
+        number(&mut page, 48 + 3 * 16, 10);
+        assert_eq!(lap(&page), Some(7), "the row it points at");
+        number(&mut page, 32, 0);
+        assert_eq!(lap(&page), None, "no rows yet");
+    }
+}

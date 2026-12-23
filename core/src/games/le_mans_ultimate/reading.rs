@@ -75,15 +75,16 @@ pub fn reading_of(page: &[u8]) -> Option<Reading> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::games::Status;
 
     /// The player second on one list and first on the other.
-    fn a_page() -> Vec<u8> {
+    pub fn a_page() -> Vec<u8> {
         let mut page = vec![0u8; layout::PAGE.1];
-        page[layout::PLAYER_HAS_VEHICLE] = 1;
-        page[layout::PLAYER_INDEX] = 1;
+        // The telemetry's own three bytes: how many cars, which is the
+        // player's, and whether there is one.
+        page[128_464..128_467].copy_from_slice(&[2, 1, 1]);
         let car = layout::TELEMETRY_VEHICLES + vt::SIZE;
         page[car..car + 4].copy_from_slice(&42i32.to_le_bytes());
         page[car + vt::GEAR..][..4].copy_from_slice(&3i32.to_le_bytes());
@@ -121,6 +122,96 @@ mod tests {
         let mut page = a_page();
         page[layout::TELEMETRY_VEHICLES + vt::SIZE + lmu::LAP_INVALIDATED] = 1;
         assert!(!reading_of(&page).expect("a car").session.lap_is_valid);
+    }
+
+    /// The bytes rFactor 2 leaves unused, each where LMU's header puts it.
+    #[test]
+    fn what_lmu_adds_is_each_its_own() {
+        let mut page = a_page();
+        // The page's second car.
+        let car = 128_468 + 1888;
+        for (at, value) in [(747, 1), (748, 1), (750, 2), (754, 3), (756, 4), (758, 5)] {
+            page[car + at] = value;
+        }
+        let r = reading_of(&page).expect("a car");
+        assert_eq!((r.car.tc_level, r.car.abs_level), (2, 4));
+        assert_eq!((r.session.tc_cut, r.session.engine_map), (3, 5));
+        assert_eq!((r.car.tc_in_action, r.car.abs_in_action), (1.0, 1.0));
+        assert!(r.car.pit_limiter);
+
+        page[car + 746] = 0;
+        page[car + 747] = 0;
+        let r = reading_of(&page).expect("a car");
+        assert_eq!((r.car.tc_in_action, r.car.abs_in_action), (0.0, 0.0));
+    }
+
+    /// rFactor 2's byte and LMU's say it of the same limiter.
+    #[test]
+    fn either_byte_of_the_limiter_is_enough() {
+        let limiter = |theirs: u8, lmus: u8| {
+            let mut page = a_page();
+            let car = layout::TELEMETRY_VEHICLES + vt::SIZE;
+            page[car + vt::SPEED_LIMITER] = theirs;
+            page[car + lmu::LIMITER_ACTIVE] = lmus;
+            reading_of(&page).expect("a car").car.pit_limiter
+        };
+        assert!(limiter(1, 0) && limiter(0, 1) && limiter(1, 1));
+        assert!(!limiter(0, 0));
+    }
+
+    /// The scoring's own word stands: LMU's flag only ever takes a lap away.
+    #[test]
+    fn a_lap_the_scoring_does_not_count_is_not_valid() {
+        let mut page = a_page();
+        page[layout::SCORING_VEHICLES + sv::COUNT_LAP_FLAG] = 0;
+        assert!(!reading_of(&page).expect("a car").session.lap_is_valid);
+    }
+
+    /// Under the AI the tread reads zero, and rFactor 2's conversion knows.
+    #[test]
+    fn the_treads_of_a_car_the_ai_drives_are_not_measured() {
+        let mut page = a_page();
+        let claims = |page: &[u8]| reading_of(page).expect("a car").capabilities;
+        assert!(claims(&page).tyre_edge_temps);
+        page[layout::SCORING_VEHICLES + sv::CONTROL] = 1;
+        assert!(!claims(&page).tyre_edge_temps);
+        assert!(claims(&page).aids, "and the rest still is");
+    }
+
+    /// Somebody else's entry first, and an entry with the player's number that
+    /// is not the player's — a slot left behind by a driver who has gone.
+    #[test]
+    fn the_scoring_is_matched_by_number_and_by_player() {
+        let mut page = a_page();
+        let scoring = 1_632 + 560;
+        let entry = page[scoring..scoring + sv::SIZE].to_vec();
+        page[scoring + sv::PLACE] = 7;
+        page[scoring + sv::SIZE..][..sv::SIZE].copy_from_slice(&entry);
+        page[scoring + sv::SIZE + sv::PLACE] = 9;
+        let place = |page: &[u8]| reading_of(page).map(|r| r.session.position);
+
+        assert_eq!(place(&page), Some(7));
+        page[scoring + sv::IS_PLAYER] = 0;
+        assert_eq!(place(&page), Some(9), "its number, and not the player");
+        page[scoring + sv::IS_PLAYER] = 1;
+        page[scoring + sv::ID] = 1;
+        assert_eq!(place(&page), Some(9), "a player, and not this car");
+        page[layout::SCORING_INFO + info::NUM_VEHICLES] = 1;
+        assert_eq!(place(&page), None, "past the end of the list");
+    }
+
+    #[test]
+    fn the_last_car_is_a_car_and_the_one_after_is_not() {
+        let mut page = a_page();
+        let car = layout::TELEMETRY_VEHICLES;
+        page.copy_within(car + vt::SIZE..car + 2 * vt::SIZE, car + 103 * vt::SIZE);
+        page[layout::PLAYER_INDEX] = 103;
+        assert_eq!(reading_of(&page).expect("a car").car.gear, 3);
+        // Room after the page, so that it is the index that is refused.
+        page.resize(layout::PAGE.1 + vt::SIZE, 0);
+        page.copy_within(car + vt::SIZE..car + 2 * vt::SIZE, car + 104 * vt::SIZE);
+        page[layout::PLAYER_INDEX] = 104;
+        assert!(reading_of(&page).is_none());
     }
 
     #[test]

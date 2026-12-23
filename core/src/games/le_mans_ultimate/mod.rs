@@ -40,8 +40,12 @@ pub struct LeMansUltimate {
 
 impl LeMansUltimate {
     pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on(layout::PAGE.0)
+    }
+
+    fn on(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            page: Page::connect(layout::PAGE.0)?,
+            page: Page::connect(name)?,
         })
     }
 }
@@ -57,5 +61,31 @@ impl Source for LeMansUltimate {
 
     fn poll(&mut self) -> Option<Reading> {
         reading::reading_of(self.page.live()?)
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::games::drafts::testing::{TempPage, on_this_machine};
+
+    #[test]
+    fn it_is_reachable_while_its_page_is_there() {
+        assert_eq!(telemetry_is_reachable(), on_this_machine("LMU_Data"));
+    }
+
+    #[test]
+    fn the_page_is_read_as_the_game_writes_it() {
+        let bytes = reading::tests::a_page();
+        let page = TempPage::new("lmu", &bytes);
+        let mut game = LeMansUltimate::on(page.name()).expect("the page maps");
+        assert_eq!((game.id(), game.capabilities()), (GAME_ID, CAPABILITIES));
+        let reading = game.poll();
+        assert!(reading.is_some());
+        assert_eq!(reading, reading::reading_of(&bytes));
+
+        page.write(layout::PLAYER_HAS_VEHICLE, &[0]);
+        assert_eq!(game.poll(), None, "back at the monitor");
     }
 }

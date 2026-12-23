@@ -14,7 +14,7 @@ use crate::memory::{Recheck, SharedMemory};
 #[cfg(target_os = "windows")]
 const SHM_MEM_DIR: &str = "Local\\";
 #[cfg(not(target_os = "windows"))]
-const SHM_MEM_DIR: &str = "/dev/shm/";
+pub(super) const SHM_MEM_DIR: &str = "/dev/shm/";
 
 pub const KELVIN: f64 = 273.15;
 pub const G: f32 = 9.806_65;
@@ -145,5 +145,73 @@ mod tests {
     #[test]
     fn a_page_that_never_settles_is_still_handed_over() {
         assert_eq!(settled(&[7, 8], |_| None), [7, 8]);
+    }
+
+    /// What a counter that reads `counts` one after another costs, in looks at
+    /// it, with the last one for ever after: two a copy, or one where the first
+    /// already says a write is under way.
+    fn looks_at(counts: &[Option<u32>]) -> usize {
+        let looks = std::cell::Cell::new(0);
+        settled(&[7, 8], |_| {
+            let n = looks.replace(looks.get() + 1);
+            counts[n.min(counts.len() - 1)]
+        });
+        looks.get()
+    }
+
+    #[test]
+    fn a_copy_is_taken_again_until_the_counter_holds_still() {
+        assert_eq!(looks_at(&[Some(4)]), 2, "still at once, and copied once");
+        assert_eq!(looks_at(&[Some(4), Some(5), Some(5)]), 4, "moved once");
+        // "Being written" before and after is not a page that held still.
+        assert_eq!(looks_at(&[None, None, Some(6)]), 4);
+        assert_eq!(looks_at(&[None]), TEAR_RETRIES, "and not for ever");
+    }
+
+    #[test]
+    fn numbers_are_little_endian_and_where_they_were_asked_for() {
+        let bytes = [9u8, 0xfe, 0xff, 0xff, 0xff, 0, 0, 0xc0, 0x3f, 0, 0, 0, 0xc0];
+        assert_eq!(u8_at(&bytes, 1), 0xfe);
+        assert_eq!(i32_at(&bytes, 1), -2);
+        assert_eq!(u32_at(&bytes, 1), u32::MAX - 1);
+        assert_eq!(f32s_at(&bytes, 5), [1.5, -2.0]);
+        let mut double = [0u8; 9];
+        double[1..].copy_from_slice(&(-0.125f64).to_le_bytes());
+        assert_eq!(f64_at(&double, 1), -0.125);
+        assert_eq!(f64_at(&f64::INFINITY.to_le_bytes(), 0), 0.0);
+    }
+
+    #[test]
+    fn a_name_ends_at_its_zero_or_at_its_field() {
+        let field = b"..Spa \0old";
+        assert_eq!(text_at(field, 2, 8), "Spa", "what was there before is not");
+        assert_eq!(text_at(field, 2, 2), "Sp", "a name that fills its field");
+    }
+
+    #[test]
+    fn seconds_are_rounded_milliseconds_and_none_yet_is_zero() {
+        assert_eq!([61.5, 0.0004, 0.0006, -1.0].map(ms_of), [61_500, 0, 1, 0]);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_page_is_read_in_place_until_it_is_made_afresh() {
+        use crate::games::drafts::testing::TempPage;
+
+        let made = TempPage::new("page", &[1, 2, 3, 4]);
+        assert!(is_published(made.name()));
+        let mut page = Page::<3>::connect(made.name()).expect("the page maps");
+        assert_eq!(page.live(), Some(&[1u8, 2, 3][..]), "no more than its size");
+        made.write(1, &[7]);
+        assert_eq!(page.live(), Some(&[1u8, 7, 3][..]), "not a copy");
+
+        // Asked at once and then once a second, so a connection that has not
+        // asked yet is the one to find it out without waiting.
+        let mut page = Page::<3>::connect(made.name()).expect("the page maps");
+        let name = made.name().to_string();
+        drop(made);
+        assert!(!is_published(&name));
+        assert_eq!(page.live(), None, "nobody writes to the old one");
+        assert!(Page::<3>::connect(&name).is_err());
     }
 }
