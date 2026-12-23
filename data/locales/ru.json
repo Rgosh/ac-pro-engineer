@@ -730,5 +730,15 @@
   "[I] Set up everything marked !": "[I] Настроить всё, что отмечено !",
   "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:": "Плагин для rFactor 2 — чужой, его автор TheIronWolf (GPL-3.0); скачивается у автора:",
   "Start the game and press ENTER, in either order.": "Запустите игру и нажмите ENTER — в любом порядке.",
-  "Planned:": "В планах:"
+  "Planned:": "В планах:",
+  "L|laps": "кр",
+  "closing": "сближение",
+  "holding": "ровно",
+  "opening": "отрыв растёт",
+  "This game publishes only your own car: no gaps and no spotter here.": "Игра передаёт только вашу машину: ни интервалов, ни споттера здесь нет.",
+  "A shared session carries the driver's car, not the others.": "По сети приходит только машина гонщика, без остальных.",
+  "The gaps are measured while you are driving.": "Интервалы считаются, пока вы едете.",
+  "In the pit lane. The gaps come back on the track.": "Вы на пит-лейне. Интервалы вернутся на трассе.",
+  "This game gives positions only: a car ahead is placed once you have driven that stretch yourself.": "Игра даёт только координаты: машину впереди видно, когда вы сами проедете этот участок.",
+  "No other car on the road.": "На трассе больше никого."
 }
