@@ -172,18 +172,26 @@ impl Repeatability {
 pub fn of_session(laps: &[crate::analyzer::LapData]) -> Option<Repeatability> {
     let driven: Vec<&crate::analyzer::LapData> = laps
         .iter()
-        .filter(|lap| !lap.from_file && lap.valid && !lap.telemetry_trace.is_empty())
-        .filter(|lap| in_order(&lap.telemetry_trace))
+        .filter(|lap| !lap.from_file && lap.valid)
+        .collect();
+    of_laps(&driven).map(|(measured, _)| measured)
+}
+
+/// The same, over laps the caller has already chosen, and the corners it was
+/// measured on — the quickest lap's, numbered as the sections are.
+///
+/// For [`crate::journal`], which leaves out the laps that were not racing laps
+/// and has to know *where* each corner was to find it again next week.
+pub fn of_laps(laps: &[&crate::analyzer::LapData]) -> Option<(Repeatability, Vec<Corner>)> {
+    let driven: Vec<&crate::analyzer::LapData> = laps
+        .iter()
+        .copied()
+        .filter(|lap| !lap.telemetry_trace.is_empty() && in_order(&lap.telemetry_trace))
         .collect();
     if driven.len() < 3 {
         return None;
     }
-    let quickest = driven
-        .iter()
-        .filter(|lap| lap.lap_time_ms > 0)
-        .min_by_key(|lap| lap.lap_time_ms)
-        .copied()
-        .unwrap_or(driven[0]);
+    let quickest = quickest(&driven)?;
     let skeleton = crate::corners::detect(&quickest.telemetry_trace);
     if skeleton.is_empty() {
         return None;
@@ -192,7 +200,24 @@ pub fn of_session(laps: &[crate::analyzer::LapData]) -> Option<Repeatability> {
         .iter()
         .map(|lap| lap.telemetry_trace.as_slice())
         .collect();
-    Some(measure(&traces, &skeleton).against(quickest.lap_time_ms))
+    let measured = measure(&traces, &skeleton).against(quickest.lap_time_ms);
+    Some((measured, skeleton))
+}
+
+/// The lap whose corners the others are measured on: the quickest timed one
+/// with a trace that can be read, or the first when none was timed.
+pub(crate) fn quickest<'a>(
+    laps: &[&'a crate::analyzer::LapData],
+) -> Option<&'a crate::analyzer::LapData> {
+    let readable = || {
+        laps.iter()
+            .copied()
+            .filter(|lap| !lap.telemetry_trace.is_empty() && in_order(&lap.telemetry_trace))
+    };
+    readable()
+        .filter(|lap| lap.lap_time_ms > 0)
+        .min_by_key(|lap| lap.lap_time_ms)
+        .or_else(|| readable().next())
 }
 
 /// Measure a stint's corners against one lap's corner list.

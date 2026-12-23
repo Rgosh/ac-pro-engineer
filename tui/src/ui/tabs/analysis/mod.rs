@@ -10,6 +10,7 @@ pub mod dynamics;
 pub mod engine;
 pub mod graphs;
 pub mod overview;
+pub mod progress;
 pub mod traction;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,6 +22,8 @@ pub enum AnalysisSubTab {
     Dynamics,
     Engine,
     Traction,
+    /// The driver's journal: every session kept, not only this one.
+    Progress,
 }
 
 pub fn safe_truncate(s: &str, max_chars: usize) -> &str {
@@ -185,6 +188,8 @@ pub struct AnalysisState {
     pub loaded_file_name: Option<String>,
     pub compare_mode: bool,
     pub selected_lap_index: usize,
+    /// What the PROGRESS sub-tab has read of the journal.
+    pub progress: RefCell<progress::ProgressView>,
 }
 
 impl Default for AnalysisState {
@@ -206,6 +211,7 @@ impl AnalysisState {
             loaded_file_name: None,
             compare_mode: false,
             selected_lap_index: 0,
+            progress: RefCell::default(),
         }
     }
 
@@ -220,8 +226,10 @@ impl AnalysisState {
             AnalysisSubTab::Graphs => AnalysisSubTab::Dynamics,
             AnalysisSubTab::Dynamics => AnalysisSubTab::Engine,
             AnalysisSubTab::Engine => AnalysisSubTab::Traction,
-            AnalysisSubTab::Traction => AnalysisSubTab::Overview,
+            AnalysisSubTab::Traction => AnalysisSubTab::Progress,
+            AnalysisSubTab::Progress => AnalysisSubTab::Overview,
         };
+        self.on_opened();
     }
 
     pub fn prev_tab(&mut self) {
@@ -229,14 +237,24 @@ impl AnalysisState {
             return;
         }
         self.current_tab = match self.current_tab {
-            AnalysisSubTab::Overview => AnalysisSubTab::Traction,
+            AnalysisSubTab::Overview => AnalysisSubTab::Progress,
             AnalysisSubTab::Corners => AnalysisSubTab::Overview,
             AnalysisSubTab::Braking => AnalysisSubTab::Corners,
             AnalysisSubTab::Graphs => AnalysisSubTab::Braking,
             AnalysisSubTab::Dynamics => AnalysisSubTab::Graphs,
             AnalysisSubTab::Engine => AnalysisSubTab::Dynamics,
             AnalysisSubTab::Traction => AnalysisSubTab::Engine,
+            AnalysisSubTab::Progress => AnalysisSubTab::Traction,
         };
+        self.on_opened();
+    }
+
+    /// Read the journal again on the way in: the window may have written a
+    /// page since the last look.
+    fn on_opened(&mut self) {
+        if self.current_tab == AnalysisSubTab::Progress {
+            self.progress.borrow_mut().read_again();
+        }
     }
 
     pub fn set_status(&mut self, msg: String) {
@@ -366,12 +384,27 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(app.ui_state.get_color(&theme.border)));
 
+        // **The journal needs no laps today** — it is what somebody opens this
+        // for when they are not driving. So the strip is here too, or there
+        // would be no telling that it can be reached.
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(2), Constraint::Min(0)])
+            .split(inner);
+        render_subtabs_header(f, rows[0], app);
+        let area = rows[1];
+
         let msg = "No data. Press 'L' to load or drive a lap.".tr(is_ru);
         let text = Paragraph::new(msg)
             .style(Style::default().fg(Color::DarkGray))
-            .alignment(Alignment::Center)
-            .block(block);
-        f.render_widget(text, area);
+            .alignment(Alignment::Center);
+        if app.ui_state.analysis.current_tab == AnalysisSubTab::Progress {
+            progress::render(f, area, app);
+        } else {
+            f.render_widget(text, area);
+        }
     } else {
         let main_layout = Layout::default()
             .direction(Direction::Horizontal)
@@ -435,6 +468,7 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
                 AnalysisSubTab::Dynamics => dynamics::render(f, right_layout[1], app, selected_lap),
                 AnalysisSubTab::Engine => engine::render(f, right_layout[1], app, selected_lap),
                 AnalysisSubTab::Traction => traction::render(f, right_layout[1], app, selected_lap),
+                AnalysisSubTab::Progress => progress::render(f, right_layout[1], app),
             }
         }
 
@@ -485,6 +519,7 @@ fn render_subtabs_header(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         "DYNAMICS",
         "ENGINE",
         "TRACTION",
+        ac_core::journal::words::TITLE,
     ]
     .iter()
     .map(|title| title.tr(is_ru))
@@ -498,9 +533,20 @@ fn render_subtabs_header(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         AnalysisSubTab::Dynamics => 4,
         AnalysisSubTab::Engine => 5,
         AnalysisSubTab::Traction => 6,
+        AnalysisSubTab::Progress => 7,
+    };
+
+    // A space either side of each title, and a divider between: without room
+    // for all of it the last tab fell off the edge, so the spaces go first.
+    let wide: usize = titles.iter().map(|title| title.chars().count() + 3).sum();
+    let gap = if wide > area.width as usize + 1 {
+        ""
+    } else {
+        " "
     };
 
     let tabs = Tabs::new(titles)
+        .padding(gap, gap)
         .select(selected_idx)
         .block(
             Block::default()

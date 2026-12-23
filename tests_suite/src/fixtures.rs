@@ -138,6 +138,9 @@ mod tests {
 
         let mut app = AppState::new();
         app.config.auto_save = false;
+        // These laps are made up and go in as a game's own, so without this
+        // they would be a session in the journal of whoever runs the tests.
+        app.config.keep_journal = false;
 
         // Process all 630 telemetry samples through the full application pipeline
         for sample in &fixture.samples {

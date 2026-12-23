@@ -32,6 +32,10 @@ All notable changes to this project will be documented in this file.
 - **A spotter on the team radio**: a car left, right or on both sides, clear,
   and a faster class behind. In subtitles; the recorded voice does not have
   these lines yet. It can be switched off in the settings.
+- **A driver's journal.** Each session leaves a short page on this computer:
+  lap times, and what the corners cost and why. PROGRESS, on the ANALYSIS tab,
+  says whether you are really quicker, which corners keep costing time and what
+  to work on next. Nothing in it is sent anywhere, and it can be switched off.
 
 ### Fixed
 

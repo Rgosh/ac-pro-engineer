@@ -246,7 +246,7 @@ impl SettingsState {
 
     fn get_item_count(&self) -> usize {
         match self.category {
-            SettingsCategory::System => 5,
+            SettingsCategory::System => 6,
             SettingsCategory::Display => 2,
             SettingsCategory::RaceEngineer => 11,
             SettingsCategory::Overlay => 7,
@@ -287,6 +287,7 @@ impl SettingsState {
                 4 if delta.abs() > 0.0 => {
                     config.review_banner_hidden = !config.review_banner_hidden
                 }
+                5 if delta.abs() > 0.0 => config.keep_journal = !config.keep_journal,
                 _ => {}
             },
             SettingsCategory::Display => match self.selected_index {
@@ -437,6 +438,7 @@ impl SettingsState {
                 2 => "Number of data points on charts. Higher = Longer history.".tr(is_ru),
                 3 => "Automatically save settings on exit.".tr(is_ru),
                 4 => "Show 'Leave Review' banner on startup.".tr(is_ru),
+                5 => ac_core::journal::words::SETTING_WHY.tr(is_ru),
                 _ => "",
             },
             SettingsCategory::Display => match self.selected_index {
@@ -1117,6 +1119,16 @@ fn render_system_settings(f: &mut Frame<'_>, areas: &[Rect], app: &AppState) {
             .to_string(),
             true,
         ),
+        (
+            ac_core::journal::words::SETTING.tr(is_ru).to_string(),
+            if config.keep_journal {
+                "ON".tr(is_ru)
+            } else {
+                "OFF".tr(is_ru)
+            }
+            .to_string(),
+            true,
+        ),
     ];
 
     for (i, (label, val, is_toggle)) in items.into_iter().enumerate() {
@@ -1458,6 +1470,20 @@ mod tests {
         assert!(changed, "the config changed, so the caller has to save it");
         assert!(!state.capturing, "one keypress, not a mode to escape from");
         assert_eq!(config.keys.help, "f9");
+    }
+
+    /// The journal's row is the last of SYSTEM, and it turns the journal off
+    /// and on again.
+    #[test]
+    fn the_journal_can_be_switched_off_from_the_terminal() {
+        let mut state = SettingsState::new();
+        let mut config = AppConfig::default();
+        state.selected_index = state.get_item_count() - 1;
+        state.modify_value(&mut config, 1.0);
+        assert!(!config.keep_journal);
+        state.modify_value(&mut config, -1.0);
+        assert!(config.keep_journal);
+        assert_ne!(state.get_description(&config.language), "");
     }
 
     /// Two actions on one key means one of them silently stops working, with

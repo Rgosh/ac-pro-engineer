@@ -39,6 +39,9 @@ pub mod grip;
 pub mod guide;
 pub mod i18n;
 pub mod incidents;
+/// The driver's journal: sessions that outlive the program, what the weeks of
+/// them say, and the training plan drawn from it.
+pub mod journal;
 /// Where a saved lap lives. One folder, found the same way from any
 /// working directory, because two front ends looking in `./saved_laps`
 /// are two front ends that cannot see each other's laps.
