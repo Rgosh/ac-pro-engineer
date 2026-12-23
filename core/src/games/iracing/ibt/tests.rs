@@ -1,0 +1,558 @@
+//! Recordings built here from the documented layout, by code that shares
+//! nothing with the reader: the offsets below are written out a second time
+//! on purpose.
+
+use super::*;
+use std::io::Cursor;
+
+const FLOAT: i32 = 4;
+const DOUBLE: i32 = 5;
+const INT: i32 = 2;
+const BOOL: i32 = 1;
+
+const RATE: f64 = 60.0;
+const TRACK_M: f64 = 6000.0;
+
+const SESSION: &str = "---
+WeekendInfo:
+ TrackLength: 6.00 km
+ TrackDisplayName: Somewhere
+ TrackConfigName: Long
+ TrackLatitude: 50.000000 m
+ TrackLongitude: 5.000000 m
+SessionInfo:
+ Sessions:
+ - SessionNum: 0
+   SessionType: Practice
+DriverInfo:
+ DriverCarIdx: 1
+ DriverCarRedLine: 7400.000
+ Drivers:
+ - CarIdx: 1
+   UserName: The Driver
+   CarScreenName: A GT3
+SplitTimeInfo:
+ Sectors:
+ - SectorNum: 0
+   SectorStartPct: 0.000000
+ - SectorNum: 1
+   SectorStartPct: 0.250000
+ - SectorNum: 2
+   SectorStartPct: 0.750000
+...
+";
+
+type Sample = Vec<f64>;
+
+/// The variables of the drive below, in the order its samples are in.
+const VARS: &[(&str, i32)] = &[
+    ("SessionTime", DOUBLE),
+    ("LapDistPct", FLOAT),
+    ("Speed", FLOAT),
+    ("Lap", INT),
+    ("LapCompleted", INT),
+    ("LapLastLapTime", FLOAT),
+    ("IsOnTrack", BOOL),
+    ("Throttle", FLOAT),
+    ("Brake", FLOAT),
+    ("Gear", INT),
+    ("SteeringWheelAngle", FLOAT),
+    ("SteeringWheelAngleMax", FLOAT),
+    ("LatAccel", FLOAT),
+    ("LongAccel", FLOAT),
+    ("Lat", DOUBLE),
+    ("Lon", DOUBLE),
+    ("RPM", FLOAT),
+];
+const TIME: usize = 0;
+const POSITION: usize = 1;
+const LAST_LAP: usize = 5;
+const ON_TRACK: usize = 6;
+
+fn put(bytes: &mut [u8], at: usize, value: i32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Header, disk sub-header, table, text, rows.
+fn file_of(vars: &[(&str, i32)], session: &str, samples: &[Sample]) -> Vec<u8> {
+    let size = |kind: i32| match kind {
+        BOOL => 1,
+        DOUBLE => 8,
+        _ => 4,
+    };
+    let row_length: usize = vars.iter().map(|(_, kind)| size(*kind)).sum();
+    let table = 144;
+    let text = table + vars.len() * 144;
+    let rows = text + session.len() + 1;
+    let mut file = vec![0u8; rows];
+    for (at, value) in [
+        (0, 2),
+        (4, 1),
+        (8, RATE as i32),
+        (16, session.len() as i32 + 1),
+        (20, text as i32),
+        (24, vars.len() as i32),
+        (28, table as i32),
+        (32, 1),
+        (36, row_length as i32),
+        (52, rows as i32),
+        (136, 3),
+        (140, samples.len() as i32),
+    ] {
+        put(&mut file, at, value);
+    }
+    // 2024-06-15 12:00:00 UTC, and the session clock at that moment.
+    file[112..120].copy_from_slice(&1_718_452_800i64.to_le_bytes());
+    file[120..128].copy_from_slice(&100.0f64.to_le_bytes());
+    let mut at = 0;
+    for (n, (name, kind)) in vars.iter().enumerate() {
+        let entry = table + n * 144;
+        put(&mut file, entry, *kind);
+        put(&mut file, entry + 4, at as i32);
+        put(&mut file, entry + 8, 1);
+        file[entry + 16..entry + 16 + name.len()].copy_from_slice(name.as_bytes());
+        at += size(*kind);
+    }
+    file[text..text + session.len()].copy_from_slice(session.as_bytes());
+    for sample in samples {
+        for ((_, kind), &value) in vars.iter().zip(sample) {
+            match *kind {
+                BOOL => file.push(value as u8),
+                INT => file.extend_from_slice(&(value as i32).to_le_bytes()),
+                DOUBLE => file.extend_from_slice(&value.to_le_bytes()),
+                _ => file.extend_from_slice(&(value as f32).to_le_bytes()),
+            }
+        }
+    }
+    file
+}
+
+/// Laps of the given lengths at a steady pace, half a lap before them and a
+/// third of one after. The line falls between samples, as it does.
+fn drive(laps_s: &[f64]) -> Vec<Sample> {
+    let mut ends = vec![15.0037];
+    for lap in laps_s {
+        ends.push(ends[ends.len() - 1] + lap);
+    }
+    let whole = ends[ends.len() - 1] + 10.0;
+    (0..(whole * RATE) as usize)
+        .map(|n| {
+            let t = n as f64 / RATE;
+            let done = ends.iter().filter(|&&end| end <= t).count();
+            let (start, length) = match done {
+                0 => (ends[0] - 30.0, 30.0),
+                n if n < ends.len() => (ends[n - 1], laps_s[n - 1]),
+                n => (ends[n - 1], 30.0),
+            };
+            let position = (t - start) / length;
+            // The sim says a lap's time a second after the line, and its lap
+            // counter runs one ahead until then.
+            let told = ends.iter().filter(|&&end| end + 1.0 <= t).count();
+            let last = match told {
+                0 | 1 => -1.0,
+                n => laps_s[n - 2] + 0.0004,
+            };
+            let early = i32::from(told < done);
+            let around = position * std::f64::consts::TAU;
+            vec![
+                100.0 + t,
+                position,
+                TRACK_M / length,
+                f64::from(done as i32 + 1 + early),
+                f64::from(done as i32 + early),
+                last,
+                1.0,
+                0.75,
+                0.25,
+                4.0,
+                2.0,
+                8.0,
+                9.806_65,
+                -19.613_3,
+                50.0 + 0.01 * around.sin(),
+                5.0 + 0.01 * around.cos(),
+                7000.4,
+            ]
+        })
+        .collect()
+}
+
+fn read_drive(samples: &[Sample]) -> Recording {
+    read(Cursor::new(file_of(VARS, SESSION, samples))).expect("a recording")
+}
+
+#[test]
+fn a_recording_is_its_whole_laps() {
+    let recording = read_drive(&drive(&[40.0, 38.5, 42.25]));
+    assert_eq!(
+        (recording.car.as_str(), recording.track.as_str()),
+        ("A GT3", "Somewhere")
+    );
+    assert_eq!(recording.driver, "The Driver");
+    assert_eq!(recording.track_config, "Long");
+    assert!(!recording.cut_short);
+
+    let times: Vec<i32> = recording.laps.iter().map(|lap| lap.lap_time_ms).collect();
+    assert_eq!(times, [40_000, 38_500, 42_250], "the sim's own times");
+    assert!(recording.timed_here.is_empty());
+    let numbers: Vec<i32> = recording.laps.iter().map(|lap| lap.lap_number).collect();
+    assert_eq!(numbers, [1, 2, 3], "not the counter's early step");
+    assert_eq!(
+        recording.dropped,
+        [
+            DroppedLap {
+                number: Some(0),
+                reason: Reason::StartedMidLap
+            },
+            DroppedLap {
+                number: None,
+                reason: Reason::EndedMidLap
+            },
+        ]
+    );
+}
+
+/// The same signs and units as a live lap: km/h, g, braking negative, left
+/// negative, 0 to 1 round the lap, milliseconds from the line.
+#[test]
+fn a_lap_has_the_units_of_every_other_game() {
+    let recording = read_drive(&drive(&[40.0, 40.0]));
+    let lap = &recording.laps[0];
+    assert_eq!(lap.track_length_m, 6000.0);
+    assert!(!lap.track_length_measured);
+    assert!((lap.max_speed - 540.0).abs() < 0.01, "{}", lap.max_speed);
+    assert!((lap.peak_brake_g - 2.0).abs() < 0.001);
+    assert!(lap.from_file);
+
+    let point = &lap.telemetry_trace[lap.telemetry_trace.len() / 2];
+    assert_eq!((point.gas, point.brake, point.gear), (0.75, 0.25, 4));
+    assert_eq!(point.rpms, 7000);
+    assert_eq!(point.steer, -0.25);
+    assert!((point.lat_g - 1.0).abs() < 1e-4 && (point.lon_g + 2.0).abs() < 1e-4);
+    for point in &lap.telemetry_trace {
+        let expected = point.distance * 40_000.0;
+        assert!(
+            (point.time_ms as f32 - expected).abs() < 5.0,
+            "{} ms at {}",
+            point.time_ms,
+            point.distance
+        );
+    }
+}
+
+#[test]
+fn sectors_are_the_times_between_their_lines() {
+    let recording = read_drive(&drive(&[40.0]));
+    let [first, second, third] = recording.laps[0].sectors;
+    assert!((first - 10_000).abs() <= 3 && (second - 20_000).abs() <= 3);
+    assert_eq!(first + second + third, 40_000);
+    assert!(recording.capabilities.sectors);
+
+    let four = SESSION.replace("...", " - SectorNum: 3\n   SectorStartPct: 0.9\n...");
+    let recording = read(Cursor::new(file_of(VARS, &four, &drive(&[40.0])))).expect("a recording");
+    assert_eq!(
+        recording.laps[0].sectors, [0; 3],
+        "four do not fit in three"
+    );
+    assert!(!recording.capabilities.sectors);
+}
+
+/// The disk-only latitude and longitude become a map: metres from the track's
+/// published position, east on X and south on the second axis.
+#[test]
+fn a_recording_has_the_map_the_live_game_has_not() {
+    let recording = read_drive(&drive(&[40.0]));
+    let lap = &recording.laps[0];
+    let quarter = lap
+        .telemetry_trace
+        .iter()
+        .min_by(|a, b| {
+            (a.distance - 0.25)
+                .abs()
+                .total_cmp(&(b.distance - 0.25).abs())
+        })
+        .expect("a trace");
+    // A hundredth of a degree north, on a sphere of the mean radius.
+    assert!((quarter.y + 1111.95).abs() < 1.0, "{}", quarter.y);
+    assert!(quarter.x.abs() < 15.0, "{}", quarter.x);
+    let east = 1111.95 * 50f32.to_radians().cos();
+    assert!(
+        (lap.bounds_max_x - east).abs() < 1.0,
+        "{}",
+        lap.bounds_max_x
+    );
+}
+
+#[test]
+fn a_time_the_sim_never_gave_is_measured_at_the_line() {
+    let mut samples = drive(&[40.0, 38.5]);
+    for sample in &mut samples {
+        sample[LAST_LAP] = -1.0;
+    }
+    let recording = read_drive(&samples);
+    let times: Vec<i32> = recording.laps.iter().map(|lap| lap.lap_time_ms).collect();
+    assert!((times[0] - 40_000).abs() <= 2 && (times[1] - 38_500).abs() <= 2);
+    assert_eq!(recording.timed_here, [1, 2]);
+
+    // The lap before's time, still showing, is not this lap's.
+    for sample in &mut samples {
+        sample[LAST_LAP] = 39.95;
+    }
+    assert_eq!(read_drive(&samples).timed_here, [1, 2]);
+}
+
+#[test]
+fn a_lap_that_is_not_whole_is_left_out_and_says_why() {
+    let laps = [40.0, 40.0, 40.0];
+    // Inside the second of the three.
+    let middle = (70.0 * RATE) as usize;
+    let why = |samples: &[Sample]| {
+        let recording = read_drive(samples);
+        assert_eq!(recording.laps.len(), 2, "the laps either side stay");
+        let dropped = recording.dropped[1].clone();
+        assert_eq!(dropped.number, Some(2));
+        dropped.reason
+    };
+
+    let mut out = drive(&laps);
+    out[middle][ON_TRACK] = 0.0;
+    assert_eq!(why(&out), Reason::LeftTheCar);
+
+    let mut hole = drive(&laps);
+    hole.drain(middle..middle + 60);
+    assert_eq!(why(&hole), Reason::Hole);
+
+    let mut back = drive(&laps);
+    for sample in &mut back[middle..middle + 300] {
+        sample[POSITION] = 0.1;
+    }
+    assert_eq!(why(&back), Reason::Moved);
+
+    let mut restarted = drive(&laps);
+    for sample in &mut restarted[middle..] {
+        sample[TIME] -= 50.0;
+    }
+    assert_eq!(why(&restarted), Reason::Hole);
+
+    let short = read_drive(&drive(&[40.0, 8.0, 40.0]));
+    assert_eq!(short.laps.len(), 2);
+    assert_eq!(short.dropped[1].reason, Reason::TooShort);
+}
+
+/// A variable that is not in the file is named, its capability is off, and it
+/// does not become a number on the lap where the lap can say "none".
+#[test]
+fn a_variable_that_is_not_there_is_not_measured() {
+    let recording = read_drive(&drive(&[40.0]));
+    for name in ["FuelLevel", "LFrideHeight", "dcBrakeBias"] {
+        assert!(recording.missing.contains(&name), "{name}");
+    }
+    assert!(!recording.missing.contains(&"Speed"));
+    let c = recording.capabilities;
+    assert!(!c.ride_height && !c.wind && !c.aids && !c.tyre_wear && !c.tyre_edge_temps);
+    let lap = &recording.laps[0];
+    assert_eq!((lap.avg_pressure, lap.pressure_deviation), (None, None));
+
+    // Without a session clock the rows are counted instead.
+    let untimed = |samples: Vec<Sample>| -> Vec<Sample> {
+        samples.into_iter().map(|s| s[1..].to_vec()).collect()
+    };
+    let recording = read(Cursor::new(file_of(
+        &VARS[1..],
+        SESSION,
+        &untimed(drive(&[40.0])),
+    )))
+    .expect("a recording");
+    assert_eq!(recording.laps[0].lap_time_ms, 40_000);
+
+    let renamed: Vec<_> = VARS
+        .iter()
+        .map(|&(name, kind)| match name {
+            "LapDistPct" => ("LapDistPercent", kind),
+            _ => (name, kind),
+        })
+        .collect();
+    let refused = read(Cursor::new(file_of(&renamed, SESSION, &drive(&[40.0]))));
+    assert!(matches!(refused, Err(IbtError::Missing("LapDistPct"))));
+}
+
+/// The names the report of missing variables goes by are the ones the reader
+/// asks for.
+#[test]
+fn every_wanted_variable_can_be_there() {
+    let vars: Vec<_> = WANTED.iter().map(|&name| (name, FLOAT)).collect();
+    let recording = read(Cursor::new(file_of(
+        &vars,
+        SESSION,
+        &[vec![0.0; WANTED.len()]],
+    )))
+    .expect("a recording");
+    assert!(recording.missing.is_empty(), "{:?}", recording.missing);
+    let source = concat!(include_str!("../reading.rs"), include_str!("../ibt.rs"));
+    for name in WANTED {
+        // The corners' names are put together from two halves.
+        let name = match name.get(..2) {
+            Some("LF" | "RF" | "LR" | "RR") => &name[2..],
+            _ => name,
+        };
+        assert!(
+            source.matches(&format!("\"{name}\"")).count() >= 1,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_summary_names_every_lap_in_both_languages() {
+    let recording = read_drive(&drive(&[40.0]));
+    let english = recording.summary(false);
+    assert!(english.contains("lap 2: 0:40.000"), "{english}");
+    assert!(english.contains("lap 1: left out — the recording starts in the middle of it"));
+    assert!(english.contains("Not measured: ") && english.contains("FuelLevel"));
+    let russian = recording.summary(true);
+    assert!(russian.contains(Reason::StartedMidLap.text(true)), "{russian}");
+    assert_ne!(
+        Reason::StartedMidLap.text(true),
+        Reason::StartedMidLap.text(false)
+    );
+    assert!(!russian.contains("left out") && !russian.contains("Not measured"));
+}
+
+#[test]
+fn a_lap_is_dated_when_it_was_driven() {
+    let lap = read_drive(&drive(&[40.0])).laps.remove(0);
+    let ended = chrono::DateTime::from_timestamp(1_718_452_800 + 55, 0)
+        .expect("a date")
+        .with_timezone(&chrono::Local);
+    assert_eq!(lap.save_date, ended.format("%Y-%m-%d").to_string());
+    assert_eq!(lap.timestamp, ended.format("%H:%M:%S").to_string());
+
+    let mut undated = file_of(VARS, SESSION, &drive(&[40.0]));
+    undated[112..120].copy_from_slice(&i64::MAX.to_le_bytes());
+    let lap = read(Cursor::new(undated)).expect("read").laps.remove(0);
+    assert_eq!(lap.save_date, "", "no date is not today's");
+}
+
+/// The count is written when the sim closes the file; a crash leaves zero.
+#[test]
+fn a_recording_nobody_closed_is_still_read() {
+    let samples = drive(&[40.0]);
+    let mut file = file_of(VARS, SESSION, &samples);
+    put(&mut file, 140, 0);
+    let recording = read(Cursor::new(&file)).expect("read");
+    assert_eq!(recording.laps.len(), 1);
+    assert_eq!(recording.samples, samples.len() as u64);
+    assert!(!recording.cut_short);
+
+    put(&mut file, 140, samples.len() as i32);
+    file.truncate(file.len() - 5000);
+    let recording = read(Cursor::new(&file)).expect("read");
+    assert!(recording.cut_short);
+    assert_eq!(recording.laps.len(), 1);
+}
+
+#[test]
+fn an_imported_lap_saves_and_loads() {
+    let dir = std::env::temp_dir().join(format!("acpe-ibt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let path = dir.join("drive.ibt");
+    std::fs::write(&path, file_of(VARS, SESSION, &drive(&[40.0]))).expect("write");
+    let recording = read_file(&path).expect("read");
+    let store = crate::laps::LapStore::with_dir(dir.join("laps"));
+    let saved = store.save(&recording.laps[0]).expect("save");
+    let back = store.load_path(&saved).expect("load");
+    assert_eq!(back.lap_time_ms, 40_000);
+    assert_eq!(
+        back.telemetry_trace.len(),
+        recording.laps[0].telemetry_trace.len()
+    );
+    assert!(matches!(read_file(&dir), Err(IbtError::NotARecording)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A reader that counts what it is asked for: a header may not size a read
+/// past the file it is in.
+struct Counting<'a> {
+    inner: Cursor<&'a [u8]>,
+    largest: usize,
+}
+
+impl Read for Counting<'_> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.largest = self.largest.max(into.len());
+        self.inner.read(into)
+    }
+}
+
+impl Seek for Counting<'_> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+fn read_bounded(file: &[u8]) {
+    let mut source = Counting {
+        inner: Cursor::new(file),
+        largest: 0,
+    };
+    let _ = read(&mut source);
+    assert!(
+        source.largest <= file.len().max(HEADER + disk::SIZE).max(LONGEST_ROW),
+        "asked for {} of {}",
+        source.largest,
+        file.len()
+    );
+}
+
+/// One whole lap at six samples a second, so that hundreds of these are quick.
+fn small_file() -> Vec<u8> {
+    let samples: Vec<Sample> = drive(&[12.0]).into_iter().step_by(10).collect();
+    let file = file_of(VARS, SESSION, &samples);
+    assert_eq!(read(Cursor::new(&file)).expect("whole").laps.len(), 1);
+    file
+}
+
+#[test]
+fn a_file_cut_anywhere_is_an_answer_and_not_a_panic() {
+    let file = small_file();
+    let rows = i32_at(&file, 52) as usize;
+    for length in (0..rows).chain((rows..file.len()).step_by(97)) {
+        read_bounded(&file[..length]);
+    }
+    assert!(matches!(
+        read(Cursor::new(&file[..100])),
+        Err(IbtError::NotARecording)
+    ));
+}
+
+#[test]
+fn a_corrupted_file_is_an_answer_and_not_a_panic() {
+    let file = small_file();
+    // Every number of both headers, at every value that has ever broken one.
+    for at in (0..144).step_by(4) {
+        for value in [i32::MIN, -1, 0, 1, 143, 65_536, i32::MAX] {
+            let mut broken = file.clone();
+            put(&mut broken, at, value);
+            read_bounded(&broken);
+        }
+    }
+    // Then anywhere, from a generator with a fixed start.
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..400 {
+        let mut broken = file.clone();
+        for _ in 0..40 {
+            // Half of the hits in the header, the table and the text.
+            let span = if next() % 2 == 0 { 3500 } else { broken.len() };
+            let at = (next() % span.min(broken.len()) as u64) as usize;
+            broken[at] = next() as u8;
+        }
+        read_bounded(&broken);
+    }
+}

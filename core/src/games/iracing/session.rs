@@ -13,8 +13,12 @@ use crate::games::reading::SessionKind;
 pub fn text_of(page: &[u8]) -> String {
     let at = usize::try_from(i32_at(page, header::SESSION_OFFSET)).unwrap_or_default();
     let length = usize::try_from(i32_at(page, header::SESSION_LENGTH)).unwrap_or_default();
-    page.get(at..at.saturating_add(length))
-        .unwrap_or_default()
+    decode(page.get(at..at.saturating_add(length)).unwrap_or_default())
+}
+
+/// The text's own bytes, up to its terminator.
+pub fn decode(bytes: &[u8]) -> String {
+    bytes
         .iter()
         .take_while(|&&byte| byte != 0)
         .map(|&byte| byte as char)
@@ -26,6 +30,8 @@ pub struct SessionInfo {
     pub track: String,
     pub track_config: String,
     pub track_length_m: f32,
+    /// Where the track is, in degrees, when the text says.
+    pub track_at: Option<(f64, f64)>,
     pub driver: String,
     pub car: String,
     pub car_class: String,
@@ -51,7 +57,15 @@ fn number(value: &str) -> f32 {
         .split_whitespace()
         .next()
         .and_then(|first| first.parse().ok())
+        .filter(|number: &f32| number.is_finite())
         .unwrap_or_default()
+}
+
+/// `50.437 m` as 50.437: the sim writes the wrong unit after it. In `f64`,
+/// because an `f32` of degrees is a step of metres on the ground.
+fn degrees(value: &str) -> Option<f64> {
+    let degrees: f64 = value.split_whitespace().next()?.parse().ok()?;
+    (degrees.is_finite() && degrees.abs() <= 180.0).then_some(degrees)
 }
 
 fn kind_of(session_type: &str) -> SessionKind {
@@ -72,11 +86,14 @@ impl SessionInfo {
         let mut player = None;
         let mut driver = None;
         let mut fuel_share = 1.0;
+        let (mut latitude, mut longitude) = (None, None);
         for (key, value, _) in text.lines().filter_map(split) {
             match key {
                 "TrackDisplayName" => info.track = value.to_string(),
                 "TrackConfigName" if value != "null" => info.track_config = value.to_string(),
                 "TrackLength" => info.track_length_m = number(value) * 1000.0,
+                "TrackLatitude" => latitude = degrees(value),
+                "TrackLongitude" => longitude = degrees(value),
                 "DriverCarIdx" => player = Some(value.to_string()),
                 "DriverCarRedLine" => info.redline = number(value),
                 "DriverCarFuelMaxLtr" => info.tank_litres = number(value),
@@ -97,6 +114,7 @@ impl SessionInfo {
                 _ => {}
             }
         }
+        info.track_at = latitude.zip(longitude);
         if fuel_share > 0.0 {
             info.tank_litres *= fuel_share;
         }

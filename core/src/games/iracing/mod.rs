@@ -9,11 +9,14 @@
 //! **What it does not publish decides what the engineer may say.** Tyre
 //! temperatures, wear and hot pressures are measured only when the car stops
 //! for service, so on track they are the last stop's; they are left out rather
-//! than passed off as live. There is no world position either, so no map.
+//! than passed off as live. There is no world position either, so no map —
+//! except in a recording on disk, which has one: see [`ibt`], which needs
+//! neither the game nor its anti-cheat.
 //!
 //! See `docs/plan-more-sims.md` for what to check on the first drive — first
 //! of all whether the sim and its anti-cheat run under Proton at all.
 
+pub mod ibt;
 pub mod reading;
 pub mod session;
 pub mod variables;

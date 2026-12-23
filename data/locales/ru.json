@@ -730,5 +730,20 @@
   "[I] Set up everything marked !": "[I] Настроить всё, что отмечено !",
   "rFactor 2's plugin is TheIronWolf's (GPL-3.0), not ours, and comes from its author:": "Плагин для rFactor 2 — чужой, его автор TheIronWolf (GPL-3.0); скачивается у автора:",
   "Start the game and press ENTER, in either order.": "Запустите игру и нажмите ENTER — в любом порядке.",
-  "Planned:": "В планах:"
+  "Planned:": "В планах:",
+  "Could not read the recording: {0}": "Не удалось прочитать запись: {0}",
+  "This is not an iRacing recording, or it is damaged": "Это не запись iRacing, или файл повреждён",
+  "The recording has no {0}, so it has no laps": "В записи нет {0}, поэтому кругов в ней нет",
+  "the recording starts in the middle of it": "запись начинается посреди круга",
+  "the recording ends before the line": "запись кончается до линии",
+  "the car was left during it": "во время круга вышли из машины",
+  "part of it was not recorded": "часть круга не записана",
+  "the car was moved, or went back over the line": "машину переставили, или она вернулась за линию",
+  "under ten seconds": "меньше десяти секунд",
+  "too long to be a lap": "слишком долго для круга",
+  "left out": "пропущен",
+  "Laps saved: {0}, in {1}": "Кругов сохранено: {0}, папка {1}",
+  "measured, the sim gave no time": "измерено, симулятор время не дал",
+  "Not measured: {0}": "Не измерено: {0}",
+  "The recording is not whole": "Запись неполная"
 }
