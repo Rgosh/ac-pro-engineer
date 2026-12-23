@@ -67,6 +67,13 @@ impl SharedMemoryBridge {
     /// games this build reads publish into two different prefixes, and the
     /// bridge can only be in one of them.
     pub async fn start(app_id: u32) -> Result<Self, std::io::Error> {
+        if !ac_core::overlay::bridge::needed_for(app_id) {
+            info!("[bridge] {app_id} sends its telemetry over the network; nothing to start");
+            return Ok(Self {
+                handle: None,
+                exit_tx: None,
+            });
+        }
         info!("[bridge] Starting memory bridge process in prefix {app_id}...");
         let (tx, rx) = tokio::sync::oneshot::channel();
         let pwd = match bridge_path().to_str() {

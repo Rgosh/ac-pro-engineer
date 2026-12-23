@@ -124,7 +124,7 @@ pub fn report() -> Report {
             lines.push(Line::new(Tone::Plain, "found", path.display().to_string()));
             match bridge::version_in_executable(&path) {
                 Some(version) => {
-                    let tone = if version == CURRENT_VERSION {
+                    let tone = if version == bridge::BRIDGE_VERSION {
                         Tone::Good
                     } else {
                         Tone::Warn

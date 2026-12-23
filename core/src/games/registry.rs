@@ -237,6 +237,43 @@ pub static GAMES: &[Game] = &[
                     it publishes anything.",
         },
     },
+    Game {
+        id: super::beamng::GAME_ID,
+        name: "BeamNG.drive",
+        short_name: "BeamNG",
+        support: Support::Planned {
+            needs: "A reader is drafted from the game's documentation and has not met it. It sends a \
+                    dashboard over UDP and names no car, track or lap, so this will be \
+                    instruments and not advice.",
+        },
+    },
+    Game {
+        id: super::forza_horizon::HORIZON_5,
+        name: "Forza Horizon 5",
+        short_name: "Horizon 5",
+        support: Support::Planned {
+            needs: "A reader is drafted for its Data Out packet and has not met the game. No tyre \
+                    pressure or wear is in it, and the car is only a number.",
+        },
+    },
+    Game {
+        id: super::forza_horizon::HORIZON_4,
+        name: "Forza Horizon 4",
+        short_name: "Horizon 4",
+        support: Support::Planned {
+            needs: "The same Data Out packet and the same draft as Forza Horizon 5, and it has not \
+                    met this game either.",
+        },
+    },
+    Game {
+        id: super::dirt_rally::GAME_ID,
+        name: "DiRT Rally",
+        short_name: "DiRT Rally",
+        support: Support::Planned {
+            needs: "A reader is drafted from the packet DiRT Rally 2.0 sends and has to be checked \
+                    against the first game's. It is switched on in a settings file.",
+        },
+    },
 ];
 
 /// The game this build reads unless told otherwise.

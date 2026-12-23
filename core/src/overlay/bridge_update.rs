@@ -95,8 +95,8 @@ pub fn is_worth_fetching(remote: &str, local: Option<&str>) -> bool {
     }
 }
 
-/// Whether fetching `remote` improves on `local` for an application at
-/// `app_version`.
+/// Whether fetching `remote` improves on `local` for a build that needs the
+/// bridge `wanted`.
 ///
 /// [`is_worth_fetching`] answers "is the remote newer", which is the wrong
 /// question. What matters is whether the bridge on this machine is the one
@@ -104,7 +104,7 @@ pub fn is_worth_fetching(remote: &str, local: Option<&str>) -> bool {
 /// application maps too few bytes and the panel waits forever, and "the newest
 /// published is also v0.3.4" is not a reason to leave it there — it is a reason
 /// to say that no bridge for this release has been published yet.
-pub fn should_fetch(remote: &str, local: Option<&str>, app_version: &str) -> bool {
+pub fn should_fetch(remote: &str, local: Option<&str>, wanted: &str) -> bool {
     match local {
         // Nothing here, or something built before the version marker existed.
         None => true,
@@ -112,11 +112,11 @@ pub fn should_fetch(remote: &str, local: Option<&str>, app_version: &str) -> boo
         Some(local) if local == remote => false,
         // Already the application's own bridge. Something newer existing does
         // not make this one wrong, and replacing it cannot help.
-        Some(local) if local == app_version => false,
+        Some(local) if local == wanted => false,
         // Worth it when it is the application's own version, and otherwise
         // only when it is actually newer than what is here.
         Some(local) => {
-            remote == app_version || compare_versions(remote, local) == std::cmp::Ordering::Greater
+            remote == wanted || compare_versions(remote, local) == std::cmp::Ordering::Greater
         }
     }
 }
@@ -223,7 +223,13 @@ pub fn latest_published() -> Result<RemoteBridge, String> {
         .ok_or_else(|| format!("no release of {GITHUB_OWNER}/{GITHUB_REPO} publishes {BRIDGE_EXE}"))
 }
 
-/// The bridge to fetch for an application at `app_version`.
+/// The bridge to fetch, where `wanted` is the one this build was made with.
+///
+/// **`wanted` is [`BRIDGE_VERSION`](super::bridge::BRIDGE_VERSION), never the
+/// application's own version.** The two are numbered apart since the bridge
+/// became its own project, and application 0.6.0 asking for "0.6.0" was handed
+/// the bridge of that number, which is older than the 0.7.0 it needs — and was
+/// then offered it again for ever.
 ///
 /// **The release's own bridge first**, and only then the newest one there is.
 /// The two are not usually the same thing: the bridge is not republished with
@@ -235,12 +241,9 @@ pub fn latest_published() -> Result<RemoteBridge, String> {
 /// A bridge from the same release as the application is the one guaranteed to
 /// map the frame this build writes. Anything else is a guess that happens to
 /// be right most of the time.
-pub fn best_for(app_version: &str) -> Result<RemoteBridge, String> {
+pub fn best_for(wanted: &str) -> Result<RemoteBridge, String> {
     let published = published_bridges()?;
-    if let Some(exact) = published
-        .iter()
-        .find(|bridge| bridge.version == app_version)
-    {
+    if let Some(exact) = published.iter().find(|bridge| bridge.version == wanted) {
         return Ok(exact.clone());
     }
     published
@@ -565,6 +568,24 @@ mod tests {
         // Neither matches the application, so fall back to newer-is-better.
         assert!(should_fetch("0.3.4", Some("0.3.3"), "0.3.5"));
         assert!(!should_fetch("0.3.2", Some("0.3.3"), "0.3.5"));
+    }
+
+    /// 0.6.0 of the application needs 0.7.0 of the bridge, and a bridge 0.6.0
+    /// is published too. It must be replaced, not taken for a match.
+    #[test]
+    fn a_bridge_numbered_like_the_application_is_not_its_bridge() {
+        assert!(should_fetch("0.7.0", Some("0.6.0"), "0.7.0"));
+        assert!(!should_fetch("0.7.0", Some("0.7.0"), "0.7.0"));
+        // Fetching is asked for by the bridge's number everywhere.
+        for source in [
+            include_str!("../readiness.rs"),
+            include_str!("bridge.rs"),
+            include_str!("../../../tui/src/lib.rs"),
+        ] {
+            assert!(!source.contains("best_for(crate::updater"));
+            assert!(!source.contains("wanted = ac_core::updater::CURRENT_VERSION"));
+            assert!(!source.contains("candidate_executables(), crate::updater"));
+        }
     }
 
     #[test]

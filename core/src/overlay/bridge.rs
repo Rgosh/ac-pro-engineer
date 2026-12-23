@@ -77,6 +77,15 @@ pub fn pages() -> Vec<wineshm::Page> {
     pages
 }
 
+/// Whether this game's telemetry has to be carried out of its prefix at all.
+///
+/// Not for one that sends UDP: a game under Proton shares this machine's
+/// network. Starting a bridge for it would hold Assetto Corsa's pages in
+/// another game's prefix.
+pub fn needed_for(app_id: u32) -> bool {
+    cfg!(not(target_os = "windows")) && !crate::games::drafts::by_network(app_id)
+}
+
 /// The blocks to serve for the game with this Steam appid.
 ///
 /// Assetto Corsa's list for Assetto Corsa and Competizione — they publish
@@ -101,6 +110,10 @@ pub fn pages_for(app_id: u32) -> Vec<wineshm::Page> {
             })
             .collect();
     }
+    // A game that sends to a port has no page for a bridge to hold.
+    if crate::games::drafts::by_network(app_id) {
+        return Vec::new();
+    }
     // The games whose readers are drafts: their own pages, and nothing else.
     let drafted = crate::games::drafts::pages_of(app_id);
     if !drafted.is_empty() {
@@ -118,7 +131,9 @@ pub fn pages_for(app_id: u32) -> Vec<wineshm::Page> {
 /// Whether this game shares Assetto Corsa's pages, rather than having its own.
 #[cfg(unix)]
 fn on_the_kunos_pages(app_id: u32) -> bool {
-    app_id != crate::games::rfactor2::APP_ID && crate::games::drafts::pages_of(app_id).is_empty()
+    app_id != crate::games::rfactor2::APP_ID
+        && crate::games::drafts::pages_of(app_id).is_empty()
+        && !crate::games::drafts::by_network(app_id)
 }
 
 /// The block that moves while the game for this appid is running.
@@ -712,6 +727,9 @@ pub fn status(_expected_version: &str) -> BridgeStatus {
 /// section, at the plugin's size.
 #[cfg(not(target_os = "windows"))]
 pub fn status_for(app_id: u32, expected_version: &str) -> BridgeStatus {
+    if !needed_for(app_id) {
+        return BridgeStatus::NotRequired;
+    }
     let pages = pages_for(app_id);
     if pages.iter().any(|page| page.name == OVERLAY_MMF_NAME) {
         return status(expected_version);
@@ -888,7 +906,7 @@ fn cross_build_candidates(exe: &Path) -> Vec<PathBuf> {
 /// for a user with an old bridge next to the application and a current one
 /// somewhere else, which is the same situation with different directories.
 pub fn installed_executable() -> Option<PathBuf> {
-    choose_executable(&candidate_executables(), crate::updater::CURRENT_VERSION)
+    choose_executable(&candidate_executables(), BRIDGE_VERSION)
 }
 
 /// What the bridge used to be called.
@@ -924,6 +942,34 @@ fn choose_executable(candidates: &[PathBuf], wanted: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A game that sends UDP has nothing a bridge could carry, and one started
+    /// for it anyway would hold Assetto Corsa's pages in the wrong prefix.
+    #[cfg(unix)]
+    #[test]
+    fn a_game_that_sends_needs_no_bridge() {
+        for app_id in [
+            crate::games::beamng::APP_ID,
+            crate::games::forza_horizon::APP_ID_4,
+            crate::games::forza_horizon::APP_ID_5,
+            crate::games::dirt_rally::APP_ID,
+        ] {
+            assert!(!super::needed_for(app_id));
+            assert!(super::pages_for(app_id).is_empty());
+            assert!(!super::on_the_kunos_pages(app_id));
+            assert!(matches!(
+                super::status_for(app_id, super::BRIDGE_VERSION),
+                super::BridgeStatus::NotRequired
+            ));
+        }
+        for app_id in [
+            crate::games::rfactor2::APP_ID,
+            crate::games::iracing::APP_ID,
+            244_210,
+        ] {
+            assert!(super::needed_for(app_id));
+        }
+    }
 
     /// **The page this program writes is why the bridge has to stay.**
     ///
@@ -1547,8 +1593,8 @@ mod tests {
 
         assert_eq!(
             version_in_executable(&built).as_deref(),
-            Some(env!("CARGO_PKG_VERSION")),
-            "{} does not announce this build's version. `None` means the linker \
+            Some(BRIDGE_VERSION),
+            "{} does not announce the version this build needs. `None` means the linker \
              dropped the marker despite `#[used]`, and the application can no \
              longer tell how old a bridge on disk is",
             built.display()

@@ -7,6 +7,9 @@ use std::sync::atomic::AtomicBool;
 
 pub static SHOW_REVIEW_BANNER: AtomicBool = AtomicBool::new(true);
 
+/// How many planned games the READY TO DRIVE card names on its one line.
+const PLANNED_SHOWN: usize = 4;
+
 /// The launcher's rows, in the order they are drawn.
 ///
 /// Named because they were numbers, in six places across two files: the menu
@@ -915,10 +918,18 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
         lines.push(Line::from(spans));
     }
     if !planned.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!("{} {}", "Planned:".tr_lang(lang), planned.join(", ")),
-            dim,
-        )));
+        // As many as the line holds, and how many it does not: the list grows
+        // with every draft and the card does not.
+        let shown = planned.len().min(PLANNED_SHOWN);
+        let mut said = format!(
+            "{} {}",
+            "Planned:".tr_lang(lang),
+            planned[..shown].join(", ")
+        );
+        if planned.len() > shown {
+            said.push_str(&format!(" +{}", planned.len() - shown));
+        }
+        lines.push(Line::from(Span::styled(said, dim)));
     }
     if held.fixing {
         lines.push(Line::from(Span::styled(
@@ -1533,7 +1544,11 @@ mod tests {
         let mut wanted = vec![
             format!("{} READY", playable[0].name),
             format!("{} NOT INSTALLED", playable[1].name),
-            format!("Planned: {}", planned.join(", ")),
+            format!(
+                "Planned: {} +{}",
+                planned[..PLANNED_SHOWN].join(", "),
+                planned.len() - PLANNED_SHOWN
+            ),
             "[I] Set up everything marked !".to_string(),
         ];
         if let Some(rf2) = GAMES

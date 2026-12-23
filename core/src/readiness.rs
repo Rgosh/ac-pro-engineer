@@ -277,10 +277,11 @@ pub fn fix_all() -> Vec<Done> {
     if now.machine.iter().any(|c| c.state == State::Fixable) {
         use crate::overlay::bridge_update;
         let destination = bridge_destination();
-        let outcome = bridge_update::best_for(crate::updater::CURRENT_VERSION).and_then(|remote| {
-            bridge_update::download_to(&remote, &destination)
-                .map(|at| format!("wineshm {} written to {}", remote.version, at.display()))
-        });
+        let outcome =
+            bridge_update::best_for(crate::overlay::bridge::BRIDGE_VERSION).and_then(|remote| {
+                bridge_update::download_to(&remote, &destination)
+                    .map(|at| format!("wineshm {} written to {}", remote.version, at.display()))
+            });
         done.push(Done {
             what: "Linux bridge".to_string(),
             outcome,

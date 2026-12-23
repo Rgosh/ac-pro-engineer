@@ -931,7 +931,7 @@ impl AppState {
         }
 
         let offer = self.bridge_offer.clone();
-        let wanted = ac_core::updater::CURRENT_VERSION;
+        let wanted = bridge::BRIDGE_VERSION;
         thread::spawn(move || {
             // This release's own bridge if it is published, and only otherwise
             // the newest. Asking for "the newest" offered a v0.3.4 bridge to a
@@ -1049,7 +1049,7 @@ impl AppState {
         // The bridge published with *this* release, not merely the newest one
         // there is. The two are usually different, because the bridge is not
         // republished every time.
-        let wanted = ac_core::updater::CURRENT_VERSION;
+        let wanted = bridge::BRIDGE_VERSION;
         let remote = match bridge_update::best_for(wanted) {
             Ok(remote) => remote,
             Err(error) => {
@@ -1079,7 +1079,7 @@ impl AppState {
             // second case the panel does not work, so the message read as the
             // application refusing to help.
             self.bridge_fetch_status = if here == wanted {
-                format!("the bridge here is v{here}, the same release as this application")
+                format!("the bridge here is v{here}, the one this application needs")
             } else {
                 format!(
                     "the bridge here is v{here} and the newest published is v{} —                      no bridge for v{wanted} has been published yet, so build one:                      cargo build --release --target x86_64-pc-windows-gnu in the wineshm checkout",
