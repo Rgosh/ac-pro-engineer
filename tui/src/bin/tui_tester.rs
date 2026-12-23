@@ -35,6 +35,15 @@ fn capture(
 
 fn create_populated_app_state() -> AppState {
     let mut app = AppState::new();
+    // A race of an hour in this picture, and never the one the author typed.
+    app.race_file = None;
+    app.race_typed = ac_core::race_plan::Typed {
+        race_minutes: Some(60.0),
+        tank_l: Some(70.0),
+        pit_loss_s: Some(24.0),
+        follow: Some(ac_core::race_plan::Kind::Fastest),
+        ..Default::default()
+    };
     app.config.language = Language::English;
     app.is_connected = true;
     app.is_game_running = true;
@@ -355,6 +364,17 @@ fn create_populated_app_state() -> AppState {
     app
 }
 
+/// The plan, for a picture: the laps carry names a person can read and the
+/// reading the game's own, which is the demo's case.
+fn plan_the_race(app: &mut AppState) {
+    if let Some(reading) = &mut app.reading {
+        reading.session.kind = ac_core::games::SessionKind::Race;
+    }
+    app.is_demo_mode = true;
+    app.plan_the_race();
+    app.is_demo_mode = false;
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Rendering every screen to PNG...");
 
@@ -389,6 +409,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Main Running Stage (Live Populated Telemetry)
     app.stage = AppStage::Running;
+    plan_the_race(&mut app);
 
     let targets = [
         (AppTab::Dashboard, "Dashboard"),
@@ -539,6 +560,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     terminal.draw(|f| renderer.render(f, &app))?;
     capture(&terminal, width, height, screenshot_dir, "Dashboard_ACC")?;
     app.active_tab = AppTab::Strategy;
+    plan_the_race(&mut app);
     terminal.draw(|f| renderer.render(f, &app))?;
     capture(&terminal, width, height, screenshot_dir, "Strategy_ACC")?;
     // The screen the missing measurements show up on most, and the one that

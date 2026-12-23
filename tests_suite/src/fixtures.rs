@@ -137,6 +137,8 @@ mod tests {
         assert_eq!(fixture.samples.len(), 630);
 
         let mut app = AppState::new();
+        // The driver's own race is not a fixture.
+        app.race_file = None;
         app.config.auto_save = false;
 
         // Process all 630 telemetry samples through the full application pipeline
