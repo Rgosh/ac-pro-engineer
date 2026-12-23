@@ -45,6 +45,7 @@ use crate::overlay::frame::{
     DEBRIEF_LAPS, DEBRIEF_LINES, DebriefLap, OverlayFrame, flags, severity,
 };
 use std::net::{SocketAddr, UdpSocket};
+use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
 /// The largest datagram worth reading.
@@ -53,6 +54,45 @@ use tracing::{debug, warn};
 /// lines each — is a few kilobytes; this is the ceiling a UDP datagram can be
 /// anyway, so anything larger is not ours.
 const MAX_DATAGRAM: usize = 65_535;
+
+/// How long a sender may be silent before its count is forgotten.
+///
+/// A frame held up on the way is late by milliseconds; three seconds of nothing
+/// is somebody who stopped.
+const FORGET_AFTER: Duration = Duration::from_secs(3);
+
+/// How far back a number may go and still be a late frame.
+///
+/// Ten seconds of ticks. Anything further was not overtaken on the way: it is
+/// a sender that began counting again.
+const LATE_BY_AT_MOST: u32 = 600;
+
+/// Which frames are late, and which are from somebody starting over.
+///
+/// **A number below the last is not enough to throw a frame away.** Compared
+/// on its own, one stray datagram with a large number — or a driver who closed
+/// the program and opened it again — left a reader refusing everything that
+/// followed for as long as it ran.
+#[derive(Default)]
+pub(super) struct Order {
+    last: Option<(SocketAddr, u32, Instant)>,
+}
+
+impl Order {
+    /// Whether to draw this one. Remembers it when the answer is yes.
+    pub(super) fn accept(&mut self, from: SocketAddr, sequence: u32, now: Instant) -> bool {
+        let late = self.last.is_some_and(|(sender, last, at)| {
+            sender == from
+                && now.duration_since(at) < FORGET_AFTER
+                && sequence < last
+                && last - sequence <= LATE_BY_AT_MOST
+        });
+        if !late {
+            self.last = Some((from, sequence, now));
+        }
+        !late
+    }
+}
 
 /// Why a datagram was thrown away.
 ///
@@ -87,9 +127,8 @@ pub struct FrameReceiver {
     buffer: Vec<u8>,
     /// Who sent the last frame we accepted, and the name they travel under.
     last_sender: Option<(SocketAddr, String)>,
-    /// Sequence of the last frame accepted, so datagrams that overtook each
-    /// other are dropped rather than drawn.
-    last_sequence: Option<u32>,
+    /// So datagrams that overtook each other are dropped rather than drawn.
+    order: Order,
     rejections: u64,
     warned_about_schema: bool,
 }
@@ -106,7 +145,7 @@ impl FrameReceiver {
             socket,
             buffer: vec![0; MAX_DATAGRAM],
             last_sender: None,
-            last_sequence: None,
+            order: Order::default(),
             rejections: 0,
             warned_about_schema: false,
         })
@@ -159,13 +198,9 @@ impl FrameReceiver {
                     // A datagram that overtook a newer one is stale. UDP does
                     // not promise order, and drawing an older frame after a
                     // newer one makes the lap counter go backwards.
-                    let stale = self
-                        .last_sequence
-                        .is_some_and(|last| message.sequence < last);
-                    if stale {
+                    if !self.order.accept(from, message.sequence, Instant::now()) {
                         continue;
                     }
-                    self.last_sequence = Some(message.sequence);
                     self.last_sender = Some((from, message.driver.clone()));
                     newest = Some(Box::new(to_frame(&message)));
                 }
@@ -520,6 +555,12 @@ mod tests {
     #[test]
     fn a_datagram_that_overtook_a_newer_one_is_dropped() {
         let (mut receiver, address) = receiver();
+        // One socket for both: a sender is an address *and* a port, and the
+        // same count from another one is somebody else's.
+        let sender = UdpSocket::bind("127.0.0.1:0").expect("bind an ephemeral socket");
+        let send = |to: SocketAddr, bytes: &[u8]| {
+            sender.send_to(bytes, to).expect("loopback always accepts");
+        };
         let mut newer = sent_frame();
         newer.sequence = 900;
         send(
@@ -542,6 +583,48 @@ mod tests {
             matches!(receiver.poll(), Received::Idle),
             "an older frame is not a frame"
         );
+    }
+
+    /// **A driver who restarts their program is still the driver.** One frame
+    /// numbered higher than what followed used to silence the feed for good.
+    #[test]
+    fn a_sender_that_starts_counting_again_is_heard() {
+        let (mut receiver, address) = receiver();
+        for sequence in [90_000u32, 1, 2] {
+            let mut frame = sent_frame();
+            frame.sequence = sequence;
+            // A new socket each time, which is what a restart looks like.
+            send(
+                address,
+                &serde_json::to_vec(&message(&frame, "assetto_corsa", "Rgosh"))
+                    .expect("the message serialises"),
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let Received::Frame(heard) = receiver.poll() else {
+                unreachable!("frame {sequence} was refused")
+            };
+            assert_eq!(heard.sequence, sequence);
+        }
+    }
+
+    /// The three ways a smaller number is not a late one, and the one way it is.
+    #[test]
+    fn a_smaller_number_is_late_only_just_behind_the_last() {
+        let one: SocketAddr = "10.0.0.1:5000".parse().expect("an address");
+        let other: SocketAddr = "10.0.0.1:5001".parse().expect("an address");
+        let start = Instant::now();
+        let after = |sequence, from, later| {
+            let mut order = Order::default();
+            assert!(order.accept(one, 1_000, start));
+            order.accept(from, sequence, start + later)
+        };
+
+        let soon = Duration::from_millis(20);
+        assert!(!after(999, one, soon), "overtaken on the way");
+        assert!(after(1_000, one, soon), "the same number is not behind");
+        assert!(after(999, other, soon), "somebody else's count");
+        assert!(after(999, one, Duration::from_secs(4)), "after a silence");
+        assert!(after(1, one, soon), "far too far back to be late");
     }
 
     #[test]

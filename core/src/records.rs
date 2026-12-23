@@ -200,6 +200,15 @@ impl RecordManager {
                     self.db_path.display(),
                     e
                 );
+                // **Moved aside, because the next lap writes this file.** It
+                // was left where it was and the first lap driven replaced
+                // every personal best in it with one; a file one brace short
+                // is a file somebody can still mend.
+                let backup_path = self.db_path.with_extension("json.bak");
+                match fs::rename(&self.db_path, &backup_path) {
+                    Ok(()) => tracing::info!("Unreadable records kept as {:?}", backup_path),
+                    Err(e) => warn!("Failed to back up the records: {}", e),
+                }
             }
         }
     }
@@ -483,6 +492,36 @@ mod tests {
         let read = RecordManager::load_from_path(&m.db_path).expect("read");
         assert_eq!(read.len(), 1);
         assert!(read.values().all(|r| r.track_name == "spa"));
+    }
+
+    /// **A file that will not read is kept, not written over.** The first lap
+    /// after a corrupt load used to replace every personal best in it.
+    #[test]
+    fn records_that_will_not_load_are_kept_beside_the_new_ones() {
+        let m = manager("records_corrupt");
+        let backup = m.db_path.with_extension("json.bak");
+        let dir = m.db_path.parent().expect("a folder").to_path_buf();
+
+        let half = "[{\"car_id\": \"ks_ferrari_sf70h\", \"time_";
+        std::fs::write(&m.db_path, half).expect("write");
+        let mut loaded = RecordManager::with_data_dir(dir.clone());
+        loaded.update_if_faster(record(93_500));
+        assert_eq!(std::fs::read_to_string(&backup).expect("kept"), half);
+        assert_eq!(
+            RecordManager::load_from_path(&loaded.db_path)
+                .expect("the new file reads")
+                .len(),
+            1
+        );
+
+        // Too large to read is the same answer.
+        let huge = " ".repeat(10 * 1024 * 1024 + 1);
+        std::fs::write(&m.db_path, &huge).expect("write");
+        RecordManager::with_data_dir(dir);
+        assert_eq!(
+            std::fs::metadata(&backup).expect("kept").len(),
+            huge.len() as u64
+        );
     }
 
     #[test]

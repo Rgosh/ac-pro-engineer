@@ -334,7 +334,7 @@ pub struct Client {
     name: String,
     asked_at: Option<Instant>,
     standing: Standing,
-    last_sequence: Option<u32>,
+    order: super::receiver::Order,
     last_heard: Option<Instant>,
     buffer: Vec<u8>,
 }
@@ -362,7 +362,7 @@ impl Client {
             name: name.to_string(),
             asked_at: None,
             standing: Standing::Asking,
-            last_sequence: None,
+            order: super::receiver::Order::default(),
             last_heard: None,
             buffer: vec![0; 65_535],
         })
@@ -418,13 +418,9 @@ impl Client {
                 continue;
             }
             if let Ok(message) = super::receiver::decode(datagram) {
-                if self
-                    .last_sequence
-                    .is_some_and(|last| message.sequence < last)
-                {
+                if !self.order.accept(from, message.sequence, now) {
                     continue;
                 }
-                self.last_sequence = Some(message.sequence);
                 self.last_heard = Some(now);
                 newest = Some(message);
             }

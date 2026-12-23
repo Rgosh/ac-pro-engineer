@@ -82,7 +82,25 @@ const MAX_DATAGRAM: usize = 64 * 1024;
 /// useful thing instead: *that is an older copy*.
 #[derive(Deserialize)]
 struct Header {
+    #[serde(default)]
     what: String,
+    /// What [`udp`](super::udp) starts its messages with instead.
+    #[serde(default)]
+    magic: String,
+}
+
+impl Header {
+    /// Whether this is something else this program sends.
+    ///
+    /// **Expected, and so not trouble.** A driver sharing a session sends the
+    /// summary to the same address, for a panel or a relay that has only the
+    /// one port — so a healthy watcher was told ten times a second that
+    /// something had arrived which was not a session.
+    fn is_ours_and_not_a_session(&self) -> bool {
+        self.magic == super::udp::MAGIC
+            || self.what == super::discovery::WHAT
+            || self.what == super::discovery::WHAT_WAS
+    }
 }
 
 /// One tick, addressed and numbered.
@@ -323,6 +341,7 @@ impl Listener {
                 // different answer from a stranger's datagram, and only one of
                 // the two is worth doing something about.
                 self.trouble = match serde_json::from_slice::<Header>(datagram) {
+                    Ok(header) if header.is_ours_and_not_a_session() => continue,
                     Ok(header) if header.what == WHAT_WAS => {
                         Some("that copy is older than v0.4.5 — both sides need updating")
                     }
@@ -646,6 +665,38 @@ mod tests {
                 .expect("blank is blank")
                 .is_none()
         );
+    }
+
+    /// **The summary feed is not a stranger.** It goes to the address the
+    /// session goes to, from the same program, and is no reason to tell a
+    /// watcher something is wrong.
+    #[test]
+    fn our_own_summary_on_the_same_port_is_not_trouble() {
+        use super::super::Sink;
+        let mut listener = Listener::open("127.0.0.1:0", 3.0)
+            .expect("an ephemeral port")
+            .expect("a link");
+        let to = listener.listening_on().to_string();
+        let address: SocketAddr = to.parse().expect("the address it bound");
+        let mut sender = Sender::open(&to, "Kimi", 0.0).expect("a sender");
+        let mut summary = super::super::udp::UdpSink::new(address, "assetto_corsa", "Kimi", 0.0)
+            .expect("a summary sink");
+
+        sender.send(&Reading::default());
+        summary
+            .publish(&crate::overlay::frame::OverlayFrame::empty())
+            .expect("loopback always accepts");
+        // And an announcement, which has a port of its own but the same
+        // network to go astray on.
+        let astray = format!("{{\"what\":\"{}\"}}", super::super::discovery::WHAT);
+        UdpSocket::bind("127.0.0.1:0")
+            .expect("a socket")
+            .send_to(astray.as_bytes(), address)
+            .expect("loopback always accepts");
+        std::thread::sleep(Duration::from_millis(50));
+
+        assert_eq!(listener.poll().len(), 1);
+        assert_eq!(listener.link().trouble, None);
     }
 
     /// A datagram from something else on the port is thrown away with a reason

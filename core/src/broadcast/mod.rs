@@ -49,7 +49,7 @@ pub mod subscribe;
 pub mod udp;
 
 use crate::overlay::frame::OverlayFrame;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
 
 /// Somewhere a frame can go.
@@ -89,12 +89,40 @@ struct Entry {
     failures: u32,
 }
 
+/// Where a run of this program starts counting its frames.
+///
+/// **From the clock and not from one.** A reader is told to drop a message
+/// numbered below the last, and one that outlives a restart of this program
+/// would drop everything until the new count overtook the old. Two hundred and
+/// fifty-six a second is faster than any tick, so a later start is always a
+/// larger number — but for the once in six months that a `u32` comes round.
+fn first_sequence() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| (since.as_secs() * 256) as u32)
+}
+
 /// The producer side: hand it a frame, forget about it.
-#[derive(Default)]
 pub struct Broadcaster {
     entries: Vec<Entry>,
+    /// The number the last frame went out under.
+    ///
+    /// Here rather than with whoever fills the frame in: the panel's mapping
+    /// keeps a count of its own and every caller left this at zero, so nothing
+    /// on the network could tell a late frame from a new one.
+    sequence: u32,
     /// Programs that asked for the feed themselves — see [`subscribe`].
     subscriptions: Option<subscribe::Subscriptions>,
+}
+
+impl Default for Broadcaster {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            sequence: first_sequence(),
+            subscriptions: None,
+        }
+    }
 }
 
 impl Broadcaster {
@@ -209,6 +237,13 @@ impl Broadcaster {
             }
         }
 
+        if self.entries.is_empty() {
+            return;
+        }
+        self.sequence = self.sequence.wrapping_add(1);
+        let mut frame = *frame;
+        frame.sequence = self.sequence;
+
         self.entries.retain_mut(|entry| {
             let interval = entry.sink.min_interval();
             if let Some(last) = entry.last_sent
@@ -217,7 +252,7 @@ impl Broadcaster {
                 return true;
             }
 
-            match entry.sink.publish(frame) {
+            match entry.sink.publish(&frame) {
                 Ok(()) => {
                     entry.last_sent = Some(now);
                     entry.failures = 0;
@@ -286,6 +321,32 @@ mod tests {
             fail,
             interval,
         })
+    }
+
+    /// **Every frame that leaves is numbered**, or a reader dropping what
+    /// arrives late has nothing to go by. All of them went out as zero.
+    #[test]
+    fn every_frame_is_numbered_above_the_last() {
+        struct Numbers(Arc<std::sync::Mutex<Vec<u32>>>);
+        impl Sink for Numbers {
+            fn name(&self) -> &str {
+                "numbers"
+            }
+            fn publish(&mut self, frame: &OverlayFrame) -> std::io::Result<()> {
+                self.0.lock().expect("one thread").push(frame.sequence);
+                Ok(())
+            }
+        }
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut broadcaster = Broadcaster::new();
+        // Away from where the count comes round, whatever the date is.
+        broadcaster.sequence = 41;
+        broadcaster.add(Box::new(Numbers(seen.clone())));
+        for _ in 0..3 {
+            broadcaster.publish(&OverlayFrame::empty());
+        }
+        assert_eq!(*seen.lock().expect("one thread"), [42, 43, 44]);
     }
 
     /// The whole point: one sink failing must not cost another its frames.

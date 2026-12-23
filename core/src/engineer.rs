@@ -144,6 +144,23 @@ pub enum WizardProblem {
 /// track a changing pace, long enough that one cautious lap does not skew it.
 const FUEL_HISTORY_LAPS: usize = 3;
 
+/// How far a tyre's percentage may rise before it is another tyre.
+///
+/// Half a percent: more than a float wobbles by, and less than a set loses in
+/// the shortest stint anybody stops after.
+const NEW_TYRE_RISE: f32 = 0.5;
+
+/// Whether the car is at the start line as this lap begins, for a lap this
+/// program did not see the start of.
+///
+/// Both halves: a grid slot is a few metres *behind* the line, and a car
+/// passing the line at the end of a lap has a full lap on its clock. A game
+/// that publishes neither leaves two zeros, which is the start of a lap.
+fn at_the_line(session: &Session) -> bool {
+    session.current_lap_ms < 2_000
+        && (session.track_position < 0.05 || session.track_position > 0.95)
+}
+
 pub struct Engineer {
     config: AppConfig,
     /// Whether the driving is drifting — see [`crate::drift::Style`]. While
@@ -215,6 +232,11 @@ pub struct EngineerStats {
     pub recent_fuel_per_lap: Vec<f32>,
     /// Fuel level at the start of the current lap, to measure against.
     pub fuel_at_lap_start: f32,
+    /// Whether `fuel_at_lap_start` was taken at the line.
+    ///
+    /// A program started halfway round Spa measured half a lap's fuel, called
+    /// it a lap, and promised twice the laps the tank had in it.
+    pub fuel_from_the_line: bool,
     pub current_delta: f32,
     pub predicted_lap_time: f32,
     pub low_speed_rake: f32,
@@ -238,6 +260,12 @@ pub struct EngineerStats {
     /// the average is one corner's worth of noise and nothing is published.
     pub camber_frames: u32,
     pub base_tyre_wear: [f32; 4],
+    /// The least tread seen on this set, per corner. Tread does not grow back,
+    /// so a corner reading above this is a new tyre.
+    pub lowest_tyre_wear: [f32; 4],
+    /// Whether `base_tyre_wear` was taken at the line, for the same reason as
+    /// `fuel_from_the_line`.
+    pub wear_from_the_line: bool,
     pub stint_laps: i32,
     pub last_lap_count: i32,
     pub tyre_laps_remaining: [f32; 4],
@@ -285,6 +313,7 @@ impl EngineerStats {
             fuel_consumption_rate: 0.0,
             recent_fuel_per_lap: Vec::new(),
             fuel_at_lap_start: 0.0,
+            fuel_from_the_line: false,
             current_delta: 0.0,
             predicted_lap_time: 0.0,
             low_speed_rake: 0.0,
@@ -292,6 +321,8 @@ impl EngineerStats {
             camber_spread: [0.0; 4],
             camber_frames: 0,
             base_tyre_wear: [100.0; 4],
+            lowest_tyre_wear: [100.0; 4],
+            wear_from_the_line: false,
             stint_laps: 0,
             last_lap_count: -1,
             // Negative means "not measured yet", and it has to be a value
@@ -725,9 +756,15 @@ impl Engineer {
             ));
         }
 
-        for i in 0..4 {
-            if car.suspension_travel[i] < 0.005 {
-                self.stats.bottoming_frames[i] += ticks_norm;
+        // **Exactly zero on all four is a game that publishes no travel**, not
+        // a car on its bump stops: BeamNG sends none, and its drivers were told
+        // "Chassis bottoming out!" a second into every session. One corner at
+        // zero still counts.
+        if car.suspension_travel.iter().any(|travel| *travel != 0.0) {
+            for i in 0..4 {
+                if car.suspension_travel[i] < 0.005 {
+                    self.stats.bottoming_frames[i] += ticks_norm;
+                }
             }
         }
 
@@ -775,13 +812,51 @@ impl Engineer {
             }
         }
 
+        // The same distinction for the tyres, which `analyze_tyre_wear` already
+        // makes: no tread left on any corner is nothing reported this instant.
+        let wear_is_published = car.tyre_wear.iter().any(|wear| *wear > 0.0);
+        if self.capabilities.tyre_wear && wear_is_published {
+            // **A stop does not end the stint by itself, a new set does.** The
+            // base was only taken again at lap zero or at a standstill on the
+            // line, so after a mid-race change the wear used came out negative
+            // and the panel kept the old set's laps for the rest of the race.
+            let changed =
+                (0..4).any(|i| car.tyre_wear[i] > self.stats.lowest_tyre_wear[i] + NEW_TYRE_RISE);
+            if changed {
+                self.start_tyre_stint(car.tyre_wear);
+                self.stats.tyre_laps_remaining = [-1.0; 4];
+                self.stats.wear_from_the_line = false;
+            }
+            for i in 0..4 {
+                self.stats.lowest_tyre_wear[i] =
+                    self.stats.lowest_tyre_wear[i].min(car.tyre_wear[i]);
+            }
+        }
+
         let current_laps = session.completed_laps;
         if current_laps != self.stats.last_lap_count {
-            self.record_fuel_for_completed_lap(car.fuel_litres);
-            if self.stats.last_lap_count == -1 || current_laps == 0 || car.speed_kmh < 10.0 {
-                self.stats.base_tyre_wear = car.tyre_wear;
-                self.stats.stint_laps = 0;
-            } else if self.capabilities.tyre_wear {
+            // One more than the last count is a lap that ended here. Anything
+            // else — the first reading, a restart, laps this did not see — is
+            // a lap already under way.
+            let first_reading = self.stats.last_lap_count == -1;
+            let crossed_the_line = !first_reading && current_laps == self.stats.last_lap_count + 1;
+            if crossed_the_line && self.stats.fuel_from_the_line {
+                self.record_fuel_for_completed_lap(car.fuel_litres);
+            } else {
+                self.stats.recent_fuel_per_lap.clear();
+                self.stats.fuel_at_lap_start = car.fuel_litres;
+            }
+            let from_the_line = crossed_the_line || at_the_line(session);
+            self.stats.fuel_from_the_line = from_the_line;
+
+            if first_reading
+                || current_laps == 0
+                || car.speed_kmh < 10.0
+                || !self.stats.wear_from_the_line
+            {
+                self.start_tyre_stint(car.tyre_wear);
+                self.stats.wear_from_the_line = from_the_line;
+            } else if self.capabilities.tyre_wear && wear_is_published {
                 self.stats.stint_laps += 1;
                 for i in 0..4 {
                     let wear_used = self.stats.base_tyre_wear[i] - car.tyre_wear[i];
@@ -913,6 +988,13 @@ impl Engineer {
         }
     }
 
+    /// Measure tyre life from here: a set just fitted, or just met.
+    fn start_tyre_stint(&mut self, wear: [f32; 4]) {
+        self.stats.base_tyre_wear = wear;
+        self.stats.lowest_tyre_wear = wear;
+        self.stats.stint_laps = 0;
+    }
+
     /// Average fuel burn over the laps measured so far, if there are any.
     fn measured_fuel_per_lap(&self) -> Option<f32> {
         if self.stats.recent_fuel_per_lap.is_empty() {
@@ -965,6 +1047,11 @@ impl Engineer {
     pub fn reset_fuel_tracking(&mut self) {
         self.stats.recent_fuel_per_lap.clear();
         self.stats.fuel_at_lap_start = 0.0;
+        // The next reading is the first of its session, whatever lap it is on:
+        // kept, the old count made a session joined mid-lap look like a lap
+        // that had just been finished.
+        self.stats.fuel_from_the_line = false;
+        self.stats.last_lap_count = -1;
         self.stats.fuel_laps_remaining = 0.0;
         self.stats.fuel_consumption_rate = 0.0;
     }
@@ -4538,6 +4625,127 @@ mod tests {
             engineer.stats.fuel_laps_remaining, 0.0,
             "the estimate is dropped rather than carried across the stop"
         );
+    }
+
+    /// **Half a lap of fuel is not a lap of fuel.** Started halfway round, the
+    /// program recorded what was left of that lap as a whole one and the tank
+    /// read as holding nearly twice what it did.
+    #[test]
+    fn a_lap_joined_halfway_is_not_measured() {
+        let mut engineer = engineer_reading_a_complete_game(&AppConfig::default());
+        let info = crate::session_info::SessionInfo::default();
+        let at = |laps, position, current_lap_ms| Session {
+            completed_laps: laps,
+            track_position: position,
+            current_lap_ms,
+            ..Default::default()
+        };
+        let car = |fuel, wear| Car {
+            fuel_litres: fuel,
+            tyre_wear: [wear; 4],
+            speed_kmh: 120.0,
+            ..Default::default()
+        };
+
+        engineer.update(&car(50.0, 90.0), &at(4, 0.6, 60_000), &info);
+        engineer.update(&car(49.0, 89.6), &at(5, 0.0, 0), &info);
+        assert_eq!(
+            engineer.stats.fuel_consumption_rate, 0.0,
+            "a litre was forty percent of a lap"
+        );
+        assert_eq!(engineer.stats.stint_laps, 0, "and so was the wear");
+
+        engineer.update(&car(46.5, 88.6), &at(6, 0.0, 0), &info);
+        assert!(
+            (engineer.stats.fuel_consumption_rate - 2.5).abs() < 0.01,
+            "the first whole lap is, got {}",
+            engineer.stats.fuel_consumption_rate
+        );
+
+        // The same after a disconnect: the count from the last session does
+        // not make this one's first reading a finished lap.
+        engineer.reset_fuel_tracking();
+        engineer.update(&car(40.0, 88.0), &at(7, 0.5, 50_000), &info);
+        engineer.update(&car(39.0, 87.5), &at(8, 0.0, 0), &info);
+        assert_eq!(engineer.stats.fuel_consumption_rate, 0.0);
+    }
+
+    /// **A new set starts a new stint**, mid-race and at any speed. The old
+    /// base stayed, the wear used came out negative, and the laps left stayed
+    /// where the worn set had put them.
+    #[test]
+    fn a_new_set_of_tyres_is_measured_from_new() {
+        let mut engineer = engineer_reading_a_complete_game(&AppConfig::default());
+        let info = crate::session_info::SessionInfo::default();
+        let mut go = |laps, position, wear: f32| {
+            let car = Car {
+                tyre_wear: [wear; 4],
+                fuel_litres: 50.0,
+                speed_kmh: 120.0,
+                ..Default::default()
+            };
+            let session = Session {
+                completed_laps: laps,
+                track_position: position,
+                ..Default::default()
+            };
+            engineer.update(&car, &session, &info);
+            (
+                engineer.stats.stint_laps,
+                engineer.stats.tyre_laps_remaining[0],
+            )
+        };
+
+        go(0, 0.0, 100.0);
+        go(1, 0.0, 98.0);
+        let (laps, worn) = go(2, 0.0, 96.0);
+        assert_eq!(laps, 2);
+        assert!(worn > 0.0);
+
+        // A wobble is not a pit stop.
+        assert_eq!(go(2, 0.4, 96.2).0, 2);
+
+        let (laps, left) = go(2, 0.99, 100.0);
+        assert_eq!(laps, 0, "a new set has done no laps");
+        assert!(left < 0.0, "and its life is not measured yet, not {left}");
+
+        go(3, 0.0, 99.9);
+        let (laps, fresh) = go(4, 0.0, 97.9);
+        assert_eq!(laps, 1);
+        assert!(
+            fresh > worn,
+            "two percent a lap from new is more laps than from worn: {fresh} against {worn}"
+        );
+
+        // Nothing published for one frame is not a set worn to the canvas,
+        // nor is the frame after it a new one.
+        assert_eq!(go(4, 0.5, 0.0).0, 1);
+        assert_eq!(go(4, 0.5, 97.0).0, 1);
+    }
+
+    /// Four suspension travels of exactly zero are a game that publishes none.
+    /// One is a corner on its bump stop.
+    #[test]
+    fn unpublished_suspension_travel_is_not_a_car_on_the_ground() {
+        let said = |travel: [f32; 4]| {
+            let mut engineer = engineer_reading_a_complete_game(&AppConfig::default());
+            let car = Car {
+                suspension_travel: travel,
+                speed_kmh: 150.0,
+                ..Default::default()
+            };
+            drive(&mut engineer, &car, 120);
+            let aged = std::time::Instant::now() - std::time::Duration::from_secs(2);
+            engineer
+                .alert_timers
+                .insert("bottoming".to_string(), (aged, std::time::Instant::now()));
+            let mut recs = Vec::new();
+            engineer.analyze_suspension(&car, &mut recs);
+            !recs.is_empty()
+        };
+
+        assert!(!said([0.0; 4]), "nobody measured");
+        assert!(said([0.0, 0.04, 0.05, 0.05]), "one corner is grounded");
     }
 
     /// acc_g is [lateral, vertical, longitudinal]. Aggression used indices 0

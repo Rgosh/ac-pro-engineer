@@ -454,9 +454,16 @@ pub struct AppState {
     /// Whether the reading being processed arrived from somebody else.
     ///
     /// Set around `process_tick_logic` while a watched session is pumped in,
-    /// so the one thing that outlives the session — `records.json` — can
-    /// refuse it. A friend's lap is not this driver's personal best.
+    /// so what outlives the session — `records.json`, and what the engineer
+    /// remembers for next time — can refuse it. A friend's lap is not this
+    /// driver's personal best.
     watched_tick: bool,
+    /// Whether the laps held now are somebody else's.
+    ///
+    /// The other half of `watched_tick`: once a friend goes quiet their laps
+    /// are still in the list, and the first of this driver's own would be
+    /// written down in the middle of them.
+    laps_are_watched: bool,
     /// The one corner being worked on, across laps — see `ac_core::coach`.
     coach: ac_core::coach::Coach,
     /// What the coach said after the last lap, and which lap that was.
@@ -572,6 +579,7 @@ impl AppState {
             reading: None,
             is_demo_mode: false,
             watched_tick: false,
+            laps_are_watched: false,
             coach: ac_core::coach::Coach::default(),
             focus: None,
             demo_tick_counter: 0,
@@ -1493,16 +1501,24 @@ impl AppState {
                         "Now {} at {}; the laps before this belonged to another car",
                         self.session_info.car_name, self.session_info.track_name
                     );
-                    self.analyzer.start_new_session();
-                    // Another car's corner is not this one's lesson.
-                    self.coach.forget();
-                    self.focus = None;
-                    self.current_lap_cars.clear();
-                    self.current_lap_sessions.clear();
-                    self.current_lap_sectors = [0; 3];
-                    self.current_lap_number = -1;
+                    self.forget_the_laps();
                 }
             }
+        }
+
+        // **And so can the driver.** The same car at the same track is not a
+        // change the block above can see, and it is the usual case between two
+        // friends: without this one list held both people's laps.
+        if !self.is_demo_mode && self.laps_are_watched != self.watched_tick {
+            self.laps_are_watched = self.watched_tick;
+            if !self.analyzer.laps.is_empty() || !self.current_lap_cars.is_empty() {
+                self.forget_the_laps();
+                self.analyzer.set_track_length(track_length_m);
+            }
+            self.engineer.reset_fuel_tracking();
+            self.session_started.clear();
+            self.looked_back = None;
+            self.last_time = None;
         }
 
         self.reading = Some(reading);
@@ -1728,13 +1744,33 @@ impl AppState {
         }
     }
 
+    /// Start the lap list again: the laps in it belong to another car, another
+    /// circuit or another person.
+    fn forget_the_laps(&mut self) {
+        self.analyzer.start_new_session();
+        // Another car's corner is not this one's lesson.
+        self.coach.forget();
+        self.focus = None;
+        self.current_lap_cars.clear();
+        self.current_lap_sessions.clear();
+        self.current_lap_sectors = [0; 3];
+        self.current_lap_number = -1;
+    }
+
     /// Read what the engineer said last time, and write down what it says now.
     ///
     /// **The lookup happens once per car and track**, because it opens a file;
     /// the write happens whenever a lap finishes, because a program that is
     /// killed should keep what it knew up to the last lap, and the session
     /// most worth remembering is the one where something went wrong.
+    ///
+    /// **Only this driver's own session**, the rule `records.json` has: a
+    /// friend's faults written down here came back next time as this driver's,
+    /// and a demo's as anybody's.
     fn follow_up(&mut self) {
+        if self.is_demo_mode || self.watched_tick {
+            return;
+        }
         let Some(reading) = self.reading.as_ref() else {
             return;
         };
@@ -1861,9 +1897,15 @@ impl AppState {
             return;
         }
 
-        if !process_active && !telemetry_reachable && self.is_connected {
+        // **Connected to somebody who has stopped sending is not connected.**
+        // Watching sets the flag with no source behind it, and nobody is being
+        // watched by the time this line is reached. Kept, neither branch below
+        // could fire: the driver's own game ran and was never opened.
+        let left_over = self.is_connected && self.source.is_none();
+        if left_over || (!process_active && !telemetry_reachable && self.is_connected) {
             self.disconnect();
-        } else if (process_active || telemetry_reachable)
+        }
+        if (process_active || telemetry_reachable)
             && !self.is_connected
             && let Err(error) = self.connect_memory()
         {
@@ -2191,6 +2233,10 @@ impl AppState {
             // the distinction between "nobody is sending" and "they have not
             // started yet".
             self.is_connected = reading.car_is_loaded();
+            // This driver's own connection is opened afresh afterwards. Kept,
+            // it was a source with the flag clear whenever the friend had no
+            // car loaded, and `connect_memory` leaves a source it has alone.
+            self.source = None;
             self.watched_tick = true;
             self.process_tick_logic(reading);
             self.watched_tick = false;
@@ -2715,6 +2761,109 @@ mod tests {
                 .any(|record| record.source == "User Best"),
             "the friend's 1:35 was written down as this driver's best"
         );
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A reading of a car on track, for the tests that share one.
+    fn on_track(completed_laps: i32, track_position: f32) -> ac_core::games::Reading {
+        let mut reading = ac_core::games::Reading::default();
+        reading.session.status = ac_core::games::Status::Live;
+        reading.session.track_position = track_position;
+        reading.session.completed_laps = completed_laps;
+        reading.session.last_lap_ms = if completed_laps > 0 { 95_000 } else { 0 };
+        reading.session.lap_is_valid = true;
+        reading.car.speed_kmh = 150.0;
+        reading.car.rpm = 6000;
+        reading.fixed.car_model = "bmw_z4_gt3".to_string();
+        reading.fixed.track = "spa".to_string();
+        reading
+    }
+
+    /// **A friend who stops sending gives the screens back.** The flag they
+    /// set stayed set with nothing behind it, and the driver's own game — the
+    /// one running on this machine — was neither opened nor let go.
+    #[test]
+    fn a_friend_who_goes_quiet_does_not_hold_the_screens() {
+        /// A game that is running and always on track.
+        struct Own;
+        impl Source for Own {
+            fn id(&self) -> &'static str {
+                "own"
+            }
+            fn capabilities(&self) -> ac_core::games::Capabilities {
+                ac_core::games::Capabilities::default()
+            }
+            fn poll(&mut self) -> Option<Reading> {
+                Some(on_track(0, 0.5))
+            }
+        }
+
+        let mut app = AppState::new();
+        app.lan = ac_core::lan::LanWish::default();
+        app.lan_applied = app.lan.clone();
+        app.stage = AppStage::Running;
+        // A process certain to be running: this one.
+        let me = std::env::current_exe().expect("this test has a name");
+        let me = me.file_name().and_then(|name| name.to_str()).expect("text");
+        app.game_watcher = ProcessWatcher::new(&[me]);
+        assert!(app.game_watcher.is_running(), "this test is running");
+
+        // As the last watched reading leaves it.
+        app.is_connected = true;
+        app.source = None;
+        app.tick();
+        assert!(
+            !app.is_connected || app.source.is_some(),
+            "connected to nobody"
+        );
+
+        // While a source that is there is left alone.
+        app.is_connected = true;
+        app.source = Some(Box::new(Own));
+        app.tick();
+        assert!(app.is_connected && app.source.is_some());
+    }
+
+    /// **A friend's session is not what this driver is told next time.** The
+    /// engineer's memory took whatever was on the screens, and a watched
+    /// session — or the demo — came back as "since last time" about somebody
+    /// who was not there. And once they stop, their laps are not the start of
+    /// this driver's session.
+    #[test]
+    fn only_a_session_of_our_own_is_remembered() {
+        let scratch = std::env::temp_dir().join(format!("acpe-memory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let mut app = AppState::new();
+        app.record_manager = ac_core::records::RecordManager::with_data_dir(scratch.clone());
+        app.followup = ac_core::followup::store::Store::in_dir(scratch.clone());
+        // The file rather than `last_time`, which has nothing to say about a
+        // session the engineer found no fault with.
+        let remembered = |app: &AppState| {
+            let file = std::fs::read_dir(app.followup.at()).ok()?.next()?.ok()?;
+            let bytes = std::fs::read(file.path()).ok()?;
+            serde_json::from_slice::<ac_core::followup::store::Remembered>(&bytes).ok()
+        };
+        let lap = |app: &mut AppState, laps: std::ops::Range<i32>| {
+            for step in laps.start * 100..laps.end * 100 {
+                let round = (step % 100) as f32 / 100.0;
+                app.process_tick_logic(on_track(step / 100, round));
+            }
+        };
+
+        app.watched_tick = true;
+        lap(&mut app, 0..4);
+        app.watched_tick = false;
+        assert!(app.analyzer.laps.len() >= 2, "the friend drove some laps");
+        assert!(remembered(&app).is_none(), "and none of it was ours");
+
+        app.is_demo_mode = true;
+        lap(&mut app, 4..6);
+        app.is_demo_mode = false;
+        assert!(remembered(&app).is_none(), "nor is a demo");
+
+        lap(&mut app, 0..3);
+        let ours = remembered(&app).expect("our own session is kept");
+        assert_eq!(ours.laps, 2, "our two laps, and none of the friend's");
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
