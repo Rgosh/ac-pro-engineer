@@ -46,7 +46,7 @@
 use std::collections::HashMap;
 
 use crate::games::reading::{Name, Reading, SessionKind, Status};
-use crate::i18n::Translate;
+use crate::i18n::{Translate, tr_fmt};
 
 /// Marks round the lap: 20 metres apart at Monza, 80 at the Nordschleife.
 pub const MARKS: usize = 256;
@@ -150,6 +150,18 @@ impl Rival {
             self.name.to_string()
         } else {
             format!("#{}", self.number_or_id())
+        }
+    }
+
+    /// What the gap is doing, and in how many laps it is gone: "closing, 5 L".
+    pub fn outlook(&self, russian: bool) -> String {
+        match self.laps_to_catch {
+            Some(laps) => tr_fmt(
+                "closing, {0} L",
+                russian,
+                &[&format!("{:.0}", laps.ceil().max(1.0))],
+            ),
+            None => self.trend.word(russian).to_string(),
         }
     }
 
@@ -908,7 +920,9 @@ mod tests {
             (ahead.laps_to_catch.unwrap() - expected).abs() < expected * 0.25,
             "{ahead:?}"
         );
+        assert!(ahead.outlook(false).starts_with("closing, "), "{ahead:?}");
         let behind = rivals.picture().behind[0];
+        assert_eq!(behind.outlook(false), "opening");
         assert_eq!(behind.trend, Trend::Opening);
         assert_eq!(behind.laps_to_catch, None);
     }

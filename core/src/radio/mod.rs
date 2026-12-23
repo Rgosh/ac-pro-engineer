@@ -634,7 +634,12 @@ impl Station {
     /// Here because the gaps, the spotter and what is said about either have
     /// to be of one moment and by one clock.
     pub fn look(&mut self, reading: &crate::games::Reading) {
-        let now = self.now_ms();
+        self.look_at(self.now_ms(), reading);
+    }
+
+    /// [`Self::look`] by a clock of the caller's, in milliseconds: for a
+    /// session that is not going by at the speed of the wall's.
+    pub fn look_at(&mut self, now: u64, reading: &crate::games::Reading) {
         let gaps = self.rivals.update(now, reading);
         // A call a tick had no use for is of a moment that has gone.
         self.spotted = self.spotter.update(now, reading, gaps);
