@@ -157,10 +157,7 @@ impl Listing {
     /// and the patch reads the build it needs from it. What is installed is
     /// the part after the last `../`.
     pub fn track_id(&self) -> &str {
-        match self.track.strip_prefix("csp/") {
-            Some(rest) => rest.rsplit("../").next().unwrap_or(rest),
-            None => &self.track,
-        }
+        without_the_marker(&self.track)
     }
 
     /// The patch build a server requires, when it requires one.
@@ -391,6 +388,14 @@ fn split_details(name: &str) -> (&str, Option<u16>) {
         }
     }
     (trimmed, None)
+}
+
+/// A circuit's name without the patch's marker — see [`Listing::track_id`].
+pub(crate) fn without_the_marker(track: &str) -> &str {
+    match track.strip_prefix("csp/") {
+        Some(rest) => rest.rsplit("../").next().unwrap_or(rest),
+        None => track,
+    }
 }
 
 #[cfg(test)]

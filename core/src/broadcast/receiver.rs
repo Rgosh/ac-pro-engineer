@@ -42,7 +42,7 @@
 use super::udp::{MAGIC, Message, SCHEMA_VERSION};
 use crate::engineer::{Recommendation, Severity};
 use crate::overlay::frame::{
-    DEBRIEF_LAPS, DEBRIEF_LINES, DebriefLap, OverlayFrame, flags, severity,
+    DEBRIEF_LAPS, DEBRIEF_LINES, DebriefLap, MESSAGE_SLOTS, OverlayFrame, flags, severity,
 };
 use std::net::{SocketAddr, UdpSocket};
 use tracing::{debug, warn};
@@ -210,7 +210,7 @@ pub fn decode(datagram: &[u8]) -> Result<Message, Rejected> {
         return Err(Rejected::NotOurs);
     }
 
-    let message: Message = serde_json::from_slice(datagram).map_err(|_| Rejected::Malformed)?;
+    let mut message: Message = serde_json::from_slice(datagram).map_err(|_| Rejected::Malformed)?;
     if message.magic != MAGIC {
         return Err(Rejected::NotOurs);
     }
@@ -220,7 +220,41 @@ pub fn decode(datagram: &[u8]) -> Result<Message, Rejected> {
             ours: SCHEMA_VERSION,
         });
     }
+    hold_to_size(&mut message);
     Ok(message)
+}
+
+/// The longest sentence taken from the network, in bytes. The sender's own
+/// come out of slots a fraction of this.
+const LONGEST_LINE: usize = 1024;
+
+/// Cut a message down to what a sender of ours could have put in it.
+///
+/// The frame it becomes holds no more anyway; this is for whoever reads the
+/// message itself, and draws every line and corner it says it has.
+fn hold_to_size(message: &mut Message) {
+    for name in [
+        &mut message.app_version,
+        &mut message.game,
+        &mut message.driver,
+    ] {
+        super::shorten(name, super::LONGEST_NAME);
+    }
+    message.corners.truncate(4);
+    message.advice.truncate(MESSAGE_SLOTS);
+    message.debrief.truncate(DEBRIEF_LAPS);
+    for lap in &mut message.debrief {
+        lap.sectors_ms.truncate(3);
+        lap.lines.truncate(DEBRIEF_LINES);
+    }
+    let lines = message.debrief.iter_mut().flat_map(|lap| &mut lap.lines);
+    for line in lines.chain(&mut message.advice) {
+        super::shorten(&mut line.text, LONGEST_LINE);
+    }
+    if let Some(radio) = &mut message.radio {
+        super::shorten(&mut radio.said, LONGEST_LINE);
+        super::shorten(&mut radio.detail, LONGEST_LINE);
+    }
 }
 
 /// Turn a received message back into the frame that produced it.
@@ -557,5 +591,43 @@ mod tests {
 
         let (_, name) = receiver.sender().expect("a frame was accepted");
         assert_eq!(name, "Rgosh");
+    }
+
+    /// Lists and lines longer than any sender of ours makes are cut, and the
+    /// frame drawn from what is left is whole.
+    #[test]
+    fn a_message_too_big_for_a_frame_is_cut_to_one() {
+        use crate::broadcast::udp::{Advice, DebriefLapOut};
+        let line = || Advice {
+            severity: u32::MAX,
+            text: "é".repeat(900),
+        };
+        let mut wire = message(&sent_frame(), "assetto_corsa", &"d".repeat(3_000));
+        wire.speed_kmh = f32::MAX;
+        wire.position = i32::MIN;
+        wire.advice = (0..12).map(|_| line()).collect();
+        wire.debrief = (0..6)
+            .map(|_| DebriefLapOut {
+                lap_number: u32::MAX,
+                lap_time_ms: u32::MAX,
+                sectors_ms: vec![u32::MAX; 40],
+                lines: vec![line()],
+            })
+            .collect();
+        let bytes = serde_json::to_vec(&wire).expect("the message serialises");
+        let Ok(heard) = decode(&bytes) else {
+            unreachable!("it is one of ours")
+        };
+        assert_eq!(heard.driver.len(), crate::broadcast::LONGEST_NAME);
+        assert!(heard.advice.len() <= MESSAGE_SLOTS);
+        assert!(
+            heard
+                .advice
+                .iter()
+                .all(|line| line.text.len() <= LONGEST_LINE)
+        );
+        assert!(heard.debrief.len() <= DEBRIEF_LAPS);
+        assert!(heard.debrief.iter().all(|lap| lap.sectors_ms.len() == 3));
+        let _ = to_frame(&heard);
     }
 }

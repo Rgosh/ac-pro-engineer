@@ -294,11 +294,7 @@ impl UdpSink {
         // Never block the tick, whatever the network is doing.
         socket.set_nonblocking(true)?;
 
-        let interval = if rate_hz > 0.0 {
-            Duration::from_secs_f32(1.0 / rate_hz)
-        } else {
-            Duration::ZERO
-        };
+        let interval = super::interval(rate_hz);
 
         Ok(Self {
             socket,

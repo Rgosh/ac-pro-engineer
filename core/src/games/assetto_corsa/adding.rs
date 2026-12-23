@@ -22,6 +22,7 @@
 //! original stays where it was — a mod manager that eats the download is one
 //! people stop dropping things on.
 
+use crate::plain_name::plain_name;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -180,18 +181,20 @@ impl Addition {
     /// Where this would be written under an install root.
     ///
     /// `None` for a livery whose car is known neither here nor by the caller,
-    /// which is the one case that cannot be resolved without asking.
+    /// which is the one case that cannot be resolved without asking — and for
+    /// a name that is not one folder's, which would land somewhere else.
     pub fn where_it_goes(&self, root: &Path, car: Option<&str>) -> Option<PathBuf> {
         if self.kind.merges_into_the_game() {
             return Some(root.to_path_buf());
         }
+        let id = plain_name(&self.id)?;
         let content = root.join("content").join(self.kind.folder());
         match self.kind {
             Kind::Skin => {
-                let car = self.car.as_deref().or(car)?;
-                Some(content.join(car).join("skins").join(&self.id))
+                let car = plain_name(self.car.as_deref().or(car)?)?;
+                Some(content.join(car).join("skins").join(id))
             }
-            _ => Some(content.join(&self.id)),
+            _ => Some(content.join(id)),
         }
     }
 
@@ -249,8 +252,15 @@ impl std::error::Error for Trouble {}
 /// is refused by the caller rather than put somewhere plausible, because a
 /// wrong guess here writes hundreds of megabytes into the wrong folder.
 pub fn whats_in(dropped: &Path) -> Vec<Addition> {
-    whats_in_at(dropped, 0)
+    whats_in_at(dropped, 0, &mut MOST_UNPACKED.clone())
 }
+
+/// The most one drop may unpack to, every archive inside it together.
+///
+/// A few kilobytes of zip can say it is a petabyte, and archives inside
+/// archives multiply. Past the largest pack anybody has handed over, and short
+/// of filling the disk the game is on.
+const MOST_UNPACKED: u64 = 64 * 1024 * 1024 * 1024;
 
 /// How many archives inside archives are opened, one inside the next.
 ///
@@ -278,7 +288,7 @@ fn is_any_archive(name: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
-fn whats_in_at(dropped: &Path, depth: usize) -> Vec<Addition> {
+fn whats_in_at(dropped: &Path, depth: usize, left: &mut u64) -> Vec<Addition> {
     let (paths, from) = if dropped.is_dir() {
         (walk(dropped), Source::Folder(dropped.to_path_buf()))
     } else if is_zip(dropped) {
@@ -299,8 +309,8 @@ fn whats_in_at(dropped: &Path, depth: usize) -> Vec<Addition> {
         // that a program could carry inside itself are either copyleft or
         // under licences a closed program cannot take, and every machine
         // that has these files has one of the tools.
-        return match unpack_elsewhere(dropped) {
-            Ok(folder) => whats_in_at(&folder, depth),
+        return match unpack_within(dropped, left) {
+            Ok(folder) => whats_in_at(&folder, depth, left),
             Err(_) => Vec::new(),
         };
     } else {
@@ -324,10 +334,10 @@ fn whats_in_at(dropped: &Path, depth: usize) -> Vec<Addition> {
                 Source::Folder(root) => {
                     Some(rel.split('/').fold(root.clone(), |at, part| at.join(part)))
                 }
-                Source::InArchive { archive, .. } => extract_one(archive, rel),
+                Source::InArchive { archive, .. } => extract_one(archive, rel, left),
             };
             if let Some(opened) = opened {
-                for one in whats_in_at(&opened, depth + 1) {
+                for one in whats_in_at(&opened, depth + 1, left) {
                     push(&mut found, one);
                 }
             }
@@ -336,28 +346,112 @@ fn whats_in_at(dropped: &Path, depth: usize) -> Vec<Addition> {
     found
 }
 
-/// One file out of a zip, into a folder of its own under the system's
-/// temporary folder, for an archive inside an archive to be opened.
-fn extract_one(archive: &Path, wanted: &str) -> Option<PathBuf> {
+/// Copy one entry out, counting it against what is left to unpack.
+fn copy_within(from: &mut impl Read, to: &mut fs::File, left: &mut u64) -> std::io::Result<()> {
+    let wrote = std::io::copy(&mut from.take(left.saturating_add(1)), to)?;
+    match left.checked_sub(wrote) {
+        Some(rest) => {
+            *left = rest;
+            Ok(())
+        }
+        None => {
+            *left = 0;
+            Err(std::io::Error::other("it unpacks to more than any mod is"))
+        }
+    }
+}
+
+/// The folder this run unpacks into: its own, with a name nobody could have
+/// guessed, that only this user can open.
+///
+/// **It was one name in the shared temporary folder, the same for everybody.**
+/// Whoever made it first owned it, and could put a mod of theirs where an
+/// unpacked one was looked for, or a link where one was written.
+fn unpacked_root() -> Result<&'static Path, String> {
+    static ROOT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let shared = std::env::temp_dir();
+        forget_old_unpacked(&shared);
+        let random = crate::library::random_hex(16);
+        if random.is_empty() {
+            return Err("this machine gives no random numbers".to_string());
+        }
+        let at = shared.join(format!("{UNPACKED}{random}"));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        // Not `create_dir_all`: a folder already there is not this run's.
+        folder
+            .create(&at)
+            .map_err(|e| format!("{}: {e}", at.display()))?;
+        Ok(at)
+    })
+    .as_deref()
+    .map_err(String::clone)
+}
+
+/// What a run's folder of unpacked archives is called, before its own part.
+const UNPACKED: &str = "pro-unpacked-";
+
+/// Take away what runs of a day ago and more unpacked. Nothing else does on
+/// Windows, and a pack is gigabytes.
+fn forget_old_unpacked(shared: &Path) {
+    let old = std::time::Duration::from_secs(24 * 60 * 60);
+    for entry in fs::read_dir(shared).into_iter().flatten().flatten() {
+        let ours = entry.file_name().to_string_lossy().starts_with(UNPACKED);
+        if ours
+            && let Ok(meta) = entry.metadata()
+            && meta.is_dir()
+            && meta
+                .modified()
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > old))
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Where one archive is unpacked, by which file it is and what it was when it
+/// was read — so dropping the same file twice reuses it.
+fn unpacked_name(archive: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let meta = fs::metadata(archive).ok();
+    let mut which = std::hash::DefaultHasher::new();
+    archive.hash(&mut which);
+    meta.as_ref().map(fs::Metadata::len).hash(&mut which);
+    meta.and_then(|m| m.modified().ok()).hash(&mut which);
+    format!("{:016x}", which.finish())
+}
+
+/// One file out of a zip, into a folder of its own in [`unpacked_root`], for
+/// an archive inside an archive to be opened.
+fn extract_one(archive: &Path, wanted: &str, left: &mut u64) -> Option<PathBuf> {
     let file = fs::File::open(archive).ok()?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
     let at = zip.file_names().position(|name| {
         name.is_ok_and(|name| name.replace('\\', "/").to_lowercase() == wanted.to_lowercase())
     })?;
     let mut entry = zip.by_index(at).ok()?;
-    let size = fs::metadata(archive).map(|m| m.len()).unwrap_or_default();
     let base = Path::new(wanted)
         .file_name()?
         .to_string_lossy()
         .into_owned();
-    let into = std::env::temp_dir()
-        .join("pro-unpacked")
-        .join(format!("{}-{size}-{at}", name_of(archive)));
-    fs::create_dir_all(&into).ok()?;
-    let to = into.join(base);
-    if !to.is_file() {
-        let mut out = fs::File::create(&to).ok()?;
-        std::io::copy(&mut entry, &mut out).ok()?;
+    let named = format!("{}-{at}", unpacked_name(archive));
+    let root = unpacked_root().ok()?;
+    let to = root.join(&named).join(plain_name(&base)?);
+    if to.is_file() {
+        return Some(to);
+    }
+    // Whole or not there: written beside, and given its name once it is.
+    let part = root.join(format!("{named}.part"));
+    let wrote = fs::File::create(&part)
+        .and_then(|mut out| copy_within(&mut entry, &mut out, left))
+        .and_then(|()| fs::create_dir_all(root.join(&named)))
+        .and_then(|()| fs::rename(&part, &to));
+    if wrote.is_err() {
+        let _ = fs::remove_file(&part);
+        return None;
     }
     Some(to)
 }
@@ -373,6 +467,14 @@ pub fn place(
     car: Option<&str>,
     replacing: bool,
 ) -> Result<PathBuf, Trouble> {
+    // **Asked before anything is moved.** An archive called `...zip` holds a
+    // car called `..`, and `content/cars/..` is everything there is.
+    if !addition.kind.merges_into_the_game() && plain_name(&addition.id).is_none() {
+        return Err(Trouble::Disk(format!(
+            "{:?} is not the name of a folder",
+            addition.id
+        )));
+    }
     let to = addition.where_it_goes(root, car).ok_or(Trouble::WhichCar)?;
 
     // **The one destination that is never cleared first.** Everything else
@@ -821,20 +923,60 @@ fn tools() -> Vec<(String, Vec<&'static str>)> {
     list
 }
 
-/// Unpack a 7z or rar archive into a folder of its own under the system's
-/// temporary folder, through the first tool that works. The folder is named
-/// for the archive and its size, so dropping the same file twice reuses it.
-pub fn unpack_elsewhere(archive: &Path) -> Result<PathBuf, String> {
-    let size = fs::metadata(archive).map(|m| m.len()).unwrap_or_default();
-    let into = std::env::temp_dir()
-        .join("pro-unpacked")
-        .join(format!("{}-{size}", name_of(archive)));
-    if into.is_dir() && fs::read_dir(&into).is_ok_and(|mut d| d.next().is_some()) {
-        return Ok(into);
+/// Run a tool that unpacks into `into`, and stop it once it has written more
+/// than `most`: whether it finished, or why nothing else should be tried.
+///
+/// **Watched from outside**, because the tool is somebody else's program and
+/// what the archive says about its own size is the archive's word.
+fn run_within(command: &mut std::process::Command, into: &Path, most: u64) -> Result<bool, String> {
+    let too_much = || Err("it unpacks to more than any mod is".to_string());
+    let Ok(mut child) = command.spawn() else {
+        return Ok(false);
+    };
+    let mut pause = std::time::Duration::from_millis(5);
+    loop {
+        let finished = child.try_wait();
+        if super::health::size_of(into) > most {
+            let _ = child.kill();
+            let _ = child.wait();
+            return too_much();
+        }
+        match finished {
+            Ok(Some(status)) => return Ok(status.success()),
+            Ok(None) => std::thread::sleep(pause),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(false);
+            }
+        }
+        pause = (pause * 2).min(std::time::Duration::from_millis(250));
     }
-    fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+}
+
+/// Unpack a 7z or rar archive into a folder of its own that only this user
+/// can open, through the first tool that works. Dropping the same file twice
+/// in one run reuses it.
+pub fn unpack_elsewhere(archive: &Path) -> Result<PathBuf, String> {
+    unpack_within(archive, &mut MOST_UNPACKED.clone())
+}
+
+/// [`unpack_elsewhere`], counted against what is left to unpack.
+fn unpack_within(archive: &Path, left: &mut u64) -> Result<PathBuf, String> {
+    let root = unpacked_root()?;
+    let named = unpacked_name(archive);
+    let done = root.join(&named);
+    if done.is_dir() {
+        return Ok(done);
+    }
+    // Under another name until it is whole, so half an archive is never
+    // taken for the archive.
+    let into = root.join(format!("{named}.part"));
     let (archive_s, into_s) = (archive.display().to_string(), into.display().to_string());
     for (program, arguments) in tools() {
+        // What the tool before this one left is not part of the answer.
+        let _ = fs::remove_dir_all(&into);
+        fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
         let arguments: Vec<String> = arguments
             .iter()
             .map(|a| {
@@ -842,16 +984,19 @@ pub fn unpack_elsewhere(archive: &Path) -> Result<PathBuf, String> {
                     .replace("{into}", &into_s)
             })
             .collect();
-        let ran = std::process::Command::new(&program)
+        let mut command = std::process::Command::new(&program);
+        command
             .args(&arguments)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if ran.is_ok_and(|status| status.success())
-            && fs::read_dir(&into).is_ok_and(|mut d| d.next().is_some())
-        {
-            return Ok(into);
+            .stderr(std::process::Stdio::null());
+        let ran = run_within(&mut command, &into, *left).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&into);
+        })?;
+        if ran && fs::read_dir(&into).is_ok_and(|mut d| d.next().is_some()) {
+            *left = left.saturating_sub(super::health::size_of(&into));
+            fs::rename(&into, &done).map_err(|e| format!("{}: {e}", done.display()))?;
+            return Ok(done);
         }
     }
     let _ = fs::remove_dir_all(&into);
@@ -987,7 +1132,9 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 ///
 /// **Entry names are not trusted.** A zip may name a path `../../` and unpack
 /// itself over the game's executable; `enclosed_name` is what refuses that,
-/// and an entry it refuses is skipped rather than guessed at.
+/// and an entry it refuses is skipped rather than guessed at. It answers for
+/// the whole path and not for the part below `under`, so each part is asked
+/// about as well.
 fn unpack(archive: &Path, under: &str, to: &Path) -> Result<(), Trouble> {
     let file = fs::File::open(archive)
         .map_err(|e| Trouble::Disk(format!("{}: {e}", archive.display())))?;
@@ -995,12 +1142,19 @@ fn unpack(archive: &Path, under: &str, to: &Path) -> Result<(), Trouble> {
         .map_err(|e| Trouble::Disk(format!("{}: {e}", archive.display())))?;
     fs::create_dir_all(to).map_err(|e| Trouble::Disk(format!("{}: {e}", to.display())))?;
 
+    let mut left = MOST_UNPACKED;
     let depth = under.split('/').filter(|part| !part.is_empty()).count();
     for at in 0..zip.len() {
         let mut entry = zip.by_index(at).map_err(|e| Trouble::Disk(e.to_string()))?;
         let Some(safe) = entry.enclosed_name() else {
             continue;
         };
+        let plain = |part: std::path::Component<'_>| {
+            plain_name(&part.as_os_str().to_string_lossy()).is_some()
+        };
+        if !safe.components().all(plain) {
+            continue;
+        }
         if !safe
             .to_string_lossy()
             .replace('\\', "/")
@@ -1030,7 +1184,7 @@ fn unpack(archive: &Path, under: &str, to: &Path) -> Result<(), Trouble> {
         }
         let mut wrote =
             fs::File::create(&out).map_err(|e| Trouble::Disk(format!("{}: {e}", out.display())))?;
-        std::io::copy(&mut entry, &mut wrote)
+        copy_within(&mut entry, &mut wrote, &mut left)
             .map_err(|e| Trouble::Disk(format!("{}: {e}", out.display())))?;
     }
     Ok(())
@@ -1138,7 +1292,7 @@ mod tests {
     }
 
     /// A zip of these entries, as bytes, for putting inside another.
-    fn zipped(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    pub(super) fn zipped(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut out);
@@ -1154,7 +1308,7 @@ mod tests {
     }
 
     /// A car's files under a prefix, as zip entries.
-    fn car_entries(under: &str, id: &str) -> Vec<(String, Vec<u8>)> {
+    pub(super) fn car_entries(under: &str, id: &str) -> Vec<(String, Vec<u8>)> {
         vec![
             (format!("{under}{id}/data.acd"), b"x".to_vec()),
             (format!("{under}{id}/ui/ui_car.json"), b"{}".to_vec()),
@@ -1707,7 +1861,7 @@ mod tests {
 mod csp_tests {
     #![allow(clippy::expect_used)]
 
-    use super::tests::{archive, file, scratch};
+    use super::tests::{archive, car_entries, file, scratch, zipped};
     use super::*;
 
     /// A patch archive as they are actually distributed: the loader at the top
@@ -1838,5 +1992,107 @@ mod csp_tests {
             Some("0.2.7")
         );
         assert!(root.join("acs.exe").is_file(), "it removed the game");
+    }
+
+    /// **`content/cars/..` is the game's content**, and replacing what is
+    /// there would have taken all of it. An archive called `...zip` with a car
+    /// at its top was enough to ask for that.
+    #[test]
+    fn an_addition_that_climbs_is_not_placed() {
+        let dir = scratch("climbs");
+        let root = dir.join("game");
+        file(&root, "content/tracks/spa/spa.kn5", "m");
+        file(&root, "content/cars/gt3/data.acd", "x");
+
+        let zipped = archive(&dir, "...zip", &[("data.acd", "theirs")]);
+        let found = whats_in(&zipped);
+        assert_eq!(found[0].id, "..");
+        assert!(place(&root, &found[0], None, true).is_err());
+
+        for name in crate::plain_name::tests::WAYS_OUT {
+            for kind in [Kind::Car, Kind::Track, Kind::Skin] {
+                let one = Addition {
+                    kind,
+                    id: name.to_string(),
+                    name: None,
+                    car: None,
+                    from: found[0].from.clone(),
+                };
+                assert_eq!(one.where_it_goes(&root, Some("gt3")), None);
+                assert!(place(&root, &one, Some("gt3"), true).is_err(), "{name:?}");
+            }
+            let livery = Addition {
+                kind: Kind::Skin,
+                id: "red".to_string(),
+                name: None,
+                car: Some(name.to_string()),
+                from: found[0].from.clone(),
+            };
+            assert_eq!(livery.where_it_goes(&root, None), None, "{name:?}");
+        }
+        assert!(root.join("content/tracks/spa/spa.kn5").is_file());
+        assert!(root.join("content/cars/gt3/data.acd").is_file());
+    }
+
+    /// An archive inside an archive is unpacked where only this user can look,
+    /// and nothing half written is left under a name that is looked for.
+    #[test]
+    fn what_is_unpacked_is_nobody_elses_to_reach() {
+        let dir = scratch("private");
+        let outer = dir.join("pack.zip");
+        let inner = zipped(&car_entries("", "inner_car"));
+        fs::write(&outer, zipped(&[("cars/inner.zip".to_string(), inner)])).expect("a fixture");
+        let found = whats_in(&outer);
+        let Source::InArchive { archive, .. } = &found[0].from else {
+            unreachable!("a car in a zip is read from the zip")
+        };
+        let root = unpacked_root().expect("a folder of this run's own");
+        assert!(archive.starts_with(root));
+        assert_ne!(root, std::env::temp_dir().join("pro-unpacked"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(root)
+                .expect("it is there")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+    }
+
+    /// **One allowance for everything a drop holds**, archives inside it
+    /// included: past it nothing more is unpacked and nothing is left behind.
+    #[test]
+    fn a_drop_unpacks_only_so_much() {
+        let dir = scratch("bomb");
+        let entry = |id: &str| {
+            let mut files = car_entries("", id);
+            files.push((format!("{id}/big.dds"), vec![0; 10_000]));
+            (format!("cars/{id}.zip"), zipped(&files))
+        };
+        let outer = dir.join("pack.zip");
+        fs::write(&outer, zipped(&[entry("one"), entry("two")])).expect("a fixture");
+
+        let mut left = 15_000;
+        assert_eq!(whats_in_at(&outer, 0, &mut left).len(), 1);
+        assert_eq!(left, 0);
+        let part = format!("{}-1.part", unpacked_name(&outer));
+        assert!(!unpacked_root().expect("a folder").join(part).exists());
+        assert_eq!(whats_in(&outer).len(), 2, "both, given the room");
+    }
+
+    /// The tools for 7z and rar are other people's programs, and are stopped
+    /// from outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_writes_too_much_is_stopped() {
+        let dir = scratch("tool");
+        let mut endless = std::process::Command::new("sh");
+        endless
+            .args(["-c", "while :; do echo xxxxxxxxxxxxxxxx; done > \"$0/out\""])
+            .arg(&dir);
+        assert!(run_within(&mut endless, &dir, 10_000).is_err());
+        let mut small = std::process::Command::new("true");
+        assert_eq!(run_within(&mut small, &scratch("tool-ok"), 10), Ok(true));
     }
 }

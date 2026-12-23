@@ -883,12 +883,30 @@ fn fetch_manifest() -> Result<Vec<ManifestItem>, String> {
     })
 }
 
+/// Where the server keeps one car's setups, or nothing for a name that is not
+/// a car's.
+///
+/// The name can be a watched driver's, off the network: `../../` in it would
+/// ask for somebody else's repository, so it is held to one plain name and
+/// everything that means something in an address is escaped.
+fn setups_url(car: &str) -> Option<String> {
+    let car: String = crate::plain_name::plain_name(car)?
+        .bytes()
+        .map(
+            |b| match b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                true => char::from(b).to_string(),
+                false => format!("%{b:02X}"),
+            },
+        )
+        .collect();
+    Some(format!(
+        "https://raw.githubusercontent.com/{GITHUB_USER_REPO}/{GITHUB_BRANCH}/{car}.json"
+    ))
+}
+
 /// Same again — see [`fetch_manifest`].
 fn fetch_server_setups(car: &str) -> Result<Vec<CarSetup>, String> {
-    let url = format!(
-        "https://raw.githubusercontent.com/{}/{}/{}.json",
-        GITHUB_USER_REPO, GITHUB_BRANCH, car
-    );
+    let url = setups_url(car).ok_or("not the name of a car")?;
     let mut setups = crate::net::off_runtime(|| {
         let client = match reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -1088,5 +1106,18 @@ mod tests {
         let only_fuel = setup.match_score(50.0, 20.0, &[10.0; 4]);
         assert_eq!(only_fuel, 30);
         assert!(only_fuel < CarSetup::MIN_MATCH_SCORE);
+    }
+
+    /// A watched driver's car name asks for that car's file in this
+    /// repository, or for nothing.
+    #[test]
+    fn a_car_name_cannot_aim_the_request_elsewhere() {
+        let url = |car: &str| setups_url(car).expect("a car's name");
+        assert!(url("ks_ferrari_488_gt3").ends_with("/ac-setups/main/ks_ferrari_488_gt3.json"));
+        assert!(url("Mazda MX5").ends_with("/main/Mazda%20MX5.json"));
+        assert!(url("a?b#c%2F").ends_with("/main/a%3Fb%23c%252F.json"));
+        for name in crate::plain_name::tests::WAYS_OUT {
+            assert_eq!(setups_url(name), None, "{name:?}");
+        }
     }
 }

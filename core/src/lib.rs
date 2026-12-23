@@ -49,6 +49,7 @@ pub mod line;
 pub mod memory;
 pub mod net;
 pub mod overlay;
+pub mod plain_name;
 pub mod process;
 pub mod radio;
 pub mod readiness;

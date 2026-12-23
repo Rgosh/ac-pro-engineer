@@ -130,7 +130,7 @@ impl Identity {
 ///
 /// `getrandom` rather than anything home-made: a secret somebody can guess is
 /// a secret that lets them take down another driver's laps.
-fn random_hex(bytes: usize) -> String {
+pub(crate) fn random_hex(bytes: usize) -> String {
     let mut raw = vec![0u8; bytes];
     // A machine that cannot produce randomness is a machine this should refuse
     // to invent it for. The clock is *not* a fallback — it is guessable to the

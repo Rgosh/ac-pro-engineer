@@ -24,6 +24,7 @@
 //! than drawing none. It stays out until it is decoded against real files the
 //! same way the rest was.
 
+use crate::plain_name::plain_name;
 use crate::track::{Alignment, DrsZone, LinePoint, Section, TrackData};
 use std::path::{Path, PathBuf};
 use tracing::debug;
@@ -46,7 +47,14 @@ const AI_VERSION: i32 = 7;
 /// empty [`TrackData`] rather than an error when nothing is found: a track
 /// with no files is a normal state, and it is the state every mod used to be
 /// in before its author added them.
+///
+/// **Neither name is trusted.** On a watcher's machine both came out of a
+/// datagram, so one that is not a folder's name is a track with no files.
 pub fn read(install: &Path, track: &str, config: &str) -> TrackData {
+    let Some(track) = plain_name(super::lobby::without_the_marker(track)) else {
+        debug!("{track:?} is not the name of a track folder");
+        return TrackData::default();
+    };
     let root = install.join("content").join("tracks").join(track);
     if !root.is_dir() {
         debug!("no track folder at {}", root.display());
@@ -55,7 +63,7 @@ pub fn read(install: &Path, track: &str, config: &str) -> TrackData {
 
     // A layout keeps its own `data` and `map.png` in a subfolder, and falls
     // back to the track's own when it has none of its own.
-    let layout = (!config.is_empty()).then(|| root.join(config));
+    let layout = plain_name(config).map(|config| root.join(config));
     let find = |relative: &str| -> Option<PathBuf> {
         layout
             .as_ref()
@@ -216,6 +224,9 @@ fn ai_line(path: &Path) -> Vec<LinePoint> {
 /// so control characters are replaced before parsing rather than the car being
 /// reported as absent. That is a real property of the data and not a shortcut.
 pub fn read_car(install: &Path, car: &str) -> crate::track::CarData {
+    let Some(car) = plain_name(car) else {
+        return crate::track::CarData::default();
+    };
     let root = install.join("content").join("cars").join(car);
     // The shape is read whether or not the metadata is: a car may ship a model
     // and no `ui_car.json`, and its outline is worth having on its own.
@@ -231,6 +242,9 @@ pub fn read_car(install: &Path, car: &str) -> crate::track::CarData {
 /// a library panel opening on a car. The outline is the car's whole KN5
 /// read, megabytes for a modern car; the card is one small file.
 pub fn read_car_card(install: &Path, car: &str) -> crate::track::CarData {
+    let Some(car) = plain_name(car) else {
+        return crate::track::CarData::default();
+    };
     let ui = install.join("content").join("cars").join(car).join("ui");
     let Ok(raw) = std::fs::read_to_string(ui.join("ui_car.json")) else {
         return crate::track::CarData::default();
@@ -411,5 +425,58 @@ mod tests {
     #[test]
     fn a_car_with_no_metadata_reads_as_nothing() {
         assert!(read_car(Path::new("/nonexistent"), "nobody").is_empty());
+    }
+
+    /// **A name off the network opens nothing outside the install.** The
+    /// folder outside holds real files, so a name that got there would show.
+    #[test]
+    fn a_name_that_climbs_out_of_the_install_reads_nothing() {
+        let dir = std::env::temp_dir().join(format!("acpe-track-climb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install = dir.join("game");
+        for at in [
+            "game/content/tracks/spa",
+            "game/content/cars/gt3",
+            "outside",
+        ] {
+            for (file, said) in [
+                ("data/sections.ini", "[SECTION_0]\nIN=0\nOUT=1\nTEXT=Here\n"),
+                (
+                    "gp/data/sections.ini",
+                    "[SECTION_0]\nIN=0\nOUT=1\nTEXT=GP\n",
+                ),
+                ("ui/ui_car.json", "{\"name\": \"Car\"}"),
+            ] {
+                let file = dir.join(at).join(file);
+                std::fs::create_dir_all(file.parent().expect("a folder")).expect("a fixture");
+                std::fs::write(file, said).expect("a fixture");
+            }
+        }
+        let outside = dir.join("outside").display().to_string();
+
+        for name in [outside.as_str(), "../../../outside", "../cars/gt3", "."] {
+            assert!(
+                read(&install, name, "").is_empty(),
+                "{name} was read as a track"
+            );
+            assert!(
+                read_car(&install, name).is_empty(),
+                "{name} was read as a car"
+            );
+            assert!(read_car_card(&install, name).is_empty());
+        }
+        // A layout falls back to the track's own files, as an unknown one does.
+        for layout in [outside.as_str(), "../../../../outside/gp", "../spa/gp"] {
+            assert_eq!(read(&install, "spa", layout).name_at(0.5), Some("Here"));
+        }
+
+        assert_eq!(read(&install, "spa", "gp").name_at(0.5), Some("GP"));
+        // What a server that needs the patch calls the same circuit.
+        assert_eq!(
+            read(&install, "csp/2651/../H/../spa", "gp").name_at(0.5),
+            Some("GP")
+        );
+        assert_eq!(read_car(&install, "gt3").name, "Car");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

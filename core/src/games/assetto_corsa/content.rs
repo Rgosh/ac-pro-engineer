@@ -253,6 +253,9 @@ fn pretty_layout(config: &str) -> String {
 /// skipped. That is the opposite of the rule for tracks, and for a reason: a
 /// track with no description cannot be loaded, and a livery with none can.
 pub fn scan_skins(ac_root: &Path, car: &str) -> Vec<crate::games::catalogue::SkinListing> {
+    let Some(car) = crate::plain_name::plain_name(car) else {
+        return Vec::new();
+    };
     let skins = ac_root.join("content").join("cars").join(car).join("skins");
     let Ok(entries) = fs::read_dir(&skins) else {
         return Vec::new();

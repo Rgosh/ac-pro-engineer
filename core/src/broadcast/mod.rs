@@ -52,6 +52,37 @@ use crate::overlay::frame::OverlayFrame;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+/// The longest name taken from the network, in bytes: a car, a track, a driver.
+///
+/// Past anything a game publishes — the Kunos pages hold 33 characters, rFactor
+/// 2's 64 bytes. A name is kept on every lap, in every log line and on every
+/// screen, and a datagram has room for sixty-four kilobytes of one.
+pub const LONGEST_NAME: usize = 128;
+
+/// Cut text that arrived down to `most` bytes, on a character boundary.
+pub(crate) fn shorten(text: &mut String, most: usize) {
+    let mut end = most.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+}
+
+/// The time between two sends at `rate_hz`; zero or less is every one.
+///
+/// Floored, because a rate can come from a subscriber: a small enough one is
+/// a wait longer than a `Duration` holds, and making that panics.
+pub(crate) fn interval(rate_hz: f32) -> Duration {
+    if rate_hz > 0.0 {
+        Duration::from_secs_f32(1.0 / rate_hz.max(SLOWEST_HZ))
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// The slowest anything is sent, in times a second.
+pub const SLOWEST_HZ: f32 = 0.01;
+
 /// Somewhere a frame can go.
 pub trait Sink: Send {
     /// For logs and for the diagnostics screen.

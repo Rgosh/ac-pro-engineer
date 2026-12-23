@@ -525,6 +525,110 @@ impl Reading {
     pub fn car_is_loaded(&self) -> bool {
         !self.fixed.car_model.trim().is_empty() || self.fixed.max_rpm > 0
     }
+
+    /// A reading from another machine, with every number and name held to what
+    /// a game could have published.
+    ///
+    /// **Once, where it arrives.** Everything above here subtracts lap times
+    /// and positions and divides by lengths, which is safe on what a game says
+    /// and is not on what a datagram says: the difference of two numbers at
+    /// the ends of their type overflows, and an infinity becomes a NaN one
+    /// step later. A session a sender made up may read as nonsense; it may not
+    /// take the watcher's program down.
+    ///
+    /// The names are cut to `longest_name` bytes for the same reason — they
+    /// are kept on every lap.
+    pub(crate) fn held_to_a_game(mut self, longest_name: usize) -> Self {
+        /// Eleven days in milliseconds, and far past any count or rev limit.
+        const MOST: i32 = 1_000_000_000;
+
+        let (car, session, fixed) = (&mut self.car, &mut self.session, &mut self.fixed);
+        for whole in [
+            &mut car.rpm,
+            &mut car.gear,
+            &mut car.tc_level,
+            &mut car.abs_level,
+            &mut car.tyres_off_track,
+            &mut session.completed_laps,
+            &mut session.total_laps,
+            &mut session.position,
+            &mut session.current_lap_ms,
+            &mut session.last_lap_ms,
+            &mut session.best_lap_ms,
+            &mut session.current_sector,
+            &mut session.last_sector_ms,
+            &mut session.tc_cut,
+            &mut session.engine_map,
+            &mut fixed.sector_count,
+            &mut fixed.max_rpm,
+        ] {
+            *whole = (*whole).clamp(-MOST, MOST);
+        }
+
+        let single = [
+            &mut car.speed_kmh,
+            &mut car.throttle,
+            &mut car.brake,
+            &mut car.clutch,
+            &mut car.steer_angle,
+            &mut car.fuel_litres,
+            &mut car.brake_bias,
+            &mut car.air_temp_c,
+            &mut car.road_temp_c,
+            &mut car.tc,
+            &mut car.tc_in_action,
+            &mut car.abs,
+            &mut car.abs_in_action,
+            &mut car.reference_delta_s,
+            &mut car.force_feedback,
+            &mut session.session_time_left_ms,
+            &mut session.track_position,
+            &mut session.distance_travelled_m,
+            &mut session.surface_grip,
+            &mut session.wind_speed_kmh,
+            &mut session.wind_direction_deg,
+            &mut session.fuel_per_lap,
+            &mut fixed.max_fuel_litres,
+            &mut fixed.track_length_m,
+        ];
+        let several = [
+            &mut car.acc_g[..],
+            &mut car.wheel_slip,
+            &mut car.wheel_load,
+            &mut car.tyre_pressure_psi,
+            &mut car.tyre_wear,
+            &mut car.tyre_core_temp_c,
+            &mut car.tyre_temp_inner_c,
+            &mut car.tyre_temp_middle_c,
+            &mut car.tyre_temp_outer_c,
+            &mut car.brake_temp_c,
+            &mut car.brake_pad_mm,
+            &mut car.brake_disc_mm,
+            &mut car.camber_rad,
+            &mut car.suspension_travel,
+            &mut car.ride_height_m,
+            &mut car.damage,
+            &mut car.local_velocity_ms,
+            &mut session.car_position_m,
+        ];
+        for number in single.into_iter().chain(several.into_iter().flatten()) {
+            *number = match number.is_finite() {
+                true => number.clamp(-(MOST as f32), MOST as f32),
+                false => 0.0,
+            };
+        }
+
+        for name in [
+            &mut fixed.car_model,
+            &mut fixed.track,
+            &mut fixed.track_config,
+            &mut fixed.driver_name,
+            &mut fixed.car_class,
+        ] {
+            crate::broadcast::shorten(name, longest_name);
+        }
+        self
+    }
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@
 //! CSP's `[__EXT_PATCH]`, whatever a newer game version adds — is kept exactly
 //! as it was.
 
+use crate::plain_name::plain_name;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -209,6 +210,9 @@ pub struct SavedSetup {
 
 /// Every setup saved for `car`, in every folder under it, newest first.
 pub fn saved(configured_docs: Option<&Path>, car: &str) -> Vec<SavedSetup> {
+    let Some(car) = plain_name(car) else {
+        return Vec::new();
+    };
     let Some(root) = super::setups::setups_root(configured_docs) else {
         return Vec::new();
     };
@@ -258,6 +262,7 @@ pub fn saved_under(car_dir: &Path) -> Vec<SavedSetup> {
 
 /// Where a new setup called `name` for `track` is written — beside the ones
 /// the game itself saves for that circuit — never over one that exists.
+/// A track that is not a folder's name gets the folder for any track.
 pub fn new_path(car_dir: &Path, track_folder: &str, name: &str) -> PathBuf {
     let safe: String = name
         .chars()
@@ -274,11 +279,7 @@ pub fn new_path(car_dir: &Path, track_folder: &str, name: &str) -> PathBuf {
     } else {
         safe
     };
-    let folder = car_dir.join(if track_folder.is_empty() {
-        "generic"
-    } else {
-        track_folder
-    });
+    let folder = car_dir.join(plain_name(track_folder).unwrap_or("generic"));
     let mut candidate = folder.join(format!("{safe}.ini"));
     let mut n = 2;
     while candidate.exists() {
@@ -583,5 +584,14 @@ VERSION=0.2.11
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].folder, "ks_spa");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_setup_stays_under_its_car() {
+        let car = Path::new("/setups/gt3");
+        assert_eq!(new_path(car, "spa", "a"), car.join("spa").join("a.ini"));
+        for name in crate::plain_name::tests::WAYS_OUT {
+            assert_eq!(new_path(car, name, "a"), car.join("generic").join("a.ini"));
+        }
     }
 }
