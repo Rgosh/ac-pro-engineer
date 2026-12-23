@@ -849,6 +849,7 @@ mod tests {
             "a": "x\": {,\n y",
             "b": {},
             "c": [1, [], {"d": 0.5}],
+            "e": [2],
         });
         let text = as_the_game_writes_it(&settings).expect("writes");
         assert_eq!(
@@ -863,6 +864,9 @@ mod tests {
                 "    {\r\n",
                 "      \"d\":0.5\r\n",
                 "    }\r\n",
+                "  ],\r\n",
+                "  \"e\":[\r\n",
+                "    2\r\n",
                 "  ]\r\n",
                 "}\r\n",
             )
