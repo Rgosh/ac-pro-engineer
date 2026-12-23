@@ -76,6 +76,18 @@ pub enum Whose {
     Demo,
 }
 
+impl Whose {
+    /// From the two things a front end knows. **Watched wins**: a copy that
+    /// reads a game may be following a friend instead of it.
+    pub fn of(measured: bool, watched: bool) -> Self {
+        match (watched, measured) {
+            (true, _) => Whose::Watched,
+            (false, true) => Whose::Driver,
+            (false, false) => Whose::Demo,
+        }
+    }
+}
+
 /// A moment, and what the clock on the wall said.
 ///
 /// Both, because they answer different questions: the seconds say what

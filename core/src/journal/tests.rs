@@ -211,6 +211,14 @@ fn what_the_game_does_not_say_is_not_on_the_page() {
     assert_eq!(measured.best_sectors[0], Some(20_000));
 }
 
+#[test]
+fn a_watched_lap_is_the_friends_whatever_else_is_running() {
+    assert_eq!(Whose::of(true, false), Whose::Driver);
+    assert_eq!(Whose::of(false, false), Whose::Demo);
+    assert_eq!(Whose::of(true, true), Whose::Watched);
+    assert_eq!(Whose::of(false, true), Whose::Watched);
+}
+
 // ---- The arithmetic, on series whose answer is known.
 
 const EXACT: [f64; 12] = [0.0; 12];
@@ -575,7 +583,7 @@ fn every_phrase_on_the_screens_has_its_russian() {
                 assert!(
                     line.to_lowercase()
                         .chars()
-                        .any(|c| ('а'..='я').contains(&c))
+                        .any(|c| ('\u{430}'..='\u{44f}').contains(&c))
                         || line.starts_with('|'),
                     "an English line on a Russian page: {line}"
                 );

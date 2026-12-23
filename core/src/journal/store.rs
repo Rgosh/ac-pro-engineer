@@ -481,7 +481,11 @@ impl Keeper {
         let Some(newest) = drive.laps.last() else {
             return Ok(false);
         };
-        if place.car.is_empty() || place.circuit.is_empty() {
+        // A dash is what a front end shows for a name it was not given.
+        if [&place.car, &place.circuit]
+            .iter()
+            .any(|name| matches!(name.as_str(), "" | "-"))
+        {
             return Ok(false);
         }
 

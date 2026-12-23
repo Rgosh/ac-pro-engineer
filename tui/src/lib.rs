@@ -346,6 +346,9 @@ pub struct AppState {
     /// one. In the core, so the window and the terminal answer the question
     /// the same way rather than each having their own idea of it.
     pub followup: ac_core::followup::store::Store,
+    /// The driver's journal: one page a session, the same pages the window
+    /// writes. See `ac_core::journal`.
+    pub journal: ac_core::journal::store::Keeper,
     /// The car and track the lookup was done for, so it happens once and not
     /// on every reading.
     looked_back: Option<(String, String)>,
@@ -632,6 +635,15 @@ impl AppState {
             obs_applied: None,
             last_time: None,
             followup: ac_core::followup::store::Store::new(),
+            // Never the driver's own journal under a test: a made-up lap in
+            // it would be in every comparison after it.
+            journal: ac_core::journal::store::Keeper::new(if cfg!(test) {
+                ac_core::journal::store::Store::in_dir(
+                    std::env::temp_dir().join(format!("acpe-journal-{}", std::process::id())),
+                )
+            } else {
+                ac_core::journal::store::Store::new()
+            }),
             looked_back: None,
             session_started: String::new(),
             analysis_results: Vec::new(),
@@ -1605,6 +1617,7 @@ impl AppState {
                 let last_lap_time = session.last_lap_ms;
                 if last_lap_time > 10000 && !self.current_lap_cars.is_empty() {
                     self.close_current_lap_sectors(last_lap_time);
+                    let laps_before = self.analyzer.laps.len();
                     self.analyzer.process_lap(
                         self.current_lap_number,
                         last_lap_time,
@@ -1703,6 +1716,12 @@ impl AppState {
                     }
 
                     self.analyzer.set_world_record(reference);
+
+                    // Only for a lap the analyser took: one it refused is not
+                    // a second copy of the last.
+                    if self.analyzer.laps.len() > laps_before {
+                        self.write_the_journal();
+                    }
                 }
             }
             self.current_lap_cars.clear();
@@ -1741,6 +1760,41 @@ impl AppState {
         if let Some((_, focus)) = &self.focus {
             let ru = self.config.language == ac_core::config::Language::Russian;
             self.recommendations.insert(0, focus.as_recommendation(ru));
+        }
+    }
+
+    /// The lap just finished, into the driver's journal — unless they turned
+    /// it off, which ends the page: turned on again, it is a new one.
+    ///
+    /// Whose lap it is goes along with it, and the core refuses anybody's but
+    /// this driver's.
+    fn write_the_journal(&mut self) {
+        if !self.config.keep_journal {
+            self.journal.close();
+            return;
+        }
+        let measured = self
+            .reading
+            .as_ref()
+            .map(|reading| reading.capabilities)
+            .unwrap_or_default();
+        let wrote = self.journal.lap_finished(
+            &ac_core::journal::store::Drive {
+                whose: ac_core::journal::Whose::of(!self.is_demo_mode, self.watched_tick),
+                game: self.game.id,
+                car: &self.session_info.car_name,
+                circuit: &self.session_info.track_name,
+                layout: &self.session_info.track_config,
+                measured,
+                laps: &self.analyzer.laps,
+                findings: &self.recommendations,
+            },
+            ac_core::journal::Stamp::now(),
+        );
+        match wrote {
+            Ok(true) => self.ui_state.analysis.progress.borrow_mut().read_again(),
+            Ok(false) => {}
+            Err(error) => warn!(error = ?error, "Could not write the session to the journal"),
         }
     }
 
@@ -2836,6 +2890,8 @@ mod tests {
         let mut app = AppState::new();
         app.record_manager = ac_core::records::RecordManager::with_data_dir(scratch.clone());
         app.followup = ac_core::followup::store::Store::in_dir(scratch.clone());
+        let journal = ac_core::journal::store::Store::in_dir(scratch.clone());
+        app.journal = ac_core::journal::store::Keeper::new(journal.clone());
         // The file rather than `last_time`, which has nothing to say about a
         // session the engineer found no fault with.
         let remembered = |app: &AppState| {
@@ -2860,10 +2916,14 @@ mod tests {
         lap(&mut app, 4..6);
         app.is_demo_mode = false;
         assert!(remembered(&app).is_none(), "nor is a demo");
+        assert_eq!(journal.read().entries.len(), 0, "nor in the journal");
 
         lap(&mut app, 0..3);
         let ours = remembered(&app).expect("our own session is kept");
         assert_eq!(ours.laps, 2, "our two laps, and none of the friend's");
+        let kept = journal.read();
+        assert_eq!(kept.entries.len(), 1, "one page for one session");
+        assert_eq!(kept.entries[0].session.laps, 2);
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
