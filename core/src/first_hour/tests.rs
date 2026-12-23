@@ -1,7 +1,7 @@
 use super::*;
 use crate::analyzer::TelemetryPoint;
 use crate::config::Language;
-use crate::engineer::{Chain, Parameter};
+use crate::engineer::Chain;
 use crate::games::Capabilities;
 use crate::repeatability::Section;
 
@@ -577,23 +577,189 @@ fn a_russian_lesson_is_russian_throughout() {
 fn another_car_starts_again() {
     let config = AppConfig::default();
     let engineer = Engineer::new(&config);
-    let mut kept = FirstHour::default();
+    let mut kept = FirstHour {
+        keeps: Keeps::Demo,
+        ..FirstHour::default()
+    };
     let mut reading = moving();
     reading.fixed.car_model = "one".into();
     kept.tick(&reading, &engineer, &config);
     assert_eq!(kept.fuel_laps, None, "no lap measured is not no fuel");
-    kept.lessons = lessons(&[lap(1, 100_000)], None, &[], None, &config);
+    kept.lap_finished(
+        &[lap(1, 100_000)],
+        Stored::NotKept,
+        None,
+        &[],
+        None,
+        &config,
+    );
     kept.tick(&reading, &engineer, &config);
     assert!(kept.lessons.last_lap.is_some());
+    assert_eq!(kept.laps, 1);
     reading.fixed.car_model = "two".into();
     kept.tick(&reading, &engineer, &config);
     assert_eq!(kept.lessons, Lessons::default());
+    assert_eq!((kept.laps, kept.last), (0, None));
+    assert_eq!(kept.keeps, Keeps::Demo, "still a demo");
+}
+
+// --- whether it helped -----------------------------------------------------
+
+/// A lap that loses `lost_ms` between a tenth and a half of the way round.
+fn losing(number: i32, lost_ms: i32) -> LapData {
+    let mut lap = lap(number, 100_000);
+    for point in &mut lap.telemetry_trace {
+        point.time_ms += (lost_ms as f32 * ((point.distance - 0.1) / 0.4).clamp(0.0, 1.0)) as i32;
+    }
+    lap.lap_time_ms += lost_ms;
+    lap
+}
+
+/// Told about T1, and then the corner is timed again.
+fn told_about_a_corner(after: LapData, focus_after: Option<&Focus>) -> FirstHour {
+    let config = AppConfig::default();
+    let corners = [corner(1, 0.12), corner(2, 0.62)];
+    let mut hour = FirstHour::default();
+    let mut laps = vec![lap(1, 100_000)];
+    hour.lap_finished(&laps, Stored::Written, None, &corners, None, &config);
+    assert_eq!(hour.helped, None);
+    laps.push(losing(2, 400));
+    hour.lap_finished(
+        &laps,
+        Stored::Written,
+        Some(&focus(1, 400, None)),
+        &corners,
+        None,
+        &config,
+    );
+    assert_eq!(hour.helped, None, "nothing was advised before this lap");
+    laps.push(after);
+    hour.lap_finished(&laps, Stored::Written, focus_after, &corners, None, &config);
+    hour
+}
+
+/// The lap that fixes a corner is often the best one, and the coach has
+/// nothing to say about that: the answer still has to come.
+#[test]
+fn a_corner_that_came_is_said_to_have() {
+    let hour = told_about_a_corner(losing(3, 0), None);
+    let helped = hour.helped.expect("an answer");
+    assert_eq!(helped.outcome, Outcome::Eased);
+    assert!(
+        helped.say.starts_with("It helped: T1 is 0.4"),
+        "{}",
+        helped.say
+    );
 }
 
 #[test]
-fn a_parameter_keeps_its_place_in_the_plan() {
-    let mut change = finding("Tyres", "Pressure", Severity::Warning);
-    change.parameters.push(Parameter::default());
+fn a_corner_that_did_not_is_said_too() {
+    let again = focus(1, 700, None);
+    let hour = told_about_a_corner(losing(3, 700), Some(&again));
+    let helped = hour.helped.expect("an answer");
+    assert_eq!(helped.outcome, Outcome::Worse);
+    assert!(helped.say.contains("0.30 s slower"), "{}", helped.say);
+
+    let hour = told_about_a_corner(losing(3, 410), Some(&again));
+    assert_eq!(hour.helped.expect("an answer").outcome, Outcome::Same);
+}
+
+/// Half a lap and a spin are no answer.
+#[test]
+fn a_lap_that_was_not_driven_answers_nothing() {
+    let mut half = losing(3, 0);
+    half.telemetry_trace.truncate(60);
+    assert_eq!(told_about_a_corner(half, None).helped, None);
+    let spun = focus(1, 30_000, None);
+    assert_eq!(
+        told_about_a_corner(losing(3, 30_000), Some(&spun)).helped,
+        None
+    );
+}
+
+#[test]
+fn a_car_finding_that_went_away_is_said() {
+    let config = AppConfig::default();
+    let mut hour = FirstHour::default();
+    let mut laps = vec![lap(1, 100_000), lap(2, 100_000), lap(3, 100_000)];
+    laps[2].max_brake_temp = [1_200.0, 1_200.0, 300.0, 300.0];
+    hour.lap_finished(&laps, Stored::Written, None, &[], None, &config);
+    laps.push(lap(4, 100_000));
+    laps[3].max_brake_temp = [400.0; 4];
+    hour.lap_finished(&laps, Stored::Written, None, &[], None, &config);
+    let helped = hour.helped.expect("an answer");
+    assert_eq!(helped.outcome, Outcome::Gone);
+    assert!(helped.say.contains("overheating"), "{}", helped.say);
+}
+
+// --- whether it was recorded -----------------------------------------------
+
+/// "Saved" is said of a lap that is on the disk, and of no other.
+#[test]
+fn saved_means_saved() {
+    let good = LapNote::of(&lap(3, 100_000), Stored::Written);
+    assert_eq!(good.said(false), "Lap 3 saved · 1:40.000");
+    assert!(good.is_good());
+    let failed = LapNote::of(&lap(3, 100_000), Stored::Failed);
+    assert!(failed.said(false).contains("was not saved"));
+    assert!(!failed.is_good());
+    let demo = LapNote::of(&lap(3, 100_000), Stored::NotKept);
+    assert!(!demo.said(false).contains("saved"));
+
+    for keeps in [Keeps::Demo, Keeps::Friend] {
+        assert!(!keeps.said(true, false).1);
+        assert!(keeps.said(true, false).0.contains("not saved"));
+    }
+    assert_eq!(Keeps::Disk.said(true, false), ("Recording", true));
+    assert!(
+        !Keeps::Disk.said(false, false).1,
+        "nothing moves, nothing is"
+    );
+}
+
+#[test]
+fn a_lap_that_does_not_count_says_why() {
+    let of = |lap: &LapData| LapNote::of(lap, Stored::Written).fault;
+    let mut one = lap(3, 100_000);
+    one.valid = false;
+    assert_eq!(of(&one), Some(Fault::Invalid));
+    one.telemetry_trace.drain(..40);
+    assert_eq!(of(&one), Some(Fault::Partial));
+    let mut one = lap(3, 100_000);
+    one.lap_time_ms = 0;
+    assert_eq!(of(&one), Some(Fault::NoTime));
+    for fault in [Fault::Invalid, Fault::Partial, Fault::NoTime] {
+        let note = LapNote {
+            number: 3,
+            time_ms: 0,
+            stored: Stored::Written,
+            fault: Some(fault),
+        };
+        assert_ne!(note.said(false), note.said(true));
+    }
+}
+
+/// A lap joined half-way is not the first lap to compare with.
+#[test]
+fn half_a_lap_is_not_a_lap() {
+    let config = AppConfig::default();
+    let mut half = lap(1, 100_000);
+    half.telemetry_trace.drain(..50);
+    let found = lessons(&[half.clone()], None, &[], None, &config);
+    assert!(found.last_lap.expect("said so").headline.contains("part"));
+    let found = lessons(&[half, lap(2, 100_000)], None, &[], None, &config);
+    assert!(
+        found
+            .last_lap
+            .expect("a lesson")
+            .headline
+            .starts_with("First lap")
+    );
+}
+
+#[test]
+fn a_car_change_is_said_while_standing() {
+    let change = finding("Tyres", "Pressure", Severity::Warning);
     assert_eq!(
         now(&[change], &Reading::default(), 4, false).why,
         "Pressure measured"

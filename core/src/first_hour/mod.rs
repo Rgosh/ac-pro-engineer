@@ -13,6 +13,8 @@
 //! * **[`lessons`]**, after a lap. A corner that cost measured time comes
 //!   before anything about the car, because it is the one with a price. One
 //!   for the lap just driven and one for all of them.
+//! * **[`Helped`]**, the lap after: whether the last advice was worth it.
+//! * **[`LapNote`]**, whether the lap was kept, and why it does not count.
 //! * **[`Standing`]**, when there is nothing to read: which of the reasons it
 //!   is, and the next step.
 //!
@@ -25,6 +27,7 @@ use crate::coach::{Focus, Phase};
 use crate::config::AppConfig;
 use crate::corners::Corner;
 use crate::engineer::{Engineer, Recommendation, Severity};
+use crate::followup::{self, Outcome, Said};
 use crate::games::{Reading, reading::Fixed};
 use crate::i18n::{Translate, tr_fmt};
 use crate::repeatability::Repeatability;
@@ -306,16 +309,29 @@ pub struct Place {
     pub entry: f32,
     pub apex: f32,
     pub exit: f32,
+    /// Where the next corner begins. A corner is charged with the straight
+    /// after it, which is where a bad exit is paid for — see
+    /// [`crate::corners::decompose`], whose sections these are.
+    pub until: f32,
 }
 
 impl Place {
-    fn of(corner: &Corner) -> Self {
-        Self {
+    fn of(number: usize, corners: &[Corner]) -> Option<Self> {
+        let at = corners.iter().position(|corner| corner.number == number)?;
+        let corner = &corners[at];
+        Some(Self {
+            until: corners.get(at + 1).map_or(1.0, |next| next.entry),
             corner: corner.number,
             entry: corner.entry,
             apex: corner.apex,
             exit: corner.exit,
-        }
+        })
+    }
+
+    /// How long a lap took from the corner's entry to the next one's.
+    fn time_ms(&self, lap: &LapData) -> Option<i32> {
+        let at = |distance| crate::corners::time_at(&lap.telemetry_trace, distance);
+        Some(at(self.until)? - at(self.entry)?).filter(|ms| *ms > 0)
     }
 }
 
@@ -371,7 +387,10 @@ pub fn lessons(
     let mine: Vec<&LapData> = laps
         .iter()
         .filter(|lap| {
-            !lap.from_file && lap.car_model == last.car_model && lap.track_name == last.track_name
+            !lap.from_file
+                && whole(lap)
+                && lap.car_model == last.car_model
+                && lap.track_name == last.track_name
         })
         .collect();
     let all_laps = repeatable.and_then(|found| over_all_laps(found, &mine, ru));
@@ -393,6 +412,15 @@ pub fn lessons(
     }
 }
 
+/// Whether the recording goes round the whole circuit. A lap joined half-way,
+/// or ended by going back to the pits, does not.
+fn whole(lap: &LapData) -> bool {
+    match (lap.telemetry_trace.first(), lap.telemetry_trace.last()) {
+        (Some(first), Some(last)) => first.distance < 0.05 && last.distance > 0.95,
+        _ => false,
+    }
+}
+
 fn after_lap(
     last: &LapData,
     mine: &[&LapData],
@@ -404,11 +432,23 @@ fn after_lap(
 ) -> Lesson {
     let time = |ms: i32| crate::consistency::lap_time(ms);
 
+    if !whole(last) {
+        return Lesson {
+            headline: "Only part of that lap was recorded".tr(ru).to_string(),
+            cost_ms: None,
+            why: "It began or ended part-way round, so there is nothing to compare."
+                .tr(ru)
+                .to_string(),
+            act: "Drive one full lap.".tr(ru).to_string(),
+            check: "Advice comes when you cross the line.".tr(ru).to_string(),
+            place: None,
+            explains: Explains::PostStint,
+            also: None,
+        };
+    }
+
     if let Some(focus) = focus {
-        let place = corners
-            .iter()
-            .find(|corner| corner.number == focus.corner)
-            .map(Place::of);
+        let place = Place::of(focus.corner, corners);
         let explains = match focus.phase {
             Some(Phase::Braking) => Explains::Braking,
             _ => Explains::Corners,
@@ -528,10 +568,10 @@ fn over_all_laps(found: &Repeatability, mine: &[&LapData], ru: bool) -> Option<L
         .filter(|section| (WORTH_MS..NOT_DRIVEN_MS).contains(&section.to_gain_ms))
         .max_by_key(|section| section.to_gain_ms)?;
     let quickest = quickest(mine.iter().copied())?;
-    let place = crate::corners::detect(&quickest.telemetry_trace)
-        .iter()
-        .find(|corner| corner.number == worst.number)
-        .map(Place::of);
+    let place = Place::of(
+        worst.number,
+        &crate::corners::detect(&quickest.telemetry_trace),
+    );
     let corner = format!("T{}", worst.number);
 
     let brakes_wander_m = worst
@@ -585,6 +625,186 @@ fn over_all_laps(found: &Repeatability, mine: &[&LapData], ru: bool) -> Option<L
 }
 
 // ---------------------------------------------------------------------------
+// Whether it helped
+// ---------------------------------------------------------------------------
+
+/// What came of the last advice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Helped {
+    pub say: String,
+    pub outcome: Outcome,
+}
+
+/// Smaller than this is two laps being two laps.
+const NOTICED_MS: i32 = 50;
+
+/// Advice that was given, and what it was given against.
+#[derive(Debug, Clone)]
+struct Given {
+    about: About,
+    /// Laps finished since.
+    laps: usize,
+}
+
+#[derive(Debug, Clone)]
+enum About {
+    /// This corner took this long.
+    Corner(Place, i32),
+    /// The debrief said this about the car.
+    Car(Said),
+}
+
+impl Given {
+    /// **Measured on the corner itself**, lap against lap: the same stretch,
+    /// timed twice. What the coach compares with is the best lap, and that
+    /// moves — a driver who fixes a corner usually sets it doing so.
+    fn answer(&self, lap: &LapData, car: &[Recommendation], ru: bool) -> Option<Helped> {
+        match &self.about {
+            About::Corner(place, then_ms) => {
+                let gained = then_ms - place.time_ms(lap)?;
+                let corner = place.corner.to_string();
+                let by = crate::coach::seconds(gained.abs(), ru);
+                let (outcome, say) = match gained {
+                    g if g >= NOTICED_MS => (
+                        Outcome::Eased,
+                        "It helped: T{0} is {1} quicker than before the advice.",
+                    ),
+                    g if g <= -NOTICED_MS => (
+                        Outcome::Worse,
+                        "Not yet: T{0} is {1} slower than before the advice.",
+                    ),
+                    _ => (Outcome::Same, "No change yet: T{0} takes the same time."),
+                };
+                Some(Helped {
+                    say: tr_fmt(say, ru, &[&corner, &by]),
+                    outcome,
+                })
+            }
+            About::Car(said) => {
+                let now = followup::worst_of(car);
+                let report = followup::compare(std::slice::from_ref(said), &now, 0, 0);
+                let outcome = report
+                    .changes
+                    .iter()
+                    .find(|change| change.then.is_some())?
+                    .outcome;
+                let say = match outcome {
+                    Outcome::Gone => "It helped: no longer a problem — {0}.",
+                    Outcome::Eased => "It is better, and not gone — {0}.",
+                    Outcome::Worse => "It got worse — {0}.",
+                    // Said again as the lesson itself.
+                    Outcome::Same | Outcome::New => return None,
+                };
+                Some(Helped {
+                    say: tr_fmt(say, ru, &[&said.message]),
+                    outcome,
+                })
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Whether it was recorded
+// ---------------------------------------------------------------------------
+
+/// Whether laps are written down, and why not when they are not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Keeps {
+    #[default]
+    Disk,
+    /// Made-up numbers.
+    Demo,
+    /// Somebody else's driving.
+    Friend,
+}
+
+impl Keeps {
+    /// The sign that recording works. True beside it when a lap is being
+    /// written down.
+    pub fn said(self, moving: bool, ru: bool) -> (&'static str, bool) {
+        let (say, on) = match (self, moving) {
+            (Keeps::Disk, true) => ("Recording", true),
+            (Keeps::Disk, false) => ("Recording waits until you drive", false),
+            (Keeps::Demo, _) => ("Demo laps are not saved", false),
+            (Keeps::Friend, _) => ("Their laps are not saved here", false),
+        };
+        (say.tr(ru), on)
+    }
+}
+
+/// What happened to the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    Written,
+    Failed,
+    /// Nothing of this session is.
+    NotKept,
+}
+
+/// The last lap finished: whether it is on disk and whether it counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LapNote {
+    pub number: i32,
+    pub time_ms: i32,
+    pub stored: Stored,
+    pub fault: Option<Fault>,
+}
+
+/// Why a lap says less than a lap should.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    Partial,
+    NoTime,
+    /// The game called it invalid. It is no best lap and no part of how
+    /// steady the driving is.
+    Invalid,
+}
+
+impl LapNote {
+    fn of(lap: &LapData, stored: Stored) -> Self {
+        Self {
+            number: lap.lap_number,
+            time_ms: lap.lap_time_ms,
+            stored,
+            fault: match lap {
+                lap if !whole(lap) => Some(Fault::Partial),
+                lap if lap.lap_time_ms <= 0 => Some(Fault::NoTime),
+                lap if !lap.valid => Some(Fault::Invalid),
+                _ => None,
+            },
+        }
+    }
+
+    pub fn said(&self, ru: bool) -> String {
+        let number = self.number.to_string();
+        let lap = match self.stored {
+            Stored::Written => "Lap {0} saved",
+            Stored::Failed => "Lap {0} was not saved: the disk refused it",
+            Stored::NotKept => "Lap {0}",
+        };
+        let mut said = tr_fmt(lap, ru, &[&number]);
+        let after = match self.fault {
+            Some(Fault::Partial) => Some("only part of it was recorded"),
+            Some(Fault::NoTime) => Some("the game gave it no time"),
+            Some(Fault::Invalid) => Some("does not count: the game called it invalid"),
+            None => None,
+        };
+        said.push_str(" · ");
+        match after {
+            Some(after) => said.push_str(after.tr(ru)),
+            None => said.push_str(&crate::consistency::lap_time(self.time_ms)),
+        }
+        said
+    }
+
+    /// Whether there is nothing wrong with it.
+    pub fn is_good(&self) -> bool {
+        self.fault.is_none() && self.stored != Stored::Failed
+    }
+}
+
+// ---------------------------------------------------------------------------
 // What is kept between readings
 // ---------------------------------------------------------------------------
 
@@ -596,7 +816,13 @@ pub struct FirstHour {
     /// By the engineer's own count. `None` until a lap has been measured.
     pub fuel_laps: Option<f32>,
     pub fuel_low: bool,
+    /// Whole laps driven in this car here.
+    pub laps: usize,
     pub lessons: Lessons,
+    pub helped: Option<Helped>,
+    pub keeps: Keeps,
+    pub last: Option<LapNote>,
+    given: Option<Given>,
     /// The car and circuit all of it is about.
     about: (String, String),
 }
@@ -608,6 +834,7 @@ impl FirstHour {
         if self.about.0 != fixed.car_model || self.about.1 != fixed.track {
             *self = Self {
                 about: (fixed.car_model.clone(), fixed.track.clone()),
+                keeps: self.keeps,
                 ..Self::default()
             };
         }
@@ -618,7 +845,72 @@ impl FirstHour {
             .fuel_laps
             .is_some_and(|laps| laps < config.alerts.fuel_warning_laps);
     }
+
+    /// Take in a finished lap, the last of `laps`: note whether it was kept,
+    /// answer the last advice, and give the next. It walks laps, so not on a
+    /// drawing thread.
+    pub fn lap_finished(
+        &mut self,
+        laps: &[LapData],
+        stored: Stored,
+        focus: Option<&Focus>,
+        corners: &[Corner],
+        repeatable: Option<&Repeatability>,
+        config: &AppConfig,
+    ) {
+        let Some(last) = laps.last() else {
+            return;
+        };
+        self.last = Some(LapNote::of(last, stored));
+        self.lessons = lessons(laps, focus, corners, repeatable, config);
+        self.helped = None;
+        if !whole(last) {
+            return;
+        }
+        self.laps += 1;
+        let ru = config.language == crate::config::Language::Russian;
+        let car = crate::debrief::debrief(last, config);
+        // A spin is no answer to anything, and no lap to measure from.
+        if focus.is_some_and(|focus| focus.lost_ms >= NOT_DRIVEN_MS) {
+            return;
+        }
+        if let Some(given) = &mut self.given {
+            given.laps += 1;
+            self.helped = given.answer(last, &car, ru);
+        }
+
+        let Some(lesson) = &self.lessons.last_lap else {
+            return;
+        };
+        let next = match lesson.place.filter(|_| lesson.cost_ms.is_some()) {
+            Some(place) => place
+                .time_ms(last)
+                .map(|then_ms| About::Corner(place, then_ms)),
+            None => car
+                .iter()
+                .find(|one| one.message == lesson.headline)
+                .map(|one| About::Car(Said::from(one))),
+        };
+        // The same corner again keeps the lap it was first measured on, for
+        // as long as the coach stays on it.
+        let still = match (&self.given, &next) {
+            (Some(given), Some(next)) if given.laps < FOLLOWED_LAPS => match (&given.about, next) {
+                (About::Corner(a, _), About::Corner(b, _)) => (a.apex - b.apex).abs() < 0.015,
+                (About::Car(a), About::Car(b)) => a.same_thing_as(b),
+                _ => false,
+            },
+            // Nothing new to say: the last advice is still the one to answer.
+            (Some(given), None) => given.laps < FOLLOWED_LAPS,
+            _ => false,
+        };
+        if !still {
+            self.given = next.map(|about| Given { about, laps: 0 });
+        }
+    }
 }
+
+/// How many laps one piece of advice is followed for.
+const FOLLOWED_LAPS: usize = 5;
 
 // ---------------------------------------------------------------------------
 // When there is nothing to read
