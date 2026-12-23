@@ -501,3 +501,31 @@ fn an_out_lap_is_placed_on_the_lap() {
         session.track_position
     );
 }
+
+/// The orientation matrix, against the same recording's velocity: the car goes
+/// where its nose points, so the two have to agree. **And left has to be left**
+/// — crosswise to it, level, on the side the circuit says.
+#[test]
+fn the_recorded_car_points_where_it_is_going() {
+    use ac_core::games::rfactor2::{layout::vehicle, others};
+    for telemetry in [decode_hex(FLYING_TELEMETRY), decode_hex(AI_TELEMETRY)] {
+        let number =
+            |at: usize| f64::from_le_bytes(telemetry[at..at + 8].try_into().expect("eight bytes"));
+        // The car's own velocity turned into the world's by the matrix.
+        let local = [0, 1, 2].map(|n| number(vehicle::LOCAL_VEL + n * 8));
+        let world = [0, 1, 2].map(|row| {
+            (0..3)
+                .map(|n| number(vehicle::ORIENTATION + row * 24 + n * 8) * local[n])
+                .sum::<f64>() as f32
+        });
+        let facing = others::facing_of(&telemetry).expect("a recorded matrix is one");
+        let [along, left, _] = facing.seen_from([0.0; 3], world);
+        assert!(along > 20.0, "{along} m/s forwards");
+        assert!(left.abs() < along * 0.1, "{left} m/s to the left");
+        // The Curva Grande takes a car heading for +z round towards +x, and
+        // it is a right-hander: so with the nose at +z, left is −x.
+        let [fx, _, fz] = facing.forward;
+        assert!((facing.left[0] + fz).abs() < 0.1, "{facing:?}");
+        assert!((facing.left[2] - fx).abs() < 0.1, "{facing:?}");
+    }
+}

@@ -20,6 +20,7 @@
 //! game dies at startup.
 
 pub mod layout;
+pub mod others;
 pub mod plugin;
 pub mod reading;
 pub mod shm;
@@ -97,6 +98,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // The plugin has no delta; the front ends measure one against the best
     // lap they recorded.
     lap_delta: false,
+    // The scoring page lists every car, and the telemetry page places it.
+    other_cars: true,
 };
 
 /// A connection to a running rFactor 2.
@@ -128,6 +131,8 @@ impl Source for RFactor2 {
         self.memory.refresh().ok()?;
         // The capabilities come filled in: one of them depends on who is
         // driving, which only the reading knows.
-        Some(reading::reading_of(self.memory.snapshot()))
+        let mut reading = reading::reading_of(self.memory.snapshot());
+        reading.around = Some(self.memory.around().clone());
+        Some(reading)
     }
 }

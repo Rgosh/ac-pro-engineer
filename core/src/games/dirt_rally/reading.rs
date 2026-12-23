@@ -91,6 +91,7 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
             ..Fixed::default()
         },
         capabilities: super::CAPABILITIES,
+        around: None,
     })
 }
 

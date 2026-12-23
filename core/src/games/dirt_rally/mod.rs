@@ -40,6 +40,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     damage: false,
     aids: false,
     lap_delta: false,
+    // One car a packet, and it is the driver's.
+    other_cars: false,
 };
 
 pub struct DirtRally {

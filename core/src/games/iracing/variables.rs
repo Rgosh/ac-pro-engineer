@@ -104,8 +104,19 @@ pub struct Row<'a> {
 impl Row<'_> {
     /// The value, or `None` where this car or this build has no such variable.
     pub fn get(&self, name: &str) -> Option<f64> {
-        let var = self.table.vars.get(name).filter(|var| var.count > 0)?;
-        let at = var.offset;
+        self.nth(name, 0)
+    }
+
+    /// One place of a variable that is a list — the `CarIdx` ones, a place
+    /// per car. `None` past its end.
+    pub fn nth(&self, name: &str, place: usize) -> Option<f64> {
+        let var = self.table.vars.get(name).filter(|var| place < var.count)?;
+        let size = match var.kind {
+            0 | 1 => 1,
+            5 => 8,
+            _ => 4,
+        };
+        let at = var.offset.checked_add(place * size)?;
         Some(match var.kind {
             0 | 1 => u8_at(&self.bytes, at) as f64,
             2 | 3 => i32_at(&self.bytes, at) as f64,

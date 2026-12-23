@@ -45,6 +45,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     damage: false,
     aids: true,
     lap_delta: true,
+    // Where they are, as Competizione does, and nothing more.
+    other_cars: true,
 };
 
 pub struct AssettoCorsaEvo {

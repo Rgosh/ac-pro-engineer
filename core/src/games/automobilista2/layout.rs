@@ -15,12 +15,16 @@ pub const VERSION: usize = 0;
 pub const GAME_STATE: usize = 8;
 pub const SESSION_STATE: usize = 12;
 pub const VIEWED: usize = 20;
+/// How many of [`PARTICIPANTS`] are in use.
+pub const NUM_PARTICIPANTS: usize = 24;
 pub const PARTICIPANTS: usize = 28;
 pub const MAX_PARTICIPANTS: usize = 64;
 
 /// `ParticipantInfo`.
 pub mod participant {
     pub const SIZE: usize = 100;
+    /// A byte: whether anybody is in this place.
+    pub const IS_ACTIVE: usize = 0;
     pub const NAME: usize = 1;
     pub const WORLD_POSITION: usize = 68;
     pub const LAP_DISTANCE: usize = 80;

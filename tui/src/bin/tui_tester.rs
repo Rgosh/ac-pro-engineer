@@ -111,6 +111,7 @@ fn create_populated_app_state() -> AppState {
         // it. A harness that left this at the default would photograph an
         // engineer with nothing to say about tyres.
         capabilities: Capabilities::all(),
+        around: None,
         fixed: Fixed {
             max_rpm: 12500,
             max_fuel_litres: 110.0,

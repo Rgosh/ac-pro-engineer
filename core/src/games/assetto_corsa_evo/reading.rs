@@ -1,7 +1,8 @@
 //! Assetto Corsa EVO's numbers, in the program's units and conventions.
 
 use super::layout::{fixed as fx, graphics as gx, physics as ph};
-use crate::games::page::{f32_at, f32s_at, i32_at, text_at, u8_at};
+use crate::games::around::{Around, OtherCar};
+use crate::games::page::{f32_at, f32s_at, i32_at, text_at, u8_at, u32_at};
 use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status};
 
 /// Every name on these pages is 33 bytes, terminator included.
@@ -82,6 +83,34 @@ fn car_of(p: &[u8], g: &[u8]) -> Car {
     }
 }
 
+/// The other cars: two halves of an id and a point in space. Which way the
+/// driver's car points is not read, so the spotter has no side to call.
+fn others_of(g: &[u8]) -> Around {
+    let me = u128_at(g, gx::PLAYER_ID);
+    let cars = (0..gx::MAX_CARS)
+        .map(|n| (u128_at(g, gx::CAR_IDS + n * 16), n))
+        .filter(|&(id, _)| id != 0 && id != me)
+        .map(|(id, n)| (id, f32s_at(g, gx::CAR_COORDINATES + n * 12)))
+        .filter(|(_, at)| *at != [0.0; 3])
+        .map(|(id, at)| OtherCar {
+            // Folded down: it has to tell sixty cars apart and no more.
+            id: (id ^ (id >> 32) ^ (id >> 64) ^ (id >> 96)) as u32 as i32,
+            position_m: Some(at),
+            ..OtherCar::default()
+        })
+        .collect();
+    Around {
+        cars,
+        ..Around::default()
+    }
+}
+
+fn u128_at(g: &[u8], at: usize) -> u128 {
+    (0..4).fold(0, |id, n| {
+        id | u128::from(u32_at(g, at + n * 4)) << (32 * n)
+    })
+}
+
 /// One tick, or `None` before the game has written its first packet.
 pub fn reading_of(p: &[u8], g: &[u8], s: &[u8]) -> Option<Reading> {
     if i32_at(g, 0) == 0 && i32_at(p, 0) == 0 {
@@ -135,6 +164,7 @@ pub fn reading_of(p: &[u8], g: &[u8], s: &[u8]) -> Option<Reading> {
         },
         car,
         capabilities,
+        around: Some(others_of(g)),
     })
 }
 
@@ -190,6 +220,20 @@ mod tests {
         assert_eq!(r.session.car_position_m[0], 123.0);
         assert_eq!(r.car.abs_level, 0);
         assert_eq!(r.fixed.track, "Imola");
+    }
+
+    #[test]
+    fn the_others_are_the_filled_places_and_not_the_drivers() {
+        let (p, mut g, s) = pages();
+        put(&mut g, gx::CAR_IDS + 16, 41u64.to_le_bytes());
+        put(&mut g, gx::CAR_COORDINATES + 12, 9f32.to_le_bytes());
+        // An id with no place yet.
+        put(&mut g, gx::CAR_IDS + 4 * 16, 43u64.to_le_bytes());
+        let around = reading_of(&p, &g, &s)
+            .and_then(|r| r.around)
+            .expect("a list");
+        assert_eq!(around.cars.len(), 1);
+        assert_eq!(around.cars[0].position_m, Some([9.0, 0.0, 0.0]));
     }
 
     /// Competizione has these fields and never fills them.

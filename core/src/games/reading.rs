@@ -23,6 +23,7 @@
 //!   capability flags are for, and why they have to be consulted.
 
 use super::Capabilities;
+use super::around::Around;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Display, Formatter};
 
@@ -501,6 +502,15 @@ pub struct Reading {
     /// difference between them is the difference between "no reading" and
     /// "four destroyed tyres".
     pub capabilities: Capabilities,
+    /// The other cars, where this copy read them from a game.
+    ///
+    /// **Not sent with a shared session**, so on a watcher's machine this is
+    /// `None` while [`Capabilities::other_cars`] is still true — which is how
+    /// a screen tells "not sent" from "not published". Skipping it leaves the
+    /// datagram what it was: small, readable by an older copy, and with
+    /// nobody's name in it but the driver's.
+    #[serde(skip)]
+    pub around: Option<Around>,
 }
 
 impl Reading {
