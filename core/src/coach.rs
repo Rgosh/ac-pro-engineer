@@ -32,13 +32,13 @@ use crate::corners::{self, CornerComparison};
 use crate::i18n::{Translate, tr_fmt};
 
 /// Below this a corner is not worth a coach's breath.
-const WORTH_MS: i32 = 60;
+pub(crate) const WORTH_MS: i32 = 60;
 
 /// How many laps a corner is kept in focus without improving.
 const PATIENCE: usize = 4;
 
 /// Where on the track two laps' corners count as the same corner.
-const SAME_CORNER: f32 = 0.015;
+pub(crate) const SAME_CORNER: f32 = 0.015;
 
 /// Which part of the corner the time went in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +306,199 @@ impl Coach {
     }
 }
 
+impl Phase {
+    /// The phase [`corners::Inside::worst`] names in words.
+    fn named(part: &str) -> Self {
+        match part {
+            "braking" => Phase::Braking,
+            "through the middle" => Phase::Middle,
+            _ => Phase::Exit,
+        }
+    }
+}
+
+/// Which part of a corner cost the most, and what it cost, from the clock
+/// read at entry, apex and exit.
+fn part_of(
+    section: &CornerComparison,
+    split: &corners::Decomposition,
+    lap: &LapData,
+    reference: &LapData,
+) -> Option<(&'static str, i32)> {
+    let section_end = split
+        .sections
+        .iter()
+        .position(|candidate| candidate.corner.number == section.corner.number)
+        .and_then(|at| split.sections.get(at + 1))
+        .map(|next| next.corner.entry)
+        .unwrap_or(f32::MAX);
+    section
+        .inside(
+            &lap.telemetry_trace,
+            &reference.telemetry_trace,
+            section_end,
+        )
+        .and_then(|inside| inside.worst())
+}
+
+/// What to do differently at a corner, before it is a sentence.
+///
+/// **Decided here once and worded here once**, because two things say it: the
+/// coach after a lap, and the training plan [`crate::journal`] draws from many
+/// sessions. A plan with its own rules would sooner or later ask for a later
+/// brake point at the corner where the coach asks for an earlier one.
+///
+/// The number is how much by, where it was measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    /// Metres.
+    BrakeLater(Option<f32>),
+    /// Deceleration short of the reference, in g.
+    BrakeHarder(Option<f32>),
+    /// Off the pedal in one movement.
+    EaseOffTheBrake,
+    /// Seconds.
+    ReleaseSooner(Option<f32>),
+    /// Slow on the way in, with nothing the pedal explains.
+    ArriveFaster,
+    /// Speed short at the slowest point, km/h.
+    CarrySpeed(Option<f32>),
+    /// Seconds.
+    ThrottleSooner(Option<f32>),
+    /// Speed short at the exit, km/h.
+    LeaveFaster(f32),
+    /// Slow on the way out, with nothing the pedal explains.
+    PowerEarlier,
+    /// It cost time, and no one thing says why.
+    Unnamed,
+}
+
+impl Change {
+    /// What to change at one corner of `lap` against `reference`.
+    pub fn at(
+        section: &CornerComparison,
+        split: &corners::Decomposition,
+        report: &braking::Report,
+        lap: &LapData,
+        reference: &LapData,
+    ) -> Self {
+        let fault = report
+            .corners
+            .iter()
+            .find(|at| at.number == section.corner.number)
+            .and_then(|at| at.fault.map(|fault| (fault, at)));
+        let phase = part_of(section, split, lap, reference).map(|(part, _)| Phase::named(part));
+        Self::of(section, fault, phase, lap.track_length_m)
+    }
+
+    fn of(
+        section: &CornerComparison,
+        fault: Option<(Fault, &braking::AtCorner)>,
+        phase: Option<Phase>,
+        track_m: f32,
+    ) -> Self {
+        match (fault, phase) {
+            // The braking analysis named it: say what it found, in the units
+            // a driver can feel.
+            (Some((Fault::Early, at)), _) => {
+                Change::BrakeLater(at.brake_delta_m.filter(|m| *m < -2.0).map(|m| -m))
+            }
+            (Some((Fault::Soft, at)), _) => {
+                Change::BrakeHarder(at.decel_delta_g.filter(|g| *g < 0.0).map(|g| -g))
+            }
+            (Some((Fault::Released, _)), _) => Change::EaseOffTheBrake,
+            (Some((Fault::Trailed, at)), _) => Change::ReleaseSooner(
+                at.trail_delta_ms
+                    .filter(|ms| *ms > 0)
+                    .map(|ms| ms as f32 / 1000.0),
+            ),
+            (Some((Fault::OverSlowed, _)), _) | (None, Some(Phase::Middle)) => Change::CarrySpeed(
+                section
+                    .speed_deltas()
+                    .map(|(_, apex, _)| apex)
+                    .filter(|kmh| *kmh < -1.0)
+                    .map(|kmh| -kmh),
+            ),
+            (None, Some(Phase::Exit)) => match section.throttle_delta_s().filter(|s| *s > 0.05) {
+                Some(late) => Change::ThrottleSooner(Some(late)),
+                None => match section
+                    .speed_deltas()
+                    .map(|(_, _, exit)| exit)
+                    .filter(|kmh| *kmh < -1.0)
+                {
+                    Some(kmh) => Change::LeaveFaster(-kmh),
+                    None => Change::PowerEarlier,
+                },
+            },
+            (None, Some(Phase::Braking)) => {
+                match section.braking_delta_m(track_m).filter(|m| *m < -2.0) {
+                    Some(metres) => Change::BrakeLater(Some(-metres)),
+                    None => Change::ArriveFaster,
+                }
+            }
+            (None, None) => Change::Unnamed,
+        }
+    }
+
+    /// The instruction: "Brake 12 m later into T5". `against` is whose lap it
+    /// was measured against, already in the reader's language.
+    pub fn said(&self, corner: &str, against: &str, ru: bool) -> String {
+        let seconds = |s: f32| format!("{s:.2} s");
+        match self {
+            Change::BrakeLater(Some(metres)) => tr_fmt(
+                "Brake {0} m later into {1}",
+                ru,
+                &[&format!("{metres:.0}"), corner],
+            ),
+            Change::BrakeLater(None) => tr_fmt("Brake later into {0}", ru, &[corner]),
+            Change::BrakeHarder(Some(g)) => tr_fmt(
+                "Brake harder into {0} — {1} g short of {2}",
+                ru,
+                &[corner, &format!("{g:.2}"), against],
+            ),
+            Change::BrakeHarder(None) => tr_fmt("Brake harder into {0}", ru, &[corner]),
+            Change::EaseOffTheBrake => tr_fmt(
+                "Ease off the brake into {0} rather than letting go in one movement",
+                ru,
+                &[corner],
+            ),
+            Change::ReleaseSooner(Some(s)) => tr_fmt(
+                "Release the brake {0} sooner in {1}",
+                ru,
+                &[&seconds(*s), corner],
+            ),
+            Change::ReleaseSooner(None) => tr_fmt("Release the brake sooner in {0}", ru, &[corner]),
+            Change::ArriveFaster => tr_fmt("Arrive at {0} with more speed", ru, &[corner]),
+            Change::CarrySpeed(Some(kmh)) => tr_fmt(
+                "Carry {0} km/h more through the middle of {1}",
+                ru,
+                &[&format!("{kmh:.0}"), corner],
+            ),
+            Change::CarrySpeed(None) => {
+                tr_fmt("Carry more speed through the middle of {0}", ru, &[corner])
+            }
+            Change::ThrottleSooner(Some(s)) => tr_fmt(
+                "Back on the throttle {0} sooner out of {1}",
+                ru,
+                &[&seconds(*s), corner],
+            ),
+            Change::ThrottleSooner(None) | Change::PowerEarlier => {
+                tr_fmt("Get on the power earlier out of {0}", ru, &[corner])
+            }
+            Change::LeaveFaster(kmh) => tr_fmt(
+                "Leave {0} {1} km/h faster — the straight after it is where it is paid for",
+                ru,
+                &[corner, &format!("{kmh:.0}")],
+            ),
+            Change::Unnamed => tr_fmt(
+                "{0} is where the lap went — compare it with your best on the corner view",
+                ru,
+                &[corner],
+            ),
+        }
+    }
+}
+
 /// The sentence for one corner.
 fn describe(
     section: &CornerComparison,
@@ -320,26 +513,8 @@ fn describe(
     let corner = format!("T{number}");
     let seconds = |ms: i32| format!("{:.2} s", ms as f32 / 1000.0);
 
-    // Which part of the corner, from the clock read at entry, apex and exit.
-    let index = split
-        .sections
-        .iter()
-        .position(|candidate| candidate.corner.number == number);
-    let section_end = index
-        .and_then(|at| split.sections.get(at + 1))
-        .map(|next| next.corner.entry)
-        .unwrap_or(f32::MAX);
-    let inside = section.inside(
-        &lap.telemetry_trace,
-        &reference.telemetry_trace,
-        section_end,
-    );
-    let worst_part = inside.as_ref().and_then(|inside| inside.worst());
-    let phase = worst_part.map(|(part, _)| match part {
-        "braking" => Phase::Braking,
-        "through the middle" => Phase::Middle,
-        _ => Phase::Exit,
-    });
+    let worst_part = part_of(section, split, lap, reference);
+    let phase = worst_part.map(|(part, _)| Phase::named(part));
 
     // Whose lap this is measured against: the session's own best, or a lap
     // somebody chose to learn from — loaded from a file or the library.
@@ -351,94 +526,8 @@ fn describe(
     .tr(ru)
     .to_string();
 
-    let fault = report
-        .corners
-        .iter()
-        .find(|at| at.number == number)
-        .and_then(|at| at.fault.map(|fault| (fault, at)));
-    let track_m = lap.track_length_m;
-
-    let instruction = match (fault, phase) {
-        // The braking analysis named it: say what it found, in the units a
-        // driver can feel.
-        (Some((Fault::Early, at)), _) => match at.brake_delta_m.filter(|m| *m < -2.0) {
-            Some(metres) => tr_fmt(
-                "Brake {0} m later into {1}",
-                ru,
-                &[&format!("{:.0}", -metres), &corner],
-            ),
-            None => tr_fmt("Brake later into {0}", ru, &[&corner]),
-        },
-        (Some((Fault::Soft, at)), _) => match at.decel_delta_g.filter(|g| *g < 0.0) {
-            Some(g) => tr_fmt(
-                "Brake harder into {0} — {1} g short of {2}",
-                ru,
-                &[&corner, &format!("{:.2}", -g), &against],
-            ),
-            None => tr_fmt("Brake harder into {0}", ru, &[&corner]),
-        },
-        (Some((Fault::Released, _)), _) => tr_fmt(
-            "Ease off the brake into {0} rather than letting go in one movement",
-            ru,
-            &[&corner],
-        ),
-        (Some((Fault::Trailed, at)), _) => match at.trail_delta_ms.filter(|ms| *ms > 0) {
-            Some(ms) => tr_fmt(
-                "Release the brake {0} sooner in {1}",
-                ru,
-                &[&seconds(ms), &corner],
-            ),
-            None => tr_fmt("Release the brake sooner in {0}", ru, &[&corner]),
-        },
-        (Some((Fault::OverSlowed, _)), _) | (None, Some(Phase::Middle)) => {
-            match section
-                .speed_deltas()
-                .map(|(_, apex, _)| apex)
-                .filter(|kmh| *kmh < -1.0)
-            {
-                Some(kmh) => tr_fmt(
-                    "Carry {0} km/h more through the middle of {1}",
-                    ru,
-                    &[&format!("{:.0}", -kmh), &corner],
-                ),
-                None => tr_fmt("Carry more speed through the middle of {0}", ru, &[&corner]),
-            }
-        }
-        (None, Some(Phase::Exit)) => match section.throttle_delta_s().filter(|s| *s > 0.05) {
-            Some(late) => tr_fmt(
-                "Back on the throttle {0} sooner out of {1}",
-                ru,
-                &[&format!("{late:.2} s"), &corner],
-            ),
-            None => match section
-                .speed_deltas()
-                .map(|(_, _, exit)| exit)
-                .filter(|kmh| *kmh < -1.0)
-            {
-                Some(kmh) => tr_fmt(
-                    "Leave {0} {1} km/h faster — the straight after it is where it is paid for",
-                    ru,
-                    &[&corner, &format!("{:.0}", -kmh)],
-                ),
-                None => tr_fmt("Get on the power earlier out of {0}", ru, &[&corner]),
-            },
-        },
-        (None, Some(Phase::Braking)) => {
-            match section.braking_delta_m(track_m).filter(|m| *m < -2.0) {
-                Some(metres) => tr_fmt(
-                    "Brake {0} m later into {1}",
-                    ru,
-                    &[&format!("{:.0}", -metres), &corner],
-                ),
-                None => tr_fmt("Arrive at {0} with more speed", ru, &[&corner]),
-            }
-        }
-        (None, None) => tr_fmt(
-            "{0} is where the lap went — compare it with your best on the corner view",
-            ru,
-            &[&corner],
-        ),
-    };
+    let instruction =
+        Change::at(section, split, report, lap, reference).said(&corner, &against, ru);
 
     let because = match worst_part {
         Some((part, ms)) => tr_fmt(
