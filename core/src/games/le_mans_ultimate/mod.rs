@@ -33,6 +33,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     lap_delta: true,
     // Its tyres are its own, whichever class the car is in.
     windows_unproven: true,
+    // rFactor 2's comes from its plugin's own page, and there is none here.
+    force_feedback: false,
     ..super::rfactor2::CAPABILITIES
 };
 

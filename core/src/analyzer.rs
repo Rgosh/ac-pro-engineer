@@ -39,6 +39,16 @@ pub struct LapData {
     /// The debrief is written from the lap alone, days later perhaps.
     #[serde(default)]
     pub windows_unproven: bool,
+    /// The game publishes no slip, so the counts of lock-ups and slides are
+    /// zero because nobody looked — see
+    /// [`Capabilities::wheel_slip`](crate::games::Capabilities::wheel_slip).
+    #[serde(default)]
+    pub no_wheel_slip: bool,
+    /// The game publishes no steering, so its smoothness and the trail
+    /// braking say nothing — see
+    /// [`Capabilities::steering`](crate::games::Capabilities::steering).
+    #[serde(default)]
+    pub no_steering: bool,
     pub save_date: String,
     #[serde(default)]
     pub from_file: bool,
@@ -496,8 +506,13 @@ pub struct TelemetryAnalyzer {
     /// from, and nothing else can tell afterwards: both are an `f32` in metres.
     track_length_measured: bool,
     /// Stamped onto every lap processed from here on, for the debrief — see
-    /// [`LapData::windows_unproven`]. Set by whoever holds the reading.
+    /// [`LapData::windows_unproven`]. Set by whoever holds the reading, with
+    /// [`Self::driven_in`].
     pub windows_unproven: bool,
+    /// The same for [`LapData::no_wheel_slip`].
+    pub no_wheel_slip: bool,
+    /// The same for [`LapData::no_steering`].
+    pub no_steering: bool,
     /// The session's corners measured over every clean lap, worked out when
     /// a lap is added rather than whenever a screen asks — it walks every
     /// lap's trace, and a front end draws sixty times a second. See
@@ -525,6 +540,8 @@ impl TelemetryAnalyzer {
             measured_length: crate::track::MeasuredLength::default(),
             track_length_measured: false,
             windows_unproven: false,
+            no_wheel_slip: false,
+            no_steering: false,
             repeatable: None,
         }
     }
@@ -618,6 +635,13 @@ impl TelemetryAnalyzer {
     // site, so the lint is acknowledged rather than worked around. `expect`
     // rather than `allow`: if the signature is ever trimmed, this goes stale
     // loudly instead of lingering.
+    /// What the game being driven does not publish, for every lap from here on.
+    pub fn driven_in(&mut self, game: crate::games::Capabilities) {
+        self.windows_unproven = game.windows_unproven;
+        self.no_wheel_slip = !game.wheel_slip;
+        self.no_steering = !game.steering;
+    }
+
     #[expect(clippy::too_many_arguments)]
     pub fn process_lap(
         &mut self,
@@ -968,7 +992,10 @@ impl TelemetryAnalyzer {
         };
 
         let radar = RadarStats {
-            smoothness: (throttle_smoothness + steering_smoothness) / 2.0 / 100.0,
+            smoothness: match self.no_steering {
+                true => throttle_smoothness,
+                false => (throttle_smoothness + steering_smoothness) / 2.0,
+            } / 100.0,
             aggression: aggro_score / 100.0,
             consistency: consistency_score / 100.0,
             tyre_mgmt: tyre_score / 100.0,
@@ -1060,6 +1087,8 @@ impl TelemetryAnalyzer {
 
         let lap_data = LapData {
             windows_unproven: self.windows_unproven,
+            no_wheel_slip: self.no_wheel_slip,
+            no_steering: self.no_steering,
             lap_number,
             lap_time_ms,
             sectors,
@@ -1452,6 +1481,44 @@ mod tests {
             .expect("a high-speed sample was measured");
         assert!((avg - 28.0).abs() < f32::EPSILON);
         assert!((dev - 0.5).abs() < f32::EPSILON);
+    }
+
+    /// Steering that is never published never moves, and a wheel that never
+    /// moves scored a hundred for smoothness.
+    #[test]
+    fn steering_nobody_published_is_not_smooth_steering() {
+        let jerky = |step: usize| Car {
+            speed_kmh: 120.0,
+            acc_g: [0.0, 1.0, if step.is_multiple_of(2) { 1.0 } else { -1.0 }],
+            ..Default::default()
+        };
+        let car: Vec<Car> = (0..50).map(jerky).collect();
+        let smoothness = |game: crate::games::Capabilities| {
+            let mut analyzer = TelemetryAnalyzer::new();
+            analyzer.driven_in(game);
+            analyzer.process_lap(
+                1,
+                90_000,
+                &car,
+                &[Session::default()],
+                [0, 0, 0],
+                "test_car".to_string(),
+                "test_track".to_string(),
+                27.5,
+                16,
+            );
+            let lap = analyzer.laps.last().expect("a lap");
+            assert_eq!(lap.no_steering, !game.steering);
+            assert_eq!(lap.no_wheel_slip, !game.wheel_slip);
+            lap.radar_stats.smoothness
+        };
+        let all = crate::games::Capabilities::all();
+        let blind = crate::games::Capabilities {
+            steering: false,
+            ..all
+        };
+        assert!(smoothness(all) >= 0.5, "half of it is the still wheel");
+        assert!(smoothness(blind) < 0.05, "the throttle's own score alone");
     }
 
     /// A lap that never got above the speed gate has nothing to measure. It

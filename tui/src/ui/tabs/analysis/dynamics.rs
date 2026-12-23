@@ -217,28 +217,36 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, lap: &ac_core::anal
         .title("Stability".tr(is_ru))
         .borders(Borders::ALL);
 
+    // A count of zero from a game that publishes no slip is nobody's count.
+    let slid = |count: i32| match lap.no_wheel_slip {
+        true => "—".to_string(),
+        false => count.to_string(),
+    };
+
     let stab_data = vec![
         Row::new(vec![
             Cell::from("Understeer|with the English beside it".tr(is_ru)),
-            Cell::from(lap.understeer_count.to_string()).style(Style::default().fg(Color::Yellow)),
+            Cell::from(slid(lap.understeer_count)).style(Style::default().fg(Color::Yellow)),
         ]),
         Row::new(vec![
             Cell::from("Oversteer|with the English beside it".tr(is_ru)),
-            Cell::from(lap.oversteer_count.to_string()).style(Style::default().fg(Color::Red)),
+            Cell::from(slid(lap.oversteer_count)).style(Style::default().fg(Color::Red)),
         ]),
         Row::new(vec![
             Cell::from("Lockups|with the English beside it".tr(is_ru)),
-            Cell::from(lap.lockup_count.to_string()).style(Style::default().fg(Color::Magenta)),
+            Cell::from(slid(lap.lockup_count)).style(Style::default().fg(Color::Magenta)),
         ]),
         Row::new(vec![
             Cell::from("Scrubbing".tr(is_ru)),
-            Cell::from(lap.scrubbing_incidents.to_string())
-                .style(Style::default().fg(Color::Yellow)),
+            Cell::from(slid(lap.scrubbing_incidents)).style(Style::default().fg(Color::Yellow)),
         ]),
         Row::new(vec![
             Cell::from("Over-rotation".tr(is_ru)),
-            Cell::from(format!("{:.0}°", lap.max_steering_over_rotation))
-                .style(Style::default().fg(Color::Red)),
+            Cell::from(match lap.no_wheel_slip || lap.no_steering {
+                true => "—".to_string(),
+                false => format!("{:.0}°", lap.max_steering_over_rotation),
+            })
+            .style(Style::default().fg(Color::Red)),
         ]),
         Row::new(vec![
             Cell::from("Peak G".tr(is_ru)),

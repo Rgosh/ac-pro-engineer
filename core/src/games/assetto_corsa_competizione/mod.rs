@@ -112,6 +112,9 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // place, lap or pit lane: ACC gives those only over its broadcasting
     // port, which this does not read.
     other_cars: true,
+    wheel_slip: true,
+    steering: true,
+    force_feedback: true,
 };
 
 /// A connection to a running Assetto Corsa Competizione.

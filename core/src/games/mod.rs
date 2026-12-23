@@ -168,6 +168,24 @@ pub struct Capabilities {
     /// the spotter say so and nothing else.
     #[serde(default)]
     pub other_cars: bool,
+
+    /// How much each tyre is slipping. Without it a lap with no lock-up counted
+    /// is a lap nobody looked at.
+    ///
+    /// These three are `true` in a reading that does not say: the builds before
+    /// them read only games that publish all of it.
+    #[serde(default = "published")]
+    pub wheel_slip: bool,
+
+    /// Where the wheel is. Without it steering that never moves reads as
+    /// perfectly smooth, and trail braking as never done.
+    #[serde(default = "published")]
+    pub steering: bool,
+
+    /// The force sent to the wheel. Without it the screen that catches
+    /// clipping would say "not clipping" for the whole session.
+    #[serde(default = "published")]
+    pub force_feedback: bool,
 }
 
 impl Capabilities {
@@ -194,8 +212,15 @@ impl Capabilities {
             lap_delta: true,
             windows_unproven: false,
             other_cars: true,
+            wheel_slip: true,
+            steering: true,
+            force_feedback: true,
         }
     }
+}
+
+fn published() -> bool {
+    true
 }
 
 /// A running simulator, as far as the rest of the program is concerned.
@@ -240,5 +265,18 @@ mod tests {
         );
         let read: Capabilities = serde_json::from_value(sent).expect("still read");
         assert!(!read.windows_unproven);
+    }
+
+    /// The same for the three that are true until a game says otherwise.
+    #[test]
+    fn an_older_reading_published_its_wheel() {
+        let mut sent = serde_json::to_value(Capabilities::default()).expect("json");
+        for flag in ["wheel_slip", "steering", "force_feedback"] {
+            let fields = sent.as_object_mut().expect("an object");
+            assert_eq!(fields.remove(flag), Some(false.into()), "{flag}");
+        }
+        let read: Capabilities = serde_json::from_value(sent).expect("still read");
+        assert!(read.wheel_slip && read.steering && read.force_feedback);
+        assert!(!read.sectors, "and nothing else is assumed");
     }
 }

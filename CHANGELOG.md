@@ -56,6 +56,9 @@ All notable changes to this project will be documented in this file.
 - Setting up no longer reinstalls or downgrades a bridge that is new enough.
 - The OBS page answers only requests addressed to this computer, and one slow
   client no longer holds up the rest.
+- **A game that does not publish slip, steering or force feedback is not read
+  as one where they are zero.** The FFB tab would have called a missing force a
+  weak one and advised more gain.
 - **No verdict on tyres or brakes without a window to judge by.** A car whose
   class has no trustworthy numbers was judged by a GT3's.
 - The libraries that read files and web addresses are updated past four

@@ -402,8 +402,11 @@ fn render_live_stats(f: &mut Frame<'_>, area: Rect, app: &AppState) {
             ]),
             Row::new(vec![
                 Cell::from("Steer").style(Style::default().fg(Color::Gray)),
-                Cell::from(format!("{:.0}°", phys.steer_angle * 360.0))
-                    .style(Style::default().fg(Color::White)),
+                Cell::from(match app.capabilities().is_none_or(|game| game.steering) {
+                    true => format!("{:.0}°", phys.steer_angle * 360.0),
+                    false => "—".to_string(),
+                })
+                .style(Style::default().fg(Color::White)),
             ]),
         ];
 

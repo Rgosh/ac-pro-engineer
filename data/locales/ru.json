@@ -782,5 +782,7 @@
   "The gaps are measured while you are driving.": "Интервалы считаются, пока вы едете.",
   "In the pit lane. The gaps come back on the track.": "Вы на пит-лейне. Интервалы вернутся на трассе.",
   "This game gives positions only: a car ahead is placed once you have driven that stretch yourself.": "Игра даёт только координаты: машину впереди видно, когда вы сами проедете этот участок.",
-  "No other car on the road.": "На трассе больше никого."
+  "No other car on the road.": "На трассе больше никого.",
+  "NOT MEASURED": "НЕ ИЗМЕРЕНО",
+  "This game does not publish the force sent to the wheel.": "Эта игра не передаёт усилие, которое идёт на руль."
 }

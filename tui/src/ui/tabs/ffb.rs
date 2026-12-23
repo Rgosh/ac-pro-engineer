@@ -36,8 +36,19 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, engineer: &Engineer
         };
 
     // The four verdicts, worst first, as one expression: the wheel is either
-    // clipping hard, clipping a little, too weak to feel, or right.
-    let (ffb_status_color, status_text, recommendation) = if clip_ratio > 0.02 {
+    // clipping hard, clipping a little, too weak to feel, or right. **None of
+    // them where the game does not publish the force**: a zero read as a weak
+    // signal, and the advice was to turn the gain up.
+    let measured = app
+        .capabilities()
+        .is_none_or(|capabilities| capabilities.force_feedback);
+    let (ffb_status_color, status_text, recommendation) = if !measured {
+        (
+            Color::DarkGray,
+            "NOT MEASURED".tr(is_ru),
+            "This game does not publish the force sent to the wheel.".tr(is_ru),
+        )
+    } else if clip_ratio > 0.02 {
         (
             Color::Red,
             "CRITICAL CLIPPING".tr(is_ru),
@@ -77,8 +88,13 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, engineer: &Engineer
         Line::from(vec![
             Span::raw("Detail Loss (Clip): ".tr(is_ru)),
             Span::styled(
-                format!("{:.1}%", clip_ratio * 100.0),
-                Style::default().fg(if clip_ratio > 0.0 {
+                match measured {
+                    true => format!("{:.1}%", clip_ratio * 100.0),
+                    false => "—".to_string(),
+                },
+                Style::default().fg(if !measured {
+                    Color::DarkGray
+                } else if clip_ratio > 0.0 {
                     Color::Red
                 } else {
                     Color::Green
@@ -88,7 +104,10 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, engineer: &Engineer
         Line::from(vec![
             Span::raw("Current Force: ".tr(is_ru)),
             Span::styled(
-                format!("{:.0}%", last_ffb.abs() * 100.0),
+                match measured {
+                    true => format!("{:.0}%", last_ffb.abs() * 100.0),
+                    false => "—".to_string(),
+                },
                 Style::default().fg(Color::White),
             ),
         ]),
@@ -265,4 +284,53 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, engineer: &Engineer
         ]));
 
     f.render_widget(chart, layout[1]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ac_core::config::AppConfig;
+    use ac_core::games::{Capabilities, Car, Reading, Session};
+    use ac_core::session_info::SessionInfo;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    /// The screen after ten seconds of a game that reports no force at all.
+    fn drawn(force_feedback: bool) -> String {
+        let capabilities = Capabilities {
+            force_feedback,
+            ..Capabilities::all()
+        };
+        let mut app = AppState::new();
+        app.config.language = ac_core::config::Language::English;
+        app.reading = Some(Reading {
+            capabilities,
+            ..Default::default()
+        });
+        let mut engineer = Engineer::new(&AppConfig::default());
+        engineer.update_capabilities(capabilities);
+        for _ in 0..700 {
+            engineer.update(
+                &Car::default(),
+                &Session::default(),
+                &SessionInfo::default(),
+            );
+        }
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("a terminal");
+        terminal
+            .draw(|frame| render(frame, frame.size(), &app, &engineer))
+            .expect("drawn");
+        let cells = terminal.backend().buffer().content.iter();
+        cells.map(|cell| cell.symbol()).collect()
+    }
+
+    /// A missing force read as a weak one, and the advice was to turn the
+    /// wheel up.
+    #[test]
+    fn a_force_nobody_published_is_not_a_weak_one() {
+        let silent = drawn(false);
+        assert!(silent.contains("NOT MEASURED"), "{silent}");
+        assert!(!silent.contains("increase Gain"), "{silent}");
+        assert!(drawn(true).contains("increase Gain"), "the control");
+    }
 }

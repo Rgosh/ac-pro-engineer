@@ -103,6 +103,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     windows_unproven: false,
     // The scoring page lists every car, and the telemetry page places it.
     other_cars: true,
+    // The force has a page of its own in the plugin.
+    wheel_slip: true,
+    steering: true,
+    force_feedback: true,
 };
 
 /// A connection to a running rFactor 2.

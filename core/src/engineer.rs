@@ -1053,8 +1053,12 @@ impl Engineer {
         let brake_smoothness = (100.0 - (brake_diff * 1000.0)).clamp(0.0, 100.0);
         let steer_smoothness = (100.0 - (steer_diff * 500.0)).clamp(0.0, 100.0);
 
-        self.driving_style.smoothness = 0.95 * self.driving_style.smoothness
-            + 0.05 * (throttle_smoothness + brake_smoothness + steer_smoothness) / 3.0;
+        // A wheel nobody publishes never moves, which is not smooth steering.
+        let smoothness = match self.capabilities.steering {
+            true => (throttle_smoothness + brake_smoothness + steer_smoothness) / 3.0,
+            false => (throttle_smoothness + brake_smoothness) / 2.0,
+        };
+        self.driving_style.smoothness = 0.95 * self.driving_style.smoothness + 0.05 * smoothness;
 
         self.driving_style.prev_gas = car.throttle;
         self.driving_style.prev_brake = car.brake;

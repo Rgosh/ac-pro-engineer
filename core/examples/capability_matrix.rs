@@ -39,6 +39,9 @@ const ROWS: &[Row] = &[
     ("live delta", |c| c.lap_delta),
     ("tyre and brake windows", |c| !c.windows_unproven),
     ("the other cars", |c| c.other_cars),
+    ("wheel slip", |c| c.wheel_slip),
+    ("steering", |c| c.steering),
+    ("force feedback", |c| c.force_feedback),
     ("in-game panel", |c| c.in_game_panel),
 ];
 

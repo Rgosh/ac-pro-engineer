@@ -44,6 +44,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     windows_unproven: true,
     // One car a packet, and it is the driver's.
     other_cars: false,
+    // Not in what it publishes; the reading leaves them at zero.
+    wheel_slip: false,
+    steering: false,
+    force_feedback: false,
 };
 
 pub struct ForzaHorizon {

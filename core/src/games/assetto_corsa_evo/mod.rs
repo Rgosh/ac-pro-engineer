@@ -48,6 +48,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     windows_unproven: true,
     // Where they are, as Competizione does, and nothing more.
     other_cars: true,
+    // Not in what it publishes; the reading leaves them at zero.
+    wheel_slip: true,
+    steering: true,
+    force_feedback: false,
 };
 
 pub struct AssettoCorsaEvo {

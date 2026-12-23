@@ -187,6 +187,8 @@ fn create_populated_app_state() -> AppState {
         lap_number: 4,
         lap_time_ms: 81452,
         windows_unproven: false,
+        no_wheel_slip: false,
+        no_steering: false,
         sectors: [24120, 28350, 28982],
         valid: true,
         car_model: "Ferrari SF70H".to_string(),

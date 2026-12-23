@@ -58,6 +58,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     windows_unproven: true,
     // The `CarIdx` arrays, and the sim's own word for who is alongside.
     other_cars: true,
+    // Not in what it publishes; the reading leaves them at zero.
+    wheel_slip: false,
+    steering: true,
+    force_feedback: true,
 };
 
 pub struct IRacing {
