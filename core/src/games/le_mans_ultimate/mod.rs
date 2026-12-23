@@ -31,8 +31,29 @@ pub fn telemetry_is_reachable() -> bool {
 pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     lap_delta: true,
+    // Its tyres are its own, whichever class the car is in.
+    windows_unproven: true,
     ..super::rfactor2::CAPABILITIES
 };
+
+/// The folder Steam installs it into.
+pub const INSTALL_DIR: &str = "Le Mans Ultimate";
+
+/// Its setups are rFactor 2's files, in a folder of its own. Read, never
+/// written; see `rfactor2::setups`.
+pub fn setups_root(_configured_docs: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    super::rfactor2::setups::root_of(INSTALL_DIR)
+}
+
+pub fn scan_setups(
+    car: &str,
+    track: &str,
+    _configured_docs: &std::path::Path,
+) -> Vec<crate::setup_manager::CarSetup> {
+    setups_root(None)
+        .map(|root| super::rfactor2::setups::scan(&root, car, track))
+        .unwrap_or_default()
+}
 
 pub struct LeMansUltimate {
     page: Page<{ layout::PAGE.1 }>,

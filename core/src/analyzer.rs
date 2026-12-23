@@ -33,6 +33,12 @@ pub struct LapData {
     /// laps saved before this existed, which is what `serde(default)` says.
     #[serde(default)]
     pub track_length_measured: bool,
+    /// Whether the game this lap was driven in is one the tyre and brake
+    /// windows were never checked against — see
+    /// [`Capabilities::windows_unproven`](crate::games::Capabilities::windows_unproven).
+    /// The debrief is written from the lap alone, days later perhaps.
+    #[serde(default)]
+    pub windows_unproven: bool,
     pub save_date: String,
     #[serde(default)]
     pub from_file: bool,
@@ -489,6 +495,9 @@ pub struct TelemetryAnalyzer {
     /// A front end that says "7004 m" should be able to say where that came
     /// from, and nothing else can tell afterwards: both are an `f32` in metres.
     track_length_measured: bool,
+    /// Stamped onto every lap processed from here on, for the debrief — see
+    /// [`LapData::windows_unproven`]. Set by whoever holds the reading.
+    pub windows_unproven: bool,
     /// The session's corners measured over every clean lap, worked out when
     /// a lap is added rather than whenever a screen asks — it walks every
     /// lap's trace, and a front end draws sixty times a second. See
@@ -515,6 +524,7 @@ impl TelemetryAnalyzer {
             track_length_m: 0.0,
             measured_length: crate::track::MeasuredLength::default(),
             track_length_measured: false,
+            windows_unproven: false,
             repeatable: None,
         }
     }
@@ -1049,6 +1059,7 @@ impl TelemetryAnalyzer {
         };
 
         let lap_data = LapData {
+            windows_unproven: self.windows_unproven,
             lap_number,
             lap_time_ms,
             sectors,

@@ -71,7 +71,10 @@ pub struct Capabilities {
     pub tyre_edge_temps: bool,
     /// Per-sector timing.
     pub sectors: bool,
-    /// The car's setup can be read from disk.
+    /// The car's setup can be read from disk **and one can be written back** —
+    /// what a front end offers an install button for. rFactor 2's are only
+    /// read, so this is `false` there; its
+    /// [`Backend::setups`](registry::Backend::setups) is what lists them.
     pub setups: bool,
     /// Tyre wear is published.
     pub tyre_wear: bool,
@@ -142,6 +145,20 @@ pub struct Capabilities {
     /// shows none.
     #[serde(default)]
     pub lap_delta: bool,
+    /// Nobody has checked the tyre and brake windows of
+    /// [`CarClass`] against this game.
+    ///
+    /// They were taken from Assetto Corsa, Competizione and what is published
+    /// about them; a GT3 on another simulator's tyre has another pressure to
+    /// aim for. Where this is set the engineer names no target and raises no
+    /// tyre or brake temperature — unless the driver typed numbers of their
+    /// own, which outrank any table. It is cleared when a stint recorded in
+    /// the game has been held against the table.
+    ///
+    /// The other way round from its neighbours, so that a reading from a
+    /// build that did not send it is judged as it always was.
+    #[serde(default)]
+    pub windows_unproven: bool,
 }
 
 impl Capabilities {
@@ -166,6 +183,7 @@ impl Capabilities {
             damage: true,
             aids: true,
             lap_delta: true,
+            windows_unproven: false,
         }
     }
 }
@@ -193,4 +211,24 @@ pub trait Source {
     /// the game is not running, or has not published yet — which is a normal
     /// state and not an error.
     fn poll(&mut self) -> Option<Reading>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Capabilities;
+
+    /// A reading from a build that had not heard of the flag is judged by the
+    /// windows, as it was in that build.
+    #[test]
+    fn an_older_reading_has_its_windows() {
+        let mut sent = serde_json::to_value(Capabilities::all()).expect("json");
+        assert!(
+            sent.as_object_mut()
+                .expect("an object")
+                .remove("windows_unproven")
+                .is_some()
+        );
+        let read: Capabilities = serde_json::from_value(sent).expect("still read");
+        assert!(!read.windows_unproven);
+    }
 }

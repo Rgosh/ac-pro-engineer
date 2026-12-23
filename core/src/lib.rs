@@ -61,6 +61,7 @@ pub mod ring_buffer;
 pub mod session_info;
 pub mod session_report;
 pub mod setup_manager;
+pub mod setup_words;
 pub mod shifts;
 pub mod slips;
 pub mod steady;

@@ -271,7 +271,7 @@ fn plain(text: &str) -> String {
 
 /// How much a location folder's name looks like the track's: one contains
 /// the other, then words in common.
-fn likeness(folder: &str, track: &str) -> usize {
+pub(super) fn likeness(folder: &str, track: &str) -> usize {
     let (f, t) = (plain(folder), plain(track));
     if f.is_empty() || t.is_empty() {
         return 0;

@@ -13,7 +13,7 @@
 //! **A draft leaves this file for a `Support::Playable` entry** once
 //! `tests_suite` holds its recording.
 
-use super::registry::{Backend, Connect};
+use super::registry::{Backend, Connect, SetupStore};
 use super::{
     Source, assetto_corsa_evo, automobilista2, beamng, dirt_rally, forza_horizon, iracing,
     le_mans_ultimate,
@@ -68,13 +68,24 @@ static DRAFTS: [(super::GameId, Backend); 8] = [
     ),
     (
         le_mans_ultimate::GAME_ID,
-        draft(
-            le_mans_ultimate::CAPABILITIES,
-            le_mans_ultimate::PROCESS_NAMES,
-            le_mans_ultimate::APP_ID,
-            le_mans_ultimate::telemetry_is_reachable,
-            || Ok(Box::new(le_mans_ultimate::LeMansUltimate::connect()?) as Box<dyn Source + Send>),
-        ),
+        Backend {
+            // rFactor 2's files, listed and never written.
+            setups: Some(SetupStore {
+                scan: le_mans_ultimate::scan_setups,
+                root: le_mans_ultimate::setups_root,
+                write: None,
+            }),
+            ..draft(
+                le_mans_ultimate::CAPABILITIES,
+                le_mans_ultimate::PROCESS_NAMES,
+                le_mans_ultimate::APP_ID,
+                le_mans_ultimate::telemetry_is_reachable,
+                || {
+                    Ok(Box::new(le_mans_ultimate::LeMansUltimate::connect()?)
+                        as Box<dyn Source + Send>)
+                },
+            )
+        },
     ),
     (
         iracing::GAME_ID,

@@ -52,6 +52,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     damage: false,
     aids: true,
     lap_delta: true,
+    windows_unproven: true,
 };
 
 pub struct IRacing {

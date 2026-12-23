@@ -41,6 +41,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     damage: false,
     aids: false,
     lap_delta: false,
+    windows_unproven: true,
 };
 
 pub struct ForzaHorizon {
