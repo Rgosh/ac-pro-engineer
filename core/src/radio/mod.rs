@@ -600,6 +600,8 @@ pub struct Station {
     /// Where the car is — car, circuit, layout — and this driver's own best
     /// there, read from the records once each time the place changes.
     here: Option<([String; 3], i32)>,
+    /// See [`Self::hold_clock`].
+    held_ms: Option<u64>,
     rivals: Rivals,
     spotter: Spotter,
     /// What the spotter saw on the last look, until it is on the radio.
@@ -623,6 +625,7 @@ impl Station {
             sound: None,
             started: std::time::Instant::now(),
             here: None,
+            held_ms: None,
             rivals: Rivals::default(),
             spotter: Spotter::default(),
             spotted: None,
@@ -634,12 +637,7 @@ impl Station {
     /// Here because the gaps, the spotter and what is said about either have
     /// to be of one moment and by one clock.
     pub fn look(&mut self, reading: &crate::games::Reading) {
-        self.look_at(self.now_ms(), reading);
-    }
-
-    /// [`Self::look`] by a clock of the caller's, in milliseconds: for a
-    /// session that is not going by at the speed of the wall's.
-    pub fn look_at(&mut self, now: u64, reading: &crate::games::Reading) {
+        let now = self.now_ms();
         let gaps = self.rivals.update(now, reading);
         // A call a tick had no use for is of a moment that has gone.
         self.spotted = self.spotter.update(now, reading, gaps);
@@ -655,8 +653,17 @@ impl Station {
         self.spotter.alongside()
     }
 
+    /// It is this moment, in milliseconds, until told otherwise: for a session
+    /// that is not going by at the speed of the wall's clock. Every gap is in
+    /// seconds, and has to be in that session's. Nothing is spoken from here
+    /// on — nobody can talk along to twenty minutes in ten seconds.
+    pub fn hold_clock(&mut self, now_ms: u64) {
+        self.held_ms = Some(now_ms);
+    }
+
     fn now_ms(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        self.held_ms
+            .unwrap_or_else(|| self.started.elapsed().as_millis() as u64)
     }
 
     /// This driver's own best where the car is now. The records are read
@@ -727,7 +734,7 @@ impl Station {
         let Some(call) = self.radio.tick(&moment) else {
             return;
         };
-        if !config.voice_on || call.over_another {
+        if !config.voice_on || call.over_another || self.held_ms.is_some() {
             return;
         }
         let sound = config.sound();
@@ -1281,7 +1288,6 @@ mod tests {
         use crate::config::RadioConfig;
         use crate::engineer::Engineer;
         use crate::games::{Around, Beside};
-        use std::time::Instant;
         let engineer = Engineer::new(&crate::config::AppConfig::default());
         for on in [true, false] {
             let config = RadioConfig {
@@ -1300,9 +1306,9 @@ mod tests {
                 ..Around::default()
             });
             let mut station = Station::new();
-            let began = Instant::now();
             let mut shown = None;
-            while began.elapsed().as_millis() < 400 && shown.is_none() {
+            for tick in 0..20 {
+                station.hold_clock(tick * 20);
                 station.look(&reading);
                 station.tick(
                     &config,
@@ -1312,8 +1318,7 @@ mod tests {
                     &engineer,
                     &[],
                 );
-                shown = station.subtitle(&config).map(|s| s.text.clone());
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                shown = shown.or(station.subtitle(&config).map(|s| s.text.clone()));
             }
             assert_eq!(shown.as_deref() == Some("Car left."), on, "{shown:?}");
         }

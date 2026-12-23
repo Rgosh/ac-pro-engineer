@@ -50,6 +50,10 @@ use crate::i18n::{Translate, tr_fmt};
 
 /// Marks round the lap: 20 metres apart at Monza, 80 at the Nordschleife.
 pub const MARKS: usize = 256;
+/// Points the driver's own line is kept at, for a game that gives only
+/// positions: 25 metres apart at the Nordschleife, close enough that the
+/// straight between two of them does not cut a hairpin.
+const ROAD_POINTS: usize = 1024;
 /// How many cars each way are kept.
 pub const SHOWN: usize = 4;
 /// The furthest a car may be from the driver's own line and still be on the
@@ -143,13 +147,15 @@ pub struct Rival {
 }
 
 impl Rival {
-    /// What to call it: the driver, the number on the door, or the game's own
-    /// number for the car.
-    pub fn label(&self) -> String {
+    /// What to call it: the driver, the number on the door, or — in words, so
+    /// that it is not taken for that — the game's own number for the car.
+    pub fn label(&self, russian: bool) -> String {
         if !self.name.is_empty() {
             self.name.to_string()
+        } else if !self.number.is_empty() {
+            format!("#{}", self.number)
         } else {
-            format!("#{}", self.number_or_id())
+            tr_fmt("car {0}", russian, &[&self.id.to_string()])
         }
     }
 
@@ -162,13 +168,6 @@ impl Rival {
                 &[&format!("{:.0}", laps.ceil().max(1.0))],
             ),
             None => self.trend.word(russian).to_string(),
-        }
-    }
-
-    fn number_or_id(&self) -> String {
-        match self.number.is_empty() {
-            true => self.id.to_string(),
-            false => self.number.to_string(),
         }
     }
 
@@ -279,13 +278,17 @@ impl Passed {
         // Asked every tick of a car in the pits; there is nothing to forget
         // twice.
         if self.last.is_some() {
-            *self = Self::default();
+            *self = Self {
+                // On by two, so that no gap from before is ever taken for the
+                // one a lap ago.
+                turns: self.turns.saturating_add(2),
+                ..Self::default()
+            };
         }
     }
 
-    /// The car is at `now_at` at `clock`. Calls `crossed` with each mark
-    /// passed since the last look, and how far between the two looks it was.
-    fn seen(&mut self, now_at: f32, clock: f64, mut crossed: impl FnMut(usize, f32)) {
+    /// The car is at `now_at` at `clock`.
+    fn seen(&mut self, now_at: f32, clock: f64) {
         let Some((from, when)) = self.last else {
             self.last = Some((now_at, clock));
             return;
@@ -316,7 +319,6 @@ impl Passed {
             }
             self.at[index] = began + (clock - began) * f64::from(share);
             self.newest = Some(index);
-            crossed(index, share);
             mark += 1.0;
         }
     }
@@ -329,6 +331,8 @@ struct Gap {
     shown: Option<(f32, f64, Method)>,
     /// The signed gap at each mark, and which time round it was.
     before: Vec<(u32, f32)>,
+    /// Which of the two was in front when it was last compared.
+    ahead: Option<bool>,
     /// The last mark compared, so one passing counts once.
     compared: Option<(u32, usize)>,
     per_lap: Option<f32>,
@@ -342,6 +346,7 @@ impl Default for Gap {
         Self {
             shown: None,
             before: vec![(u32::MAX, 0.0); MARKS],
+            ahead: None,
             compared: None,
             per_lap: None,
             samples: 0,
@@ -366,6 +371,18 @@ impl Gap {
         });
     }
 
+    /// Which of the two is in front now. Once they have swapped, everything
+    /// before is about another chase — and by another count, since the turns
+    /// are the ones of whichever car is behind.
+    fn side(&mut self, ahead: bool) {
+        if self.ahead.replace(ahead) != Some(ahead) {
+            self.before.fill((u32::MAX, 0.0));
+            self.compared = None;
+            self.per_lap = None;
+            self.samples = 0;
+        }
+    }
+
     /// The gap at this mark, against the same one a lap ago.
     fn compare(&mut self, turn: u32, mark: usize, gap: f32) {
         if self.compared == Some((turn, mark)) {
@@ -374,10 +391,8 @@ impl Gap {
         self.compared = Some((turn, mark));
         let (last_turn, last) = std::mem::replace(&mut self.before[mark], (turn, gap));
         if last_turn.checked_add(1) != Some(turn) {
-            return;
-        }
-        if last.signum() != gap.signum() {
-            // One has passed the other: another chase, from the start.
+            // Nothing here from a lap ago: a figure from before the break is
+            // about a chase that has gone.
             self.per_lap = None;
             self.samples = 0;
             return;
@@ -418,7 +433,8 @@ impl Gap {
     }
 }
 
-/// The road as the driver has driven it: where each mark is in the world.
+/// The road as the driver has driven it: where each of [`ROAD_POINTS`]
+/// is in the world.
 #[derive(Debug, Clone)]
 struct Road {
     at: Vec<Option<[f32; 3]>>,
@@ -427,12 +443,30 @@ struct Road {
 impl Default for Road {
     fn default() -> Self {
         Self {
-            at: vec![None; MARKS],
+            at: vec![None; ROAD_POINTS],
         }
     }
 }
 
 impl Road {
+    /// The driver has gone from one place on the lap to another, seen at two
+    /// points in space: every road point between them is on that line.
+    fn lay(&mut self, (from, a): (f32, [f32; 3]), (to, b): (f32, [f32; 3])) {
+        let step = ahead_by(from, to);
+        if !(step > 0.0 && step <= JUMP) || a == [0.0; 3] || b == [0.0; 3] {
+            return;
+        }
+        let points = ROAD_POINTS as f32;
+        let mut point = (from * points).floor() + 1.0;
+        while point <= (from + step) * points {
+            let share = ((point / points - from) / step).clamp(0.0, 1.0);
+            self.at[point as usize % ROAD_POINTS] = Some(std::array::from_fn(|axis| {
+                a[axis] + (b[axis] - a[axis]) * share
+            }));
+            point += 1.0;
+        }
+    }
+
     /// How far round the lap this point is, or `None` where it is nowhere
     /// near road that has been driven.
     ///
@@ -442,19 +476,19 @@ impl Road {
     fn place(&self, point: [f32; 3], was: Option<f32>) -> Option<f32> {
         let around = |from: usize, count: usize| {
             (0..count)
-                .filter_map(|n| self.on_stretch((from + n) % MARKS, point))
+                .filter_map(|n| self.on_stretch((from + n) % ROAD_POINTS, point))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
         };
         let near = was.and_then(|was| {
-            let mark = (was * MARKS as f32) as usize % MARKS;
-            around((mark + MARKS - 6) % MARKS, 13)
+            let mark = (was * ROAD_POINTS as f32) as usize % ROAD_POINTS;
+            around((mark + ROAD_POINTS - 24) % ROAD_POINTS, 49)
         });
-        near.or_else(|| around(0, MARKS)).map(|(at, _)| at)
+        near.or_else(|| around(0, ROAD_POINTS)).map(|(at, _)| at)
     }
 
     /// Where on the stretch after `mark`, and how far off it in metres.
     fn on_stretch(&self, mark: usize, point: [f32; 3]) -> Option<(f32, f32)> {
-        let (a, b) = (self.at[mark]?, self.at[(mark + 1) % MARKS]?);
+        let (a, b) = (self.at[mark]?, self.at[(mark + 1) % ROAD_POINTS]?);
         let along: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
         let to: [f32; 3] = std::array::from_fn(|i| point[i] - a[i]);
         let length_sq: f32 = along.iter().map(|d| d * d).sum();
@@ -467,7 +501,7 @@ impl Road {
             .map(|i| (to[i] - along[i] * share).powi(2))
             .sum::<f32>()
             .sqrt();
-        (off <= ROAD_M).then(|| (((mark as f32 + share) / MARKS as f32).fract(), off))
+        (off <= ROAD_M).then(|| (((mark as f32 + share) / ROAD_POINTS as f32).fract(), off))
     }
 }
 
@@ -488,7 +522,8 @@ pub struct Rivals {
     /// The car, the circuit and the session all of this is about.
     here: Option<(String, String, SessionKind)>,
     me: Passed,
-    my_position: Option<[f32; 3]>,
+    /// Where the driver was on the last look: on the lap, and in space.
+    was: Option<(f32, [f32; 3])>,
     road: Road,
     cars: HashMap<i32, Known>,
     picture: Picture,
@@ -589,7 +624,7 @@ impl Rivals {
                 known.passed.forget();
                 continue;
             };
-            known.passed.seen(at, clock, |_, _| {});
+            known.passed.seen(at, clock);
             if session.in_pit_lane {
                 continue;
             }
@@ -604,6 +639,7 @@ impl Rivals {
                 false => (&them, &me),
             };
             let sign = if apart >= 0.0 { 1.0 } else { -1.0 };
+            known.gap.side(apart >= 0.0);
             let passing = between(follower.passed, leader.passed, clock);
             let measured = match passing {
                 Some((gap, _)) if !all_but_stopped(leader, follower) => {
@@ -701,25 +737,16 @@ impl Rivals {
 
     /// The driver's own passing times, and the road under them.
     fn drive(&mut self, at: f32, position: [f32; 3], in_pits: bool) {
-        let from = self.my_position.replace(position);
+        let was = self.was.replace((at, position));
         if in_pits {
             // The pit lane is not the road, and its times are nobody's pace.
             self.me.forget();
             return;
         }
-        let Self {
-            me, road, clock, ..
-        } = self;
-        me.seen(at, *clock, |mark, share| {
-            if let Some(from) = from
-                && position != [0.0; 3]
-                && from != [0.0; 3]
-            {
-                road.at[mark] = Some(std::array::from_fn(|axis| {
-                    from[axis] + (position[axis] - from[axis]) * share
-                }));
-            }
-        });
+        self.me.seen(at, self.clock);
+        if let Some(was) = was {
+            self.road.lay(was, (at, position));
+        }
     }
 }
 
@@ -976,6 +1003,38 @@ mod tests {
         assert!(picture.ahead.is_empty());
     }
 
+    /// Two that swap places, over and over: the gap a lap ago was with the
+    /// other in front, and is nothing to compare this one with.
+    #[test]
+    fn a_car_that_was_passed_is_another_chase() {
+        let mut rivals = Rivals::default();
+        // Three seconds ahead for two laps, then two behind and falling back.
+        let gap = |t: f64| match t < 150.0 {
+            true => 3.0,
+            false => (3.0 - (t - 150.0) * 0.5).max(-2.0) - (t - 150.0) * 0.005,
+        };
+        drive(
+            &mut rivals,
+            (20.0, 200.0),
+            |t| vec![other(1, t + gap(t), LAP_S)],
+            |now, picture| {
+                for rival in &picture.behind {
+                    assert_eq!(rival.trend, Trend::Unknown, "{rival:?} at {now}");
+                }
+            },
+        );
+        assert_eq!(rivals.picture().behind.len(), 1);
+        drive(
+            &mut rivals,
+            (200.0, 260.0),
+            |t| vec![other(1, t + gap(t), LAP_S)],
+            |_, _| {},
+        );
+        let behind = rivals.picture().behind[0];
+        assert_eq!(behind.trend, Trend::Opening);
+        assert!((behind.per_lap_s.unwrap() - 0.3).abs() < 0.1, "{behind:?}");
+    }
+
     /// Back to its garage: across half the lap between two looks. Its old
     /// passing times are not a gap to where it is now.
     #[test]
@@ -1065,7 +1124,38 @@ mod tests {
         // No laps, no class and no name are published, and none are made up.
         assert_eq!(picture.ahead[0].laps_ahead, None);
         assert_eq!(picture.ahead[0].same_class, None);
-        assert_eq!(picture.ahead[0].label(), "#1");
+        assert_eq!(picture.ahead[0].label(false), "car 1");
+    }
+
+    /// A hairpin on the longest lap there is: the road is kept finely enough
+    /// that a car in the middle of it is not lost off the outside of a chord.
+    #[test]
+    fn a_car_in_a_hairpin_is_still_on_the_road() {
+        const LAP_M: f32 = 25_000.0;
+        const RADIUS_M: f32 = 18.0;
+        // A hundred metres in, round, and back the other way.
+        let on = |metres: f32, wide: f32| -> [f32; 3] {
+            let turn = ((metres - 100.0) / RADIUS_M).clamp(0.0, std::f32::consts::PI);
+            let past = (metres - 100.0 - std::f32::consts::PI * RADIUS_M).max(0.0);
+            let radius = RADIUS_M + wide;
+            [
+                metres.min(100.0) + radius * turn.sin() - past,
+                3.0,
+                RADIUS_M - radius * turn.cos(),
+            ]
+        };
+        let mut road = Road::default();
+        for metres in 0..250 {
+            let (from, to) = (metres as f32, metres as f32 + 1.0);
+            road.lay((from / LAP_M, on(from, 0.0)), (to / LAP_M, on(to, 0.0)));
+        }
+        let mut was = None;
+        for metres in 30..220 {
+            let at = road.place(on(metres as f32, 3.0), was);
+            let found = at.unwrap_or_else(|| panic!("lost at {metres} m")) * LAP_M;
+            assert!((found - metres as f32).abs() < 12.0, "{found} at {metres}");
+            was = at;
+        }
     }
 
     /// The driver in the pit lane, a game with one car, and a session from
