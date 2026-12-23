@@ -233,7 +233,12 @@ mod tests {
         /// The static page as a game speaking this version writes it.
         fn version(&self, version: &str) {
             let mut stat = vec![0u8; 688];
-            for (slot, unit) in stat.chunks_exact_mut(2).zip(version.encode_utf16()) {
+            for (slot, unit) in stat
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(version.encode_utf16())
+            {
                 slot.copy_from_slice(&unit.to_le_bytes());
             }
             stat[400..404].copy_from_slice(&3i32.to_le_bytes());

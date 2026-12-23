@@ -149,8 +149,10 @@ fn read(path: &Path) -> Option<SetupWords> {
 fn text_of(bytes: &[u8]) -> String {
     let wide = |rest: &[u8], order: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|pair| order([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| order(*pair))
             .collect();
         String::from_utf16_lossy(&units)
     };

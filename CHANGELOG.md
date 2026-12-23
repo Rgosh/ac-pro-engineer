@@ -16,6 +16,11 @@ All notable changes to this project will be documented in this file.
   need no bridge. Tested on made-up packets only, and planned like the others.
 - **The licences of everything built in** come with the archive and are printed
   by `--licences`. The libraries always asked for that and it was missing.
+- **rFactor 2's setups are listed and compared**, in the words the game's own
+  garage uses, with the circuit being driven first. They are only read:
+  nothing is written into the game's folders.
+- Cars of Le Mans Ultimate, Automobilista 2, iRacing and AC EVO are recognised
+  by class, and so are karts, stock cars and dirt cars.
 
 ### Fixed
 
@@ -40,6 +45,10 @@ All notable changes to this project will be documented in this file.
 - Setting up no longer reinstalls or downgrades a bridge that is new enough.
 - The OBS page answers only requests addressed to this computer, and one slow
   client no longer holds up the rest.
+- **No verdict on tyres or brakes without a window to judge by.** A car whose
+  class has no trustworthy numbers was judged by a GT3's.
+- The libraries that read files and web addresses are updated past four
+  published vulnerabilities.
 - A game that publishes no tyre pressure is no longer told its four tyres are
   flat.
 - **A name from somewhere else can no longer leave the folder it belongs in.**
