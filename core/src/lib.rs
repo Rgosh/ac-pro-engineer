@@ -65,6 +65,8 @@ pub mod session_report;
 pub mod setup_manager;
 pub mod shifts;
 pub mod slips;
+/// Who is alongside, and on which side.
+pub mod spotter;
 pub mod steady;
 pub mod steam;
 pub mod steam_profile;

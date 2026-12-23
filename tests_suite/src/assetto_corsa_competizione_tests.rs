@@ -740,3 +740,55 @@ fn competiziones_pages_are_refused_by_assetto_corsas_reader() {
     assert_eq!(stat.car_model.to_string(), "lamborghini_huracan_gt3_evo");
     assert_eq!(stat.track_spline_length, 0.0);
 }
+
+/// Other cars put into the recorded page, one each side of the recorded car:
+/// the reading has them, without the driver and without the slots past the
+/// count, and the four tyres say which side each is on.
+#[test]
+fn the_cars_put_beside_the_recorded_one_are_on_their_own_sides() {
+    use ac_core::games::assetto_corsa_competizione::reading::reading_of;
+    use ac_core::spotter::{HOLD_MS, Spotted, Spotter};
+
+    let physics = parse_physics();
+    let recorded = reading_of(&physics, &parse_graphics(), &parse_static());
+    let around = recorded.around.as_ref().expect("this game has a list");
+    assert!(around.cars.is_empty(), "the driver is not another car");
+    let facing = around.facing.expect("four tyres on the ground");
+    // The way the car points is the way it was going.
+    let velocity = physics.velocity;
+    let [along, across, _] = facing.seen_from([0.0; 3], velocity);
+    assert!(along > 40.0 && across.abs() < 3.0, "{along} {across}");
+    // And its own front left tyre is ahead of its middle, on the left.
+    let me = recorded.session.car_position_m;
+    let [ahead, left, _] = facing.seen_from(me, physics.tyre_contact_point[0]);
+    assert!(ahead > 0.5 && left > 0.5, "{ahead} {left}");
+
+    let beside = |metres_left: f32| {
+        let at: [f32; 3] =
+            std::array::from_fn(|n| me[n] + facing.left[n] * metres_left + facing.forward[n]);
+        let mut page = graphics_page();
+        page[252..256].copy_from_slice(&2i32.to_le_bytes());
+        for slot in [1, 2] {
+            for (n, metres) in at.iter().enumerate() {
+                page[256 + slot * 12 + n * 4..][..4].copy_from_slice(&metres.to_le_bytes());
+            }
+            page[976 + slot * 4..][..4].copy_from_slice(&(slot as i32 + 6).to_le_bytes());
+        }
+        let graphics = AccGraphics::try_read_from_bytes(&page).expect("the page still parses");
+        let mut reading = reading_of(&physics, &graphics, &parse_static());
+        reading.session.status = ac_core::games::Status::Live;
+        reading.session.in_pit_lane = false;
+        let ids: Vec<i32> = reading
+            .around
+            .iter()
+            .flat_map(|a| a.cars.iter().map(|car| car.id))
+            .collect();
+        assert_eq!(ids, [7], "the third slot is past the count");
+        let mut spotter = Spotter::default();
+        let gaps = ac_core::rivals::Picture::default();
+        spotter.update(0, &reading, &gaps);
+        spotter.update(HOLD_MS, &reading, &gaps)
+    };
+    assert_eq!(beside(2.5), Some(Spotted::CarLeft));
+    assert_eq!(beside(-2.5), Some(Spotted::CarRight));
+}

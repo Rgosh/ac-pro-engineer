@@ -1321,7 +1321,8 @@ impl Engineer {
         advice
     }
 
-    fn is_ru(&self) -> bool {
+    /// Whether the driver reads this in Russian.
+    pub(crate) fn is_ru(&self) -> bool {
         self.config.language == Language::Russian
     }
 

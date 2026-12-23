@@ -334,6 +334,12 @@ pub struct RadioConfig {
     /// The team-radio effect; off is the voice plainly.
     #[serde(default = "default_true")]
     pub effect: bool,
+    /// The spotter: a car alongside, clear, a faster class behind.
+    ///
+    /// On by default. It says nothing at all until another car is within a
+    /// length, and that is the moment a driver cannot look for one.
+    #[serde(default = "default_true")]
+    pub spotter: bool,
 }
 
 fn default_obs_port() -> u16 {
@@ -352,6 +358,7 @@ impl Default for RadioConfig {
             voice: crate::radio::pack::Voice::default(),
             volume: default_radio_volume(),
             effect: true,
+            spotter: true,
         }
     }
 }
@@ -1800,5 +1807,24 @@ mod theme_tests {
         let theme: Theme =
             serde_json::from_str(older).expect("a config with no `good` still reads");
         assert_eq!(theme, Theme::default());
+    }
+
+    /// The spotter is on for a driver whose file was written before there was
+    /// one, and stays off for one who turned it off.
+    #[test]
+    fn a_config_from_before_the_spotter_has_it_on() {
+        let older: RadioConfig =
+            serde_json::from_str(r#"{"voice_on": false}"#).expect("an older file reads");
+        assert!(older.spotter);
+        assert!(!older.voice_on);
+        let off = RadioConfig {
+            spotter: false,
+            ..RadioConfig::default()
+        };
+        let text = serde_json::to_string(&off).expect("it writes");
+        assert_eq!(
+            serde_json::from_str::<RadioConfig>(&text).expect("it reads"),
+            off
+        );
     }
 }
