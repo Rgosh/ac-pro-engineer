@@ -1417,6 +1417,13 @@ impl Engineer {
         let mut advice = Vec::new();
         let ru = self.is_ru();
 
+        // In words there is no wing to subtract: it says how many differ, and
+        // the table beside it which.
+        if let (Some(mine), Some(theirs)) = (&target.words, &reference.words) {
+            let count = mine.differences(theirs).len().to_string();
+            return vec![tr_fmt("Settings that differ: {0}", ru, &[&count])];
+        }
+
         let aero_diff =
             (target.wing_1 + target.wing_2) as i32 - (reference.wing_1 + reference.wing_2) as i32;
         if aero_diff != 0 {

@@ -22,6 +22,7 @@
 pub mod layout;
 pub mod plugin;
 pub mod reading;
+pub mod setups;
 pub mod shm;
 pub mod track;
 
@@ -75,7 +76,8 @@ pub fn telemetry_is_reachable() -> bool {
 pub const CAPABILITIES: Capabilities = Capabilities {
     tyre_edge_temps: true,
     sectors: true,
-    // Setups are `.svm` files per car and track; nothing reads them yet.
+    // Read by `setups` and listed; nothing here writes one, and this flag is
+    // what an install button goes by.
     setups: false,
     tyre_wear: true,
     // rFactor 2 models rubbering-in and wetness, and publishes wetness only;

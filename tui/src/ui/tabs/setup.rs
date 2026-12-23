@@ -126,6 +126,7 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         && app
             .capabilities()
             .is_some_and(|capabilities| !capabilities.setups)
+        && !app.setup_manager.only_reads()
     {
         f.render_widget(
             Paragraph::new("This game does not keep setups this program can read.".tr_lang(lang))
@@ -148,6 +149,16 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         let list_title = format!("{} ({})", "AVAILABLE SETUPS".tr_lang(lang), current_car);
 
         render_setup_list_classic(f, layout[0], app, &setups, best_setup_idx, &list_title);
+
+        let selected = app.ui_state.setup_list_state.selected().unwrap_or(0);
+        if let Some(setup) = setups.get(selected).filter(|setup| setup.words.is_some()) {
+            let reference = app
+                .setup_manager
+                .reference_for(selected)
+                .and_then(|index| setups.get(index));
+            render_in_words(f, layout[1], app, setup, reference);
+            return;
+        }
 
         if let Some(selected_idx) = app.ui_state.setup_list_state.selected() {
             if selected_idx < setups.len() {
@@ -370,7 +381,10 @@ fn render_setup_list_classic(
                 Span::styled(format!("{} ", icon), Style::default().fg(color)),
                 Span::styled(setup.name.to_string(), name_style),
                 Span::styled(
-                    format!(" ({}){}", setup.source, author_suffix),
+                    match &setup.words {
+                        Some(words) => format!(" ({} · {})", setup.source, words.car),
+                        None => format!(" ({}){}", setup.source, author_suffix),
+                    },
                     Style::default().fg(Color::DarkGray),
                 ),
             ]))
@@ -408,7 +422,7 @@ fn render_header_block(
             Color::Green
         };
         Line::from(Span::styled(
-            status,
+            status.as_str().tr(is_ru).to_string(),
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         ))
     } else {
@@ -433,7 +447,9 @@ fn render_header_block(
     let is_installed = app.setup_manager.is_installed(selected, &target_car);
 
     if selected.is_remote {
-        let download_text = if is_installed {
+        let download_text = if app.setup_manager.only_reads() {
+            READS_ONLY.tr(is_ru)
+        } else if is_installed {
             "✓ INSTALLED (D to overwrite)".tr(is_ru)
         } else {
             "Press 'D' to DOWNLOAD".tr(is_ru)
@@ -593,6 +609,130 @@ fn render_header_block(
     );
 }
 
+/// Said where an install would be offered, in a game this only reads.
+const READS_ONLY: &str = "This program only reads this game's setups. It never writes one.";
+
+/// A setup in the game's own words — rFactor 2's — and beside it another of
+/// the same car, where there is one.
+///
+/// **None of the numbers of a `CarSetup` are drawn here**: most of them are
+/// zeros nobody set. And nothing is recommended, because which of the files
+/// suits the car is not something they say.
+fn render_in_words(
+    f: &mut Frame<'_>,
+    area: Rect,
+    app: &AppState,
+    selected: &CarSetup,
+    reference: Option<&CarSetup>,
+) {
+    let Some(words) = selected.words.as_ref() else {
+        return;
+    };
+    let theme = &app.ui_state.theme;
+    let is_ru = app.config.language == ac_core::config::Language::Russian;
+    let other = reference.and_then(|r| r.words.as_ref().map(|words| (r, words)));
+    let diffs = other.map(|(_, theirs)| words.differences(theirs));
+
+    let layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Max(7), Constraint::Min(0)])
+        .split(area);
+
+    let mut lines = vec![
+        Line::from(READS_ONLY.tr(is_ru)),
+        Line::from(tr_fmt("Saved for: {0}", is_ru, &[&words.car])),
+    ];
+    if let (Some((reference, _)), Some(diffs)) = (other, diffs.as_ref()) {
+        lines.push(Line::from(tr_fmt(
+            "Compared with '{0}' ({1})",
+            is_ru,
+            &[&reference.name, &reference.source],
+        )));
+        lines.push(Line::from(tr_fmt(
+            "Settings that differ: {0}",
+            is_ru,
+            &[&diffs.len().to_string()],
+        )));
+    }
+    if !selected.notes.is_empty() {
+        lines.push(Line::from(Span::styled(
+            selected.notes.clone(),
+            Style::default().fg(Color::Gray),
+        )));
+    }
+    f.render_widget(
+        Paragraph::new(lines)
+            .block(
+                Block::default()
+                    .title(selected.name.as_str())
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(app.ui_state.get_color(&theme.border))),
+            )
+            .wrap(Wrap { trim: true }),
+        layout[0],
+    );
+
+    // What differs, when there is something to differ from; the whole setup
+    // otherwise.
+    let missing = || "not in the file".tr(is_ru).to_string();
+    let (header, rows): (Vec<&str>, Vec<Row<'_>>) = match diffs.filter(|diffs| !diffs.is_empty()) {
+        Some(diffs) => (
+            vec![
+                "Parameter".tr(is_ru),
+                "Current".tr(is_ru),
+                "Reference".tr(is_ru),
+            ],
+            diffs
+                .into_iter()
+                .map(|diff| {
+                    Row::new(vec![
+                        format!("{} {}", diff.section, diff.name),
+                        diff.current.unwrap_or_else(missing),
+                        diff.reference.unwrap_or_else(missing),
+                    ])
+                })
+                .collect(),
+        ),
+        None => (
+            vec!["Parameter".tr(is_ru), "Current".tr(is_ru)],
+            words
+                .applying()
+                .map(|line| {
+                    Row::new(vec![
+                        format!("{} {}", line.section, line.name()),
+                        line.words.clone(),
+                    ])
+                })
+                .collect(),
+        ),
+    };
+    let scroll = *app
+        .setup_manager
+        .details_scroll
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let start = scroll.min(rows.len().saturating_sub(1));
+    let widths = [
+        Constraint::Percentage(44),
+        Constraint::Percentage(28),
+        Constraint::Percentage(28),
+    ];
+    f.render_widget(
+        Table::new(rows.into_iter().skip(start), widths)
+            .header(
+                Row::new(header)
+                    .style(
+                        Style::default()
+                            .fg(app.ui_state.get_color(&theme.accent))
+                            .add_modifier(Modifier::BOLD),
+                    )
+                    .bottom_margin(1),
+            )
+            .block(Block::default().padding(Padding::new(1, 0, 0, 0))),
+        layout[1],
+    );
+}
+
 fn render_comparison_table(
     f: &mut Frame<'_>,
     area: Rect,
@@ -690,7 +830,10 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     fn screen(capabilities: Option<Capabilities>) -> String {
-        let mut app = AppState::new();
+        drawn(AppState::new(), capabilities)
+    }
+
+    fn drawn(mut app: AppState, capabilities: Option<Capabilities>) -> String {
         app.reading = capabilities.map(|capabilities| Reading {
             capabilities,
             ..Default::default()
@@ -734,5 +877,62 @@ mod tests {
             assert!(drawn.contains("AVAILABLE SETUPS"), "{drawn}");
             assert!(!drawn.contains("does not keep setups"), "{drawn}");
         }
+    }
+
+    /// rFactor 2's files: listed in their own words, with nothing offered that
+    /// would write one and none of the zeros of a shape they do not fill.
+    #[test]
+    fn a_game_whose_setups_are_only_read_lists_them_and_says_so() {
+        use ac_core::setup_manager::SetupManager;
+        let game = ac_core::games::registry::by_id("rfactor2").expect("in the table");
+        let saved = |name: &str, front: &str| {
+            let words = ac_core::games::rfactor2::setups::parse(&format!(
+                "VehicleClassSetting=\"C6\"\n[FRONTLEFT]\nCamberSetting=1//{front}\n\
+                 SpringSetting=0//P4\nPackerSetting=0//N/A\n"
+            ));
+            CarSetup {
+                name: name.to_string(),
+                source: "Monza".to_string(),
+                words: Some(std::sync::Arc::new(words)),
+                ..CarSetup::default()
+            }
+        };
+        let show = |setups: Vec<CarSetup>, russian: bool| {
+            let mut app = AppState::new();
+            app.config.language = match russian {
+                true => ac_core::config::Language::Russian,
+                false => ac_core::config::Language::English,
+            };
+            app.setup_manager =
+                SetupManager::new(game.backend().and_then(|backend| backend.setups.as_ref()));
+            *app.setup_manager.setups.lock().expect("the list") = setups;
+            let backend = game.backend().expect("playable");
+            drawn(app, Some(backend.capabilities))
+        };
+
+        let alone = show(vec![saved("quali", "-2.5 deg")], false);
+        for said in [
+            "quali",
+            "C6",
+            "only reads",
+            "FRONTLEFT Camber",
+            "-2.5 deg",
+            "P4",
+        ] {
+            assert!(alone.contains(said), "{said}: {alone}");
+        }
+        for not_said in ["N/A", "EXCELLENT", "DOWNLOAD", "does not keep"] {
+            assert!(!alone.contains(not_said), "{not_said}: {alone}");
+        }
+
+        let two = vec![saved("quali", "-2.5 deg"), saved("race", "-3.0 deg")];
+        let both = show(two.clone(), false);
+        for said in ["Compared with 'race'", "differ: 1", "-2.5 deg", "-3.0 deg"] {
+            assert!(both.contains(said), "{said}: {both}");
+        }
+        assert!(!both.contains("P4"), "the same in both: {both}");
+        let translated = READS_ONLY.tr(true);
+        assert_ne!(translated, READS_ONLY);
+        assert!(show(two, true).contains(&translated[..translated.len() / 2]));
     }
 }

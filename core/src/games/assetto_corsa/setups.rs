@@ -173,6 +173,8 @@ fn scan_single_folder(folder: &Path, source: &str, car_id: &str, list: &mut Vec<
                 diff_coast: get("DIFF_COAST", "VALUE"),
                 final_ratio: get("FINAL_RATIO", "VALUE"),
                 gears,
+                words: None,
+                figures: Vec::new(),
             });
         }
     }
