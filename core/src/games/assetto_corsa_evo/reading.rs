@@ -144,7 +144,7 @@ fn lap_ms(raw: i32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::super::layout;
     use super::*;
 
@@ -152,7 +152,7 @@ mod tests {
         page[at..at + N].copy_from_slice(&bytes);
     }
 
-    fn pages() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    pub fn pages() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let mut p = vec![0u8; layout::PHYSICS.1];
         let mut g = vec![0u8; layout::GRAPHICS.1];
         let mut s = vec![0u8; layout::STATIC.1];
@@ -211,6 +211,229 @@ mod tests {
         let (_, _, s) = pages();
         let empty = vec![0u8; layout::GRAPHICS.1];
         assert!(reading_of(&vec![0u8; layout::PHYSICS.1], &empty, &s).is_none());
+    }
+
+    fn floats(page: &mut [u8], at: usize, values: &[f32]) {
+        for (i, value) in values.iter().enumerate() {
+            put(page, at + i * 4, value.to_le_bytes());
+        }
+    }
+
+    /// Every field where the header puts it, and nothing beside it.
+    #[test]
+    fn every_field_of_the_car_is_its_own() {
+        let mut p = vec![0u8; layout::PHYSICS.1];
+        let mut g = vec![0u8; layout::GRAPHICS.1];
+        for (at, first) in [
+            (4, 0.5),
+            (8, 0.25),
+            (12, 40.0),
+            (24, -0.125),
+            (28, 200.0),
+            (204, 0.75),
+            (252, 0.625),
+            (288, 21.0),
+            (292, 31.0),
+            (364, 0.875),
+            (564, 0.5625),
+        ] {
+            floats(&mut p, at, &[first]);
+        }
+        // Three axes, four wheels, two axles.
+        floats(&mut p, 44, &[1.5, 1.0, -2.0]);
+        floats(&mut p, 268, &[0.05, 0.06]);
+        floats(&mut p, 568, &[0.5, 0.25, 55.0]);
+        for (at, first) in [
+            (56, 1.0),
+            (72, 11.0),
+            (88, 21.0),
+            (152, 31.0),
+            (168, 41.0),
+            (184, 51.0),
+            (348, 61.0),
+            (368, 71.0),
+            (384, 81.0),
+            (400, 91.0),
+        ] {
+            floats(&mut p, at, &[first, first + 1.0, first + 2.0, first + 3.0]);
+        }
+        for (at, value) in [(16, 0), (20, 7200), (244, 2), (248, 1), (672, 1), (676, 1)] {
+            put(&mut p, at, i32::to_le_bytes(value));
+        }
+        put(&mut g, 184, (-250i32).to_le_bytes());
+        g[1872] = 3;
+        g[1874] = 4;
+
+        let wheels = |first: f32| [first, first + 1.0, first + 2.0, first + 3.0];
+        assert_eq!(
+            car_of(&p, &g),
+            Car {
+                speed_kmh: 200.0,
+                rpm: 7200,
+                gear: -1,
+                throttle: 0.5,
+                brake: 0.25,
+                clutch: 0.875,
+                steer_angle: -0.125,
+                fuel_litres: 40.0,
+                acc_g: [1.5, 1.0, -2.0],
+                wheel_slip: wheels(1.0),
+                wheel_load: wheels(11.0),
+                tyre_pressure_psi: wheels(21.0),
+                tyre_core_temp_c: wheels(31.0),
+                camber_rad: wheels(41.0),
+                suspension_travel: wheels(51.0),
+                brake_temp_c: wheels(61.0),
+                tyre_temp_inner_c: wheels(71.0),
+                tyre_temp_middle_c: wheels(81.0),
+                tyre_temp_outer_c: wheels(91.0),
+                ride_height_m: [0.05, 0.06],
+                brake_bias: 0.5625,
+                air_temp_c: 21.0,
+                road_temp_c: 31.0,
+                tc: 0.75,
+                tc_level: 3,
+                tc_in_action: 1.0,
+                abs: 0.625,
+                abs_level: 4,
+                abs_in_action: 1.0,
+                tyres_off_track: 2,
+                local_velocity_ms: [0.5, 0.25, 55.0],
+                reference_delta_s: -0.25,
+                pit_limiter: true,
+                ..Car::default()
+            }
+        );
+        let still = car_of(&vec![0; layout::PHYSICS.1], &g);
+        assert_eq!((still.tc_in_action, still.abs_in_action), (0.0, 0.0));
+        assert!(!still.pit_limiter);
+    }
+
+    #[test]
+    fn every_field_of_the_session_is_its_own() {
+        let (p, mut g, mut s) = pages();
+        let mut p = p;
+        for (at, value) in [
+            (188, 45_000),
+            (2388, 6),
+            (2396, 101_000),
+            (2400, 99_000),
+            (2524, 600_000),
+            (2544, 12),
+        ] {
+            put(&mut g, at, i32::to_le_bytes(value));
+        }
+        floats(&mut g, 1460, &[2.5]);
+        floats(&mut g, 3928, &[110.0]);
+        g[1873] = 2;
+        g[1884] = 5;
+        g[3120] = 1;
+        for (at, name) in [
+            (256, &b"Medium"[..]),
+            (3020, b"Ann"),
+            (3053, b"Other"),
+            (3086, b"a_car"),
+        ] {
+            g[at..at + name.len()].copy_from_slice(name);
+        }
+        s[169..171].copy_from_slice(b"GP");
+        put(&mut p, 588, 8500i32.to_le_bytes());
+
+        let r = reading_of(&p, &g, &s).expect("a packet");
+        assert_eq!(
+            r.session,
+            Session {
+                status: Status::Live,
+                kind: SessionKind::Race,
+                completed_laps: 2,
+                total_laps: 12,
+                position: 6,
+                current_lap_ms: 45_000,
+                last_lap_ms: 101_000,
+                best_lap_ms: 99_000,
+                session_time_left_ms: 600_000.0,
+                track_position: 0.5,
+                distance_travelled_m: 12_500.0,
+                car_position_m: [123.0, 0.0, 0.0],
+                fuel_per_lap: 2.5,
+                compound: Name::new("Medium"),
+                in_pit_lane: true,
+                tc_cut: 2,
+                engine_map: 5,
+                lap_is_valid: true,
+                ..Session::default()
+            }
+        );
+        assert_eq!(
+            r.fixed,
+            Fixed {
+                car_model: "a_car".into(),
+                track: "Imola".into(),
+                track_config: "GP".into(),
+                driver_name: "Ann Other".into(),
+                max_rpm: 8500,
+                max_fuel_litres: 110.0,
+                track_length_m: 5000.0,
+                ..Fixed::default()
+            }
+        );
+
+        g[gx::VALID_LAP] = 0;
+        g[3120] = 0;
+        let r = reading_of(&p, &g, &s).expect("a packet");
+        assert!(!r.session.lap_is_valid && !r.session.in_pit_lane);
+    }
+
+    #[test]
+    fn the_games_own_numbers_for_status_and_session() {
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(status_of),
+            [
+                Status::Off,
+                Status::Replay,
+                Status::Live,
+                Status::Paused,
+                Status::Off
+            ]
+        );
+        assert_eq!(
+            [-1, 0, 1, 2, 3].map(session_kind_of),
+            [
+                SessionKind::Unknown,
+                SessionKind::TimeAttack,
+                SessionKind::Race,
+                SessionKind::HotStint,
+                SessionKind::Practice
+            ]
+        );
+        assert_eq!([-1, 0, 1, i32::MAX].map(lap_ms), [0, 0, 1, 0]);
+    }
+
+    /// An empty slot in the list has the id of a player who is not in it.
+    #[test]
+    fn a_player_with_no_id_is_nowhere_and_not_in_the_first_empty_slot() {
+        let mut g = vec![0u8; layout::GRAPHICS.1];
+        floats(&mut g, gx::CAR_COORDINATES, &[1.0, 2.0, 3.0]);
+        assert_eq!(position_of(&g), [0.0; 3]);
+    }
+
+    /// The two pages are written apart, so one has a packet before the other.
+    #[test]
+    fn either_page_written_is_a_reading() {
+        let (p, g, s) = pages();
+        assert!(reading_of(&vec![0u8; layout::PHYSICS.1], &g, &s).is_some());
+        assert!(reading_of(&p, &vec![0u8; layout::GRAPHICS.1], &s).is_some());
+    }
+
+    /// Inner minus outer needs both.
+    #[test]
+    fn one_edge_of_a_tyre_is_no_spread_across_it() {
+        for only in [ph::TREAD_INNER, ph::TREAD_OUTER] {
+            let (mut p, g, s) = pages();
+            floats(&mut p, only, &[80.0; 4]);
+            let r = reading_of(&p, &g, &s).expect("a packet");
+            assert!(!r.capabilities.tyre_edge_temps);
+        }
     }
 
     /// The last field of the graphics page ends where the page does.

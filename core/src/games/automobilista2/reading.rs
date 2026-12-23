@@ -181,7 +181,7 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn put(page: &mut [u8], offset: usize, value: f32) {
@@ -191,7 +191,7 @@ mod tests {
         page[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    fn a_page(version: u32) -> Vec<u8> {
+    pub fn a_page(version: u32) -> Vec<u8> {
         let mut p = vec![0u8; at::PAGE.1];
         put_u32(&mut p, at::VERSION, version);
         put_u32(&mut p, at::GAME_STATE, 2);
@@ -232,6 +232,262 @@ mod tests {
         assert!((r.car.ride_height_m[0] - 0.06).abs() < 1e-6, "centimetres");
         assert_eq!(r.car.tc_level, 4);
         assert_eq!(r.car.abs_level, 0, "−1 is a car without it");
+    }
+
+    /// Every field where the header puts it, and nothing beside it.
+    #[test]
+    fn every_field_of_the_car_is_its_own() {
+        let mut p = vec![0u8; at::PAGE.1];
+        for (offset, value) in [
+            (6840, 0.25),
+            (6844, 100.0),
+            (6848, 50.0),
+            (6852, 6499.6),
+            (6860, 0.5),
+            (6864, 0.75),
+            (6868, 0.875),
+            (6872, -0.125),
+            (7292, 22.0),
+            (7296, 33.0),
+            (19_380, 0.5625),
+        ] {
+            put(&mut p, offset, value);
+        }
+        for (offset, axes) in [(6920, [1.0, 2.0, -40.0]), (6956, [2.0 * G, G, 4.0 * G])] {
+            for (i, value) in axes.into_iter().enumerate() {
+                put(&mut p, offset + i * 4, value);
+            }
+        }
+        for wheel in 0..4 {
+            let n = wheel as f32;
+            put(&mut p, 7136 + wheel * 4, 0.125 * n);
+            put(&mut p, 7184 + wheel * 4, 300.0 + n);
+            put(&mut p, 7340 + wheel * 4, 0.25 + n);
+            put(&mut p, 7372 + wheel * 4, 26.0 + n);
+            put(&mut p, 20_584 + wheel * 4, 70.0 + n);
+            put(&mut p, 20_600 + wheel * 4, 80.0 + n);
+            put(&mut p, 20_616 + wheel * 4, 90.0 + n);
+            put(&mut p, 20_636 + wheel * 4, 5.0 + n);
+        }
+        // One tyre nobody has filled among three that are hot.
+        for wheel in 1..4 {
+            put(&mut p, 7232 + wheel * 4, 353.15);
+        }
+        put_u32(&mut p, 6816, 0b1000);
+        put_u32(&mut p, 6876, u32::MAX);
+        p[6888] = 1;
+        put_u32(&mut p, 7008, 7);
+        put_u32(&mut p, 7020, 18);
+        put_u32(&mut p, 20_660, 6);
+        put_u32(&mut p, 20_664, 7);
+
+        let hot = 353.15f32 - 273.15f32;
+        assert_eq!(
+            car_of(&p, 14),
+            Car {
+                speed_kmh: 180.0,
+                rpm: 6500,
+                gear: -1,
+                throttle: 0.75,
+                brake: 0.5,
+                clutch: 0.875,
+                steer_angle: -0.125,
+                fuel_litres: 25.0,
+                acc_g: [2.0, 1.0, -4.0],
+                local_velocity_ms: [1.0, 2.0, 40.0],
+                tyre_pressure_psi: [26.0, 27.0, 28.0, 29.0],
+                tyre_wear: [100.0, 87.5, 75.0, 62.5],
+                tyre_core_temp_c: [0.0, hot, hot, hot],
+                tyre_temp_inner_c: [90.0, 71.0, 92.0, 73.0],
+                tyre_temp_middle_c: [80.0, 81.0, 82.0, 83.0],
+                tyre_temp_outer_c: [70.0, 91.0, 72.0, 93.0],
+                brake_temp_c: [300.0, 301.0, 302.0, 303.0],
+                suspension_travel: [0.25, 1.25, 2.25, 3.25],
+                ride_height_m: [0.055, 0.075],
+                brake_bias: 0.5625,
+                air_temp_c: 22.0,
+                road_temp_c: 33.0,
+                tc_level: 7,
+                abs_level: 6,
+                abs_in_action: 1.0,
+                tyres_off_track: 2,
+                pit_limiter: true,
+                ..Car::default()
+            }
+        );
+        // Every other flag, and none of them the limiter's.
+        put_u32(&mut p, 6816, !0b1000);
+        p[6888] = 0;
+        let car = car_of(&p, 14);
+        assert!(!car.pit_limiter);
+        assert_eq!(car.abs_in_action, 0.0);
+    }
+
+    #[test]
+    fn every_field_of_the_session_is_its_own() {
+        let mut p = a_page(14);
+        // The second of the list, which is who is being watched.
+        let me = 128;
+        for (offset, value) in [
+            (me + 68, 11.0),
+            (me + 72, 12.0),
+            (me + 76, 13.0),
+            (6716, 88.5),
+            (6720, 89.25),
+            (6724, 12.125),
+            (6740, 600_000.0),
+            (6856, 7999.6),
+        ] {
+            put(&mut p, offset, value);
+        }
+        put_u32(&mut p, me + 84, 4);
+        put_u32(&mut p, 6572, 20);
+        put_u32(&mut p, 6708, 3);
+        put_u32(&mut p, 6808, 2);
+        p[6712] = 1;
+        for (offset, name) in [
+            (me + 1, &b"The Driver"[..]),
+            (6444, b"A Car"),
+            (6508, b"GT3"),
+            (6576, b"Interlagos"),
+            (6640, b"Grand Prix"),
+            (19_388, b"Slick"),
+        ] {
+            p[offset..offset + name.len()].copy_from_slice(name);
+        }
+
+        let r = reading_of(&p).expect("a car");
+        assert_eq!(
+            r.session,
+            Session {
+                status: Status::Live,
+                kind: SessionKind::Race,
+                completed_laps: 3,
+                total_laps: 20,
+                position: 4,
+                current_lap_ms: 12_125,
+                last_lap_ms: 89_250,
+                best_lap_ms: 88_500,
+                session_time_left_ms: 600_000.0,
+                current_sector: 1,
+                last_sector_ms: 31_500,
+                track_position: 0.25,
+                distance_travelled_m: 13_000.0,
+                car_position_m: [11.0, 12.0, 13.0],
+                compound: Name::new("Slick"),
+                in_pit_lane: true,
+                lap_is_valid: false,
+                ..Session::default()
+            }
+        );
+        assert_eq!(
+            r.fixed,
+            Fixed {
+                car_model: "A Car".into(),
+                track: "Interlagos".into(),
+                track_config: "Grand Prix".into(),
+                driver_name: "The Driver".into(),
+                sector_count: 3,
+                max_rpm: 8000,
+                max_fuel_litres: 110.0,
+                track_length_m: 4000.0,
+                car_class: "GT3".into(),
+            }
+        );
+        let r = reading_of(&a_page(14)).expect("a car");
+        assert!(r.session.lap_is_valid && !r.session.in_pit_lane);
+    }
+
+    #[test]
+    fn the_sector_just_finished_is_the_one_before_this() {
+        let mut p = a_page(14);
+        for (sector, time) in [31.5, 41.5, 51.5].into_iter().enumerate() {
+            put(&mut p, at::CURRENT_SECTORS + sector * 4, time);
+        }
+        let mut finished = |sector: i32| {
+            put_u32(&mut p, 128 + participant::SECTOR, sector as u32);
+            reading_of(&p).expect("a car").session.last_sector_ms
+        };
+        assert_eq!([0, 1, 2].map(&mut finished), [51_500, 31_500, 41_500]);
+        assert_eq!(
+            finished(-1),
+            51_500,
+            "the game's word for none is the first"
+        );
+    }
+
+    #[test]
+    fn no_track_length_is_no_place_on_the_lap() {
+        let mut p = a_page(14);
+        put(&mut p, at::TRACK_LENGTH, 0.0);
+        let session = reading_of(&p).expect("a car").session;
+        assert_eq!(session.track_position, 0.0);
+        assert_eq!(session.distance_travelled_m, 1000.0);
+    }
+
+    #[test]
+    fn the_games_own_numbers_for_status_and_session() {
+        use SessionKind::{Practice, Qualifying, Race, TimeAttack, Unknown};
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6, 7, 8].map(status_of),
+            [
+                Status::Off,
+                Status::Off,
+                Status::Live,
+                Status::Paused,
+                Status::Paused,
+                Status::Off,
+                Status::Replay,
+                Status::Replay,
+                Status::Off
+            ]
+        );
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6, 7].map(session_kind_of),
+            [
+                Unknown, Practice, Practice, Qualifying, Race, Race, TimeAttack, Unknown
+            ]
+        );
+    }
+
+    /// The numbers of grass, gravel, sand and dirt in the header's list.
+    #[test]
+    fn a_kerb_is_still_the_road() {
+        let off: Vec<u32> = (0..64).filter(|&terrain| off_the_road(terrain)).collect();
+        assert_eq!(off, [7, 8, 9, 15, 16, 17, 18, 27, 28]);
+    }
+
+    /// Each version adds to the end, and the fields are claimed from the one
+    /// that brought them.
+    #[test]
+    fn what_is_claimed_follows_the_version() {
+        assert_eq!(reading_of(&a_page(8)), None, "older than any compared");
+        let claims = [9, 10, 11].map(|version| {
+            let r = reading_of(&a_page(version)).expect("a car");
+            let c = r.capabilities;
+            (c.tyre_edge_temps, c.ride_height, c.aids, r.car.tc_level)
+        });
+        assert_eq!(
+            claims,
+            [
+                (false, false, false, 0),
+                (true, true, false, 0),
+                (true, true, true, 4)
+            ]
+        );
+        let car = reading_of(&a_page(9)).expect("a car").car;
+        assert_eq!(car.tyre_temp_middle_c, [0.0; 4]);
+        assert_eq!(car.ride_height_m, [0.0; 2]);
+    }
+
+    #[test]
+    fn the_last_of_the_list_is_somebody_and_the_one_after_is_not() {
+        let mut p = a_page(14);
+        put_u32(&mut p, at::VIEWED, 63);
+        put_u32(&mut p, 28 + 63 * 100 + 84, 9);
+        assert_eq!(reading_of(&p).expect("a car").session.position, 9);
+        put_u32(&mut p, at::VIEWED, 64);
+        assert_eq!(reading_of(&p), None);
     }
 
     #[test]

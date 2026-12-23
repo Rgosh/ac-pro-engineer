@@ -49,8 +49,12 @@ pub struct Automobilista2 {
 
 impl Automobilista2 {
     pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on(layout::PAGE.0)
+    }
+
+    fn on(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            page: Page::connect(layout::PAGE.0)?,
+            page: Page::connect(name)?,
         })
     }
 }
@@ -71,5 +75,35 @@ impl Source for Automobilista2 {
             sequence.is_multiple_of(2).then_some(sequence)
         });
         reading::reading_of(&copy)
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::games::drafts::testing::{TempPage, on_this_machine};
+
+    #[test]
+    fn it_is_reachable_while_its_page_is_there() {
+        assert_eq!(telemetry_is_reachable(), on_this_machine("$pcars2$"));
+    }
+
+    #[test]
+    fn the_page_is_read_as_the_game_writes_it() {
+        let bytes = reading::tests::a_page(14);
+        let page = TempPage::new("ams2", &bytes);
+        let mut game = Automobilista2::on(page.name()).expect("the page maps");
+        assert_eq!((game.id(), game.capabilities()), (GAME_ID, CAPABILITIES));
+        assert_eq!(game.poll(), reading::reading_of(&bytes));
+        assert!(game.poll().is_some());
+
+        // Odd: the game is in the middle of it, and a frame is still a frame.
+        page.write(layout::SEQUENCE, &3u32.to_le_bytes());
+        page.write(layout::GEAR, &5i32.to_le_bytes());
+        assert_eq!(game.poll().expect("a car").car.gear, 5);
+
+        page.write(layout::VERSION, &[0; 4]);
+        assert_eq!(game.poll(), None, "a page the game has not written");
     }
 }

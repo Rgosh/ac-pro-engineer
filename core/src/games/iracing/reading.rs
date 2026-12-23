@@ -137,9 +137,11 @@ pub fn reading_of(row: &Row<'_>, info: &SessionInfo) -> Reading {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use super::super::session;
     use super::super::variables::{Table, header};
     use super::*;
+    use crate::games::SessionKind;
 
     const FLOAT: i32 = 4;
     const INT: i32 = 2;
@@ -151,7 +153,7 @@ mod tests {
 
     /// A page the way the sim lays one out: header, table, then two rows, the
     /// second newer.
-    fn page_with(vars: &[(&str, i32, f32)]) -> Vec<u8> {
+    pub fn page_with(vars: &[(&str, i32, f32)]) -> Vec<u8> {
         let (table, row_length) = (200usize, vars.len() * 4);
         let rows = table + vars.len() * 144;
         let mut page = vec![0u8; rows + row_length * 2];
@@ -211,6 +213,188 @@ mod tests {
         assert!(r.car.pit_limiter);
         assert_eq!(r.session.last_lap_ms, 0);
         assert_eq!(r.session.total_laps, 0, "unlimited is no lap count");
+    }
+
+    /// Everything the reader asks for by name, each under its own.
+    const EVERYTHING: &[(&str, i32, f32)] = &[
+        ("IsOnTrack", BOOL, 1.0),
+        ("Speed", FLOAT, 50.0),
+        ("RPM", FLOAT, 6499.6),
+        ("Gear", INT, -1.0),
+        ("Throttle", FLOAT, 0.5),
+        ("Brake", FLOAT, 0.625),
+        ("Clutch", FLOAT, 0.25),
+        ("SteeringWheelAngle", FLOAT, -2.0),
+        ("SteeringWheelAngleMax", FLOAT, 8.0),
+        ("FuelLevel", FLOAT, 42.5),
+        ("LatAccel", FLOAT, 2.0 * G),
+        ("VertAccel", FLOAT, G),
+        ("LongAccel", FLOAT, -4.0 * G),
+        ("VelocityX", FLOAT, 60.0),
+        ("VelocityY", FLOAT, 2.0),
+        ("VelocityZ", FLOAT, 0.5),
+        ("LFshockDefl", FLOAT, 0.125),
+        ("RFshockDefl", FLOAT, 0.25),
+        ("LRshockDefl", FLOAT, 0.375),
+        ("RRshockDefl", FLOAT, 0.5),
+        ("LFrideHeight", FLOAT, 0.25),
+        ("RFrideHeight", FLOAT, 0.5),
+        ("LRrideHeight", FLOAT, 0.75),
+        ("RRrideHeight", FLOAT, 1.0),
+        ("dcBrakeBias", FLOAT, 52.5),
+        ("AirTemp", FLOAT, 21.0),
+        ("TrackTempCrew", FLOAT, 31.0),
+        ("dcTractionControl", FLOAT, 3.0),
+        ("dcABS", FLOAT, 4.0),
+        ("BrakeABSactive", BOOL, 1.0),
+        ("PlayerTrackSurface", INT, 0.0),
+        ("LapDeltaToBestLap", FLOAT, -0.75),
+        ("LapDeltaToBestLap_OK", BOOL, 1.0),
+        ("SteeringWheelPctTorque", FLOAT, -0.875),
+        ("EngineWarnings", 3, 16.0),
+        ("LapDistPct", FLOAT, 0.5),
+        ("SessionNum", INT, 2.0),
+        ("SessionLapsTotal", INT, 20.0),
+        ("SessionTimeRemain", FLOAT, 600.0),
+        ("LapCompleted", INT, 3.0),
+        ("PlayerCarPosition", INT, 7.0),
+        ("LapCurrentLapTime", FLOAT, 12.5),
+        ("LapLastLapTime", FLOAT, 89.25),
+        ("LapBestLapTime", FLOAT, 88.5),
+        ("WindVel", FLOAT, 10.0),
+        ("WindDir", FLOAT, -std::f32::consts::FRAC_PI_2),
+        ("OnPitRoad", BOOL, 1.0),
+    ];
+
+    #[test]
+    fn every_variable_of_the_car_is_its_own() {
+        assert_eq!(
+            read(EVERYTHING).car,
+            Car {
+                speed_kmh: 180.0,
+                rpm: 6500,
+                gear: -1,
+                throttle: 0.5,
+                brake: 0.625,
+                clutch: 0.75,
+                steer_angle: 0.25,
+                fuel_litres: 42.5,
+                acc_g: [2.0, 1.0, -4.0],
+                local_velocity_ms: [2.0, 0.5, 60.0],
+                suspension_travel: [0.125, 0.25, 0.375, 0.5],
+                ride_height_m: [0.375, 0.875],
+                brake_bias: 0.525,
+                air_temp_c: 21.0,
+                road_temp_c: 31.0,
+                tc_level: 3,
+                abs_level: 4,
+                abs_in_action: 1.0,
+                tyres_off_track: 4,
+                reference_delta_s: -0.75,
+                force_feedback: 0.875,
+                pit_limiter: true,
+                ..Car::default()
+            }
+        );
+    }
+
+    #[test]
+    fn every_variable_of_the_session_is_its_own() {
+        let page = page_with(EVERYTHING);
+        let table = Table::read(&page);
+        let info = SessionInfo::parse(session::tests::TEXT);
+        let r = reading_of(&table.latest(&page).expect("a row"), &info);
+        let wind = r.session.wind_direction_deg;
+        assert!((wind - 270.0).abs() < 1e-3, "{wind} is not a compass");
+        assert_eq!(
+            r.session,
+            Session {
+                status: Status::Live,
+                kind: SessionKind::Race,
+                completed_laps: 3,
+                total_laps: 20,
+                position: 7,
+                current_lap_ms: 12_500,
+                last_lap_ms: 89_250,
+                best_lap_ms: 88_500,
+                session_time_left_ms: 600_000.0,
+                current_sector: 1,
+                track_position: 0.5,
+                distance_travelled_m: 3.5 * 6930.0,
+                wind_speed_kmh: 36.0,
+                wind_direction_deg: wind,
+                in_pit_lane: true,
+                ..Session::default()
+            }
+        );
+        assert_eq!(
+            r.fixed,
+            Fixed {
+                car_model: "A GT3".into(),
+                track: "Circuit de Spa-Francorchamps".into(),
+                track_config: "Grand Prix Pits".into(),
+                driver_name: "The Driver".into(),
+                sector_count: 3,
+                max_rpm: 7400,
+                max_fuel_litres: 52.0,
+                track_length_m: 6930.0,
+                car_class: "GT3 Class".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_replay_is_not_the_driver_and_the_garage_is_not_the_track() {
+        let status = |vars: &[(&str, i32, f32)]| read(vars).session.status;
+        let on_track = ("IsOnTrack", BOOL, 1.0);
+        assert_eq!(
+            status(&[on_track, ("IsReplayPlaying", BOOL, 1.0)]),
+            Status::Replay
+        );
+        assert_eq!(status(&[("IsOnTrack", BOOL, 0.0)]), Status::Off);
+    }
+
+    /// What the sim marks as not worth reading, and what it says of a car that
+    /// is on the road or has no such thing.
+    #[test]
+    fn a_number_the_sim_disowns_is_not_passed_on() {
+        let car = read(&[
+            ("LapDeltaToBestLap", FLOAT, 0.5),
+            ("LapDeltaToBestLap_OK", BOOL, 0.0),
+            ("SteeringWheelAngle", FLOAT, 1.0),
+            ("SteeringWheelAngleMax", FLOAT, 0.0),
+            ("PlayerTrackSurface", INT, 3.0),
+            // Every warning but the limiter's.
+            ("EngineWarnings", 3, 15.0),
+        ])
+        .car;
+        assert_eq!((car.reference_delta_s, car.steer_angle), (0.0, 0.0));
+        assert_eq!((car.tyres_off_track, car.clutch), (0, 0.0));
+        assert_eq!(car.abs_in_action, 0.0);
+        assert!(!car.pit_limiter);
+        assert_eq!(read(&[]).car.tyres_off_track, 0, "not said is not off");
+    }
+
+    #[test]
+    fn no_limit_is_no_number() {
+        let session = |laps: f32, left: f32| {
+            let r = read(&[
+                ("SessionLapsTotal", INT, laps),
+                ("SessionTimeRemain", FLOAT, left),
+            ]);
+            (r.session.total_laps, r.session.session_time_left_ms)
+        };
+        assert_eq!(session(32_767.0, 604_800.0), (0, 0.0));
+        assert_eq!(session(1.0, 1.0), (1, 1000.0));
+        assert_eq!(session(-1.0, -1.0), (0, 0.0));
+    }
+
+    /// Either system is something for the driver to turn.
+    #[test]
+    fn one_aid_is_enough_to_have_aids() {
+        for aid in ["dcTractionControl", "dcABS"] {
+            assert!(read(&[(aid, FLOAT, 0.0)]).capabilities.aids, "{aid}");
+        }
     }
 
     /// The plan's own condition for this game being done: a variable that is
