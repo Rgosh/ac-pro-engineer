@@ -1,6 +1,7 @@
 //! iRacing's header and the table that says where each variable is.
 
 use crate::games::page::{f32_at, f64_at, i32_at, text_at, u8_at};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// `irsdk_header`.
@@ -22,7 +23,7 @@ pub mod header {
 }
 
 /// `irsdk_varHeader`, 144 bytes.
-mod var {
+pub mod var {
     pub const SIZE: usize = 144;
     pub const KIND: usize = 0;
     pub const OFFSET: usize = 4;
@@ -32,7 +33,7 @@ mod var {
 }
 
 /// More than any build has had. A torn header must not size an allocation.
-const MOST_VARS: usize = 4096;
+pub const MOST_VARS: usize = 4096;
 
 #[derive(Debug, Clone, Copy)]
 struct Var {
@@ -51,8 +52,16 @@ impl Table {
     pub fn read(page: &[u8]) -> Self {
         let count = size_at(page, header::NUM_VARS).min(MOST_VARS);
         let start = size_at(page, header::VARS_OFFSET);
-        let vars = (0..count)
-            .filter_map(|n| page.get(start + n * var::SIZE..)?.get(..var::SIZE))
+        let end = start.saturating_add(count * var::SIZE).min(page.len());
+        Self::from_entries(page.get(start..end).unwrap_or_default())
+    }
+
+    /// The table out of its entries alone, laid one after another: what a
+    /// page and a recording on disk have in common.
+    pub fn from_entries(entries: &[u8]) -> Self {
+        let vars = entries
+            .chunks_exact(var::SIZE)
+            .take(MOST_VARS)
             .map(|entry| {
                 (
                     text_at(entry, var::NAME, var::NAME_LENGTH),
@@ -86,7 +95,18 @@ impl Table {
                 break;
             }
         }
-        copy.map(|bytes| Row { table: self, bytes })
+        copy.map(|bytes| Row {
+            table: self,
+            bytes: Cow::Owned(bytes),
+        })
+    }
+
+    /// One row out of a recording, where nothing is being written to it.
+    pub fn row<'a>(&'a self, bytes: &'a [u8]) -> Row<'a> {
+        Row {
+            table: self,
+            bytes: Cow::Borrowed(bytes),
+        }
     }
 }
 
@@ -98,7 +118,7 @@ fn size_at(page: &[u8], at: usize) -> usize {
 /// One tick's values.
 pub struct Row<'a> {
     table: &'a Table,
-    bytes: Vec<u8>,
+    bytes: Cow<'a, [u8]>,
 }
 
 impl Row<'_> {
@@ -106,6 +126,15 @@ impl Row<'_> {
     pub fn get(&self, name: &str) -> Option<f64> {
         let var = self.table.vars.get(name).filter(|var| var.count > 0)?;
         let at = var.offset;
+        let size = match var.kind {
+            0 | 1 => 1,
+            2..=4 => 4,
+            5 => 8,
+            _ => return None,
+        };
+        // A table that points past its own row: nothing was measured there,
+        // and the reads below would call it zero.
+        self.bytes.get(at..at.checked_add(size)?)?;
         Some(match var.kind {
             0 | 1 => u8_at(&self.bytes, at) as f64,
             2 | 3 => i32_at(&self.bytes, at) as f64,

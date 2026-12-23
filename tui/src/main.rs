@@ -140,6 +140,40 @@ struct AppArgs {
         help = "Print the licences of the software built into this program and exit"
     )]
     licences: bool,
+
+    /// Save the laps of an iRacing recording among the saved laps, and exit.
+    ///
+    /// Needs neither the game nor its anti-cheat, which is the point: it is
+    /// how iRacing's laps get here from a machine the sim does run on. They
+    /// are then loaded on the Analysis tab like any other saved lap.
+    #[arg(
+        long = "import-ibt",
+        value_name = "FILE",
+        help = "Save the laps of an iRacing .ibt recording among the saved laps and exit"
+    )]
+    import_ibt: Option<PathBuf>,
+}
+
+/// Read a recording into `store` and say what was in it.
+fn import_ibt(
+    file: &std::path::Path,
+    store: &ac_core::laps::LapStore,
+    ru: bool,
+) -> Result<String, anyhow::Error> {
+    let recording = ac_core::games::iracing::ibt::read_file(file)
+        .map_err(|error| anyhow::anyhow!(error.text(ru)))?;
+    for lap in &recording.laps {
+        store.save(lap).map_err(anyhow::Error::msg)?;
+    }
+    let saved = ac_core::i18n::tr_fmt(
+        "Laps saved: {0}, in {1}",
+        ru,
+        &[
+            &recording.laps.len().to_string(),
+            &store.dir().display().to_string(),
+        ],
+    );
+    Ok(format!("{}\n\n{saved}", recording.summary(ru)))
 }
 
 /// Write the embedded Lua panel into `dir/ac_pro_engineer` and say what to do
@@ -212,6 +246,14 @@ async fn main() -> Result<(), anyhow::Error> {
     // the application cannot start.
     if let Some(target) = args.export_overlay.as_deref() {
         return export_overlay(target);
+    }
+
+    // The same: a file in, files out, and no terminal to draw on.
+    if let Some(file) = args.import_ibt.as_deref() {
+        let ru = ac_core::config::AppConfig::load()
+            .is_ok_and(|config| config.language == ac_core::config::Language::Russian);
+        println!("{}", import_ibt(file, &ac_core::laps::LapStore::new(), ru)?);
+        return Ok(());
     }
 
     // Started from a file manager or a desktop entry, there is no terminal to
@@ -1121,6 +1163,37 @@ async fn main() -> Result<(), anyhow::Error> {
                                         .analysis
                                         .set_status("No lap to export".to_string()),
                                 }
+                            }
+                            // The whole session, split into its laps, where
+                            // the CSV above is one of them.
+                            (Some(keys::Action::AnalysisMotec), _) => {
+                                let is_ru =
+                                    app_lock.config.language == ac_core::config::Language::Russian;
+                                let laps = &app_lock.analyzer.laps;
+                                let selected = app_lock
+                                    .ui_state
+                                    .analysis
+                                    .selected_lap_index
+                                    .min(laps.len().saturating_sub(1));
+                                let laps = ac_core::motec::session_of(laps, selected);
+                                // A lap from a file does not say who drove it
+                                // or in what.
+                                let details = match laps.first() {
+                                    Some(lap) if !lap.from_file => ac_core::motec::Details {
+                                        driver: app_lock.session_info.player_name.clone(),
+                                        event: app_lock.game.name.to_string(),
+                                    },
+                                    _ => ac_core::motec::Details::default(),
+                                };
+                                let folder = app_lock.config.resolve_data_path().join("exports");
+                                let status = match ac_core::motec::save(&laps, &details, &folder) {
+                                    Ok(done) => done.text(is_ru),
+                                    Err(error) => {
+                                        error!(error = ?error, "MoTeC export failed");
+                                        error.text(is_ru)
+                                    }
+                                };
+                                app_lock.ui_state.analysis.set_status(status);
                             }
                             (_, KeyCode::Left) => app_lock.ui_state.analysis.prev_tab(),
                             (_, KeyCode::Right) => app_lock.ui_state.analysis.next_tab(),

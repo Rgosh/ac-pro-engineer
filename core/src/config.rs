@@ -588,6 +588,9 @@ pub struct KeyBindings {
     pub analysis_compare: String,
     #[serde(default = "key_analysis_export")]
     pub analysis_export: String,
+    /// Every lap of the session as one MoTeC log.
+    #[serde(default = "key_analysis_motec")]
+    pub analysis_motec: String,
     /// Show only the corners that cost real time, on the Corners sub-tab.
     #[serde(default = "key_analysis_filter")]
     pub analysis_filter: String,
@@ -712,6 +715,9 @@ fn key_analysis_compare() -> String {
 fn key_analysis_export() -> String {
     "e".to_string()
 }
+fn key_analysis_motec() -> String {
+    "m".to_string()
+}
 fn key_analysis_filter() -> String {
     "f".to_string()
 }
@@ -752,6 +758,7 @@ impl Default for KeyBindings {
             analysis_load: key_analysis_load(),
             analysis_compare: key_analysis_compare(),
             analysis_export: key_analysis_export(),
+            analysis_motec: key_analysis_motec(),
             analysis_filter: key_analysis_filter(),
             analysis_report: key_analysis_report(),
             lan_share: key_lan_share(),

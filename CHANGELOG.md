@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
   nothing is written into the game's folders.
 - Cars of Le Mans Ultimate, Automobilista 2, iRacing and AC EVO are recognised
   by class, and so are karts, stock cars and dirt cars.
+- **A whole session as a MoTeC log**, `.ld` and `.ldx`, split into laps: `M`
+  on the ANALYSIS tab. Not yet opened in i2 by anybody here.
+- **`--import-ibt FILE`** reads the laps out of an iRacing recording without
+  the game, and says which were left out and why. Tested on made-up
+  recordings only.
 
 ### Fixed
 

@@ -64,7 +64,8 @@ into Assetto Corsa. No restart.
 
 Lap history and traces: throttle, brake, steering and speed against distance,
 with a ghost lap overlaid. `S` saves the selected lap, `L` loads one from disk,
-`C` toggles the ghost, `E` exports MoTeC-compatible CSV.
+`C` toggles the ghost, `E` exports MoTeC-compatible CSV,
+`M` writes the whole session as a MoTeC log.
 
 ![Analysis telemetry traces: delta, speed, throttle, brake and steering against time](../../screenshots/Analysis_Traces.png)
 
