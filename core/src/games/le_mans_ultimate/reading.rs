@@ -1,0 +1,142 @@
+//! One car out of LMU's page, through rFactor 2's conversion.
+
+use super::layout::{self, vehicle as lmu};
+use crate::games::Reading;
+use crate::games::page::{f64_at, i32_at, u8_at};
+use crate::games::rfactor2::layout::{info, scoring_vehicle as sv, vehicle as vt};
+use crate::games::rfactor2::reading::{self as rf2, Snapshot};
+
+/// A slot copied until two looks at it agree.
+///
+/// The page has no write counter, and the lock the game offers instead is a
+/// Windows object nothing outside the prefix can take.
+fn slot<const N: usize>(page: &[u8], at: usize) -> Option<[u8; N]> {
+    let place = page.get(at..at + N)?;
+    let mut copy: [u8; N] = place.try_into().ok()?;
+    for _ in 0..4 {
+        if copy == place {
+            break;
+        }
+        copy.copy_from_slice(place);
+    }
+    Some(copy)
+}
+
+/// The player's car, or `None` where the game says there is none.
+pub fn snapshot_of(page: &[u8]) -> Option<Snapshot> {
+    if u8_at(page, layout::PLAYER_HAS_VEHICLE) == 0 {
+        return None;
+    }
+    let index = u8_at(page, layout::PLAYER_INDEX) as usize;
+    if index >= layout::MAX_VEHICLES {
+        return None;
+    }
+    let telemetry: [u8; vt::SIZE] = slot(page, layout::TELEMETRY_VEHICLES + index * vt::SIZE)?;
+    let info: [u8; info::SIZE] = slot(page, layout::SCORING_INFO)?;
+    // Matched by the car's id: the two lists keep their own orders.
+    let id = i32_at(&telemetry, vt::ID);
+    let cars = i32_at(&info, info::NUM_VEHICLES).clamp(0, layout::MAX_VEHICLES as i32) as usize;
+    let scoring = (0..cars).find_map(|n| {
+        let at = layout::SCORING_VEHICLES + n * sv::SIZE;
+        let theirs = i32_at(page, at + sv::ID) == id && u8_at(page, at + sv::IS_PLAYER) != 0;
+        theirs.then(|| slot(page, at)).flatten()
+    })?;
+    Some(Snapshot {
+        info,
+        scoring,
+        telemetry,
+        // The page has a torque, and whether it is −1..1 or newton metres is
+        // not written down. Read as the wrong one it is clipping for ever.
+        force_feedback: 0.0,
+    })
+}
+
+pub fn reading_of(page: &[u8]) -> Option<Reading> {
+    let snapshot = snapshot_of(page)?;
+    let t = &snapshot.telemetry;
+    let mut reading = rf2::reading_of(&snapshot);
+
+    let edge_temps = reading.capabilities.tyre_edge_temps;
+    reading.capabilities = super::CAPABILITIES;
+    reading.capabilities.tyre_edge_temps = edge_temps;
+
+    let flag = |at: usize| u8_at(t, at) != 0;
+    let acting = |at: usize| if flag(at) { 1.0 } else { 0.0 };
+    reading.car.tc_level = u8_at(t, lmu::TC) as i32;
+    reading.car.tc_in_action = acting(lmu::TC_ACTIVE);
+    reading.car.abs_level = u8_at(t, lmu::ABS) as i32;
+    reading.car.abs_in_action = acting(lmu::ABS_ACTIVE);
+    reading.car.pit_limiter |= flag(lmu::LIMITER_ACTIVE);
+    reading.car.reference_delta_s = f64_at(t, lmu::DELTA_BEST) as f32;
+    reading.session.tc_cut = u8_at(t, lmu::TC_CUT) as i32;
+    reading.session.engine_map = u8_at(t, lmu::MOTOR_MAP) as i32;
+    reading.session.lap_is_valid &= !flag(lmu::LAP_INVALIDATED);
+    Some(reading)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::games::Status;
+
+    /// The player second on one list and first on the other.
+    fn a_page() -> Vec<u8> {
+        let mut page = vec![0u8; layout::PAGE.1];
+        page[layout::PLAYER_HAS_VEHICLE] = 1;
+        page[layout::PLAYER_INDEX] = 1;
+        let car = layout::TELEMETRY_VEHICLES + vt::SIZE;
+        page[car..car + 4].copy_from_slice(&42i32.to_le_bytes());
+        page[car + vt::GEAR..][..4].copy_from_slice(&3i32.to_le_bytes());
+        page[car + vt::FUEL..][..8].copy_from_slice(&61.5f64.to_le_bytes());
+        page[car + lmu::TC] = 5;
+        page[car + lmu::ABS_ACTIVE] = 1;
+        page[car + lmu::DELTA_BEST..][..8].copy_from_slice(&(-0.25f64).to_le_bytes());
+        let info = layout::SCORING_INFO;
+        page[info + info::NUM_VEHICLES..][..4].copy_from_slice(&2i32.to_le_bytes());
+        page[info + info::IN_REALTIME] = 1;
+        let scoring = layout::SCORING_VEHICLES;
+        page[scoring..scoring + 4].copy_from_slice(&42i32.to_le_bytes());
+        page[scoring + sv::IS_PLAYER] = 1;
+        page[scoring + sv::COUNT_LAP_FLAG] = 2;
+        page[scoring + sv::VEHICLE_CLASS..][..5].copy_from_slice(b"Hyper");
+        page
+    }
+
+    #[test]
+    fn the_player_is_read_with_what_lmu_adds() {
+        let reading = reading_of(&a_page()).expect("a car");
+        assert_eq!(reading.session.status, Status::Live);
+        assert_eq!(reading.car.gear, 3);
+        assert_eq!(reading.car.fuel_litres, 61.5);
+        assert_eq!(reading.car.tc_level, 5);
+        assert_eq!(reading.car.abs_in_action, 1.0);
+        assert_eq!(reading.car.reference_delta_s, -0.25);
+        assert_eq!(reading.fixed.car_class, "Hyper");
+        assert!(reading.session.lap_is_valid);
+        assert!(reading.capabilities.aids && reading.capabilities.lap_delta);
+    }
+
+    #[test]
+    fn a_lap_the_game_invalidated_is_not_valid() {
+        let mut page = a_page();
+        page[layout::TELEMETRY_VEHICLES + vt::SIZE + lmu::LAP_INVALIDATED] = 1;
+        assert!(!reading_of(&page).expect("a car").session.lap_is_valid);
+    }
+
+    #[test]
+    fn no_car_and_a_short_page_are_no_reading() {
+        let mut page = a_page();
+        assert!(reading_of(&page[..4096]).is_none());
+        page[layout::PLAYER_HAS_VEHICLE] = 0;
+        assert!(reading_of(&page).is_none());
+    }
+
+    /// The page ends where its last car does, so the pieces add up.
+    #[test]
+    fn the_cars_fill_the_page_exactly() {
+        assert_eq!(
+            layout::TELEMETRY_VEHICLES + layout::MAX_VEHICLES * vt::SIZE,
+            layout::PAGE.1
+        );
+    }
+}

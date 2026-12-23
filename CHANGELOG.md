@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Drafted readers for Assetto Corsa EVO, Le Mans Ultimate, iRacing and
+  Automobilista 2**, from their published headers. None has been run against
+  its game, so all four are still listed as planned; `ACPE_DRAFT_GAMES=1`
+  makes them selectable for a first drive, and the `game_probe` example prints
+  what they read. What each still needs is in `docs/plan-more-sims.md`.
+
+### Fixed
+
+- A game that publishes no tyre pressure is no longer told its four tyres are
+  flat.
+
 ## [v0.6.0] - 2026-12-12
 
 **rFactor 2**, and the engineer on the team radio. rFactor 2 is the third

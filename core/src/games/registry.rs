@@ -110,7 +110,11 @@ impl Game {
     pub fn backend(&self) -> Option<&Backend> {
         match &self.support {
             Support::Playable(backend) => Some(backend),
-            Support::Planned { .. } => None,
+            // A reader nobody has checked against the game, and only where
+            // this run asked for one. See `drafts`.
+            Support::Planned { .. } => {
+                super::drafts::of(self.id).filter(|_| super::drafts::enabled())
+            }
         }
     }
 
@@ -194,33 +198,43 @@ pub static GAMES: &[Game] = &[
         }),
     },
     Game {
-        id: "assetto_corsa_evo",
+        id: super::assetto_corsa_evo::GAME_ID,
         name: "Assetto Corsa EVO",
         short_name: "AC EVO",
         support: Support::Planned {
-            needs: "Still in early access, and its telemetry surface is not settled. \
-                    Nothing here should be written down until a capture from a released \
-                    build says what it publishes.",
+            needs: "A reader is drafted from the published header and has not met the game. \
+                    It is in early access and its telemetry has changed between versions, \
+                    so a recording has to say what it publishes.",
         },
     },
     Game {
-        id: "iracing",
+        id: super::iracing::GAME_ID,
         name: "iRacing",
         short_name: "iRacing",
         support: Support::Planned {
-            needs: "Publishes through a memory-mapped file of its own with a header and a \
-                    session string, not three fixed pages — the first game that will not \
-                    fit the shape Assetto Corsa suggested. Its setups are stored in a \
-                    format this program cannot read, so that capability stays false.",
+            needs: "A reader is drafted from the SDK's layout and has not met the game. It \
+                    measures the tyres only at a pit stop, so tyre advice stays silent, and \
+                    its setups are in a format this program cannot read.",
         },
     },
     Game {
-        id: "le_mans_ultimate",
+        id: super::le_mans_ultimate::GAME_ID,
         name: "Le Mans Ultimate",
         short_name: "Le Mans",
         support: Support::Planned {
-            needs: "Built on rFactor 2's engine and read the same way, so it follows that \
-                    one rather than standing on its own.",
+            needs: "Built on rFactor 2's engine, and its own page carries the same structs, \
+                    so that game's reader is drafted onto it. A recording has to say it \
+                    holds, and the Hypercar and LMP2 windows need a stint.",
+        },
+    },
+    Game {
+        id: super::automobilista2::GAME_ID,
+        name: "Automobilista 2",
+        short_name: "AMS2",
+        support: Support::Planned {
+            needs: "A reader is drafted from the game's own header and has not met the game. \
+                    Shared memory has to be set to \"Project CARS 2\" in its options before \
+                    it publishes anything.",
         },
     },
 ];
@@ -598,7 +612,12 @@ mod tests {
     /// agreed rather than whatever was easy.
     #[test]
     fn the_planned_list_is_the_one_that_was_agreed() {
-        for id in ["assetto_corsa_evo", "iracing", "le_mans_ultimate"] {
+        for id in [
+            "assetto_corsa_evo",
+            "iracing",
+            "le_mans_ultimate",
+            "automobilista_2",
+        ] {
             let game = by_id(id);
             assert!(game.is_some(), "{id} is in the table");
             assert!(

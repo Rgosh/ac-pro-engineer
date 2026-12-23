@@ -877,7 +877,11 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
     let mut planned = Vec::new();
     for game in &answer.games {
         if game.planned.is_some() {
-            planned.push(game.name);
+            // Short: they share one line, and four full names run off it.
+            planned.push(
+                ac_core::games::registry::by_id(game.id)
+                    .map_or(game.name, |known| known.short_name),
+            );
             continue;
         }
         let first_wrong = game
@@ -1524,7 +1528,7 @@ mod tests {
         let planned: Vec<_> = GAMES
             .iter()
             .filter(|g| !g.is_playable())
-            .map(|g| g.name)
+            .map(|g| g.short_name)
             .collect();
         let mut wanted = vec![
             format!("{} READY", playable[0].name),

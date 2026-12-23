@@ -1,0 +1,244 @@
+//! iRacing's variables, in the program's units and conventions.
+
+use super::session::SessionInfo;
+use super::variables::Row;
+use crate::games::page::{G, ms_of};
+use crate::games::reading::{Car, Fixed, Reading, Session, Status};
+
+/// `irsdk_pitSpeedLimiter`, in `EngineWarnings`.
+const LIMITER: i32 = 0x10;
+/// `irsdk_OffTrack`, in `PlayerTrackSurface`.
+const OFF_TRACK: i32 = 0;
+/// The sim's "no limit", in laps and in seconds.
+const UNLIMITED_LAPS: i32 = 32_767;
+const UNLIMITED_SECONDS: f64 = 604_800.0;
+
+/// The four corners, in the program's order.
+const CORNERS: [&str; 4] = ["LF", "RF", "LR", "RR"];
+
+fn status_of(row: &Row<'_>) -> Status {
+    if row.is("IsReplayPlaying") {
+        Status::Replay
+    } else if row.is("IsOnTrack") {
+        Status::Live
+    } else {
+        Status::Off
+    }
+}
+
+fn car_of(row: &Row<'_>) -> Car {
+    let each = |what: &str| CORNERS.map(|corner| row.float(&format!("{corner}{what}")));
+    let ride = each("rideHeight");
+    // Half the lock-to-lock angle, and left is positive.
+    let lock = row.float("SteeringWheelAngleMax");
+    Car {
+        speed_kmh: row.float("Speed") * 3.6,
+        rpm: row.float("RPM").round() as i32,
+        gear: row.int("Gear"),
+        throttle: row.float("Throttle"),
+        brake: row.float("Brake"),
+        // 1 is the pedal up.
+        clutch: row.get("Clutch").map_or(0.0, |up| 1.0 - up as f32),
+        steer_angle: match lock > 0.0 {
+            true => (-row.float("SteeringWheelAngle") / lock).clamp(-1.0, 1.0),
+            false => 0.0,
+        },
+        fuel_litres: row.float("FuelLevel"),
+        acc_g: [
+            row.float("LatAccel") / G,
+            row.float("VertAccel") / G,
+            row.float("LongAccel") / G,
+        ],
+        // The car's axes here are forwards, left, up.
+        local_velocity_ms: [
+            row.float("VelocityY"),
+            row.float("VelocityZ"),
+            row.float("VelocityX"),
+        ],
+        suspension_travel: each("shockDefl"),
+        ride_height_m: [(ride[0] + ride[1]) / 2.0, (ride[2] + ride[3]) / 2.0],
+        // A percentage.
+        brake_bias: row.float("dcBrakeBias") / 100.0,
+        air_temp_c: row.float("AirTemp"),
+        road_temp_c: row.float("TrackTempCrew"),
+        tc_level: row.int("dcTractionControl"),
+        abs_level: row.int("dcABS"),
+        abs_in_action: if row.is("BrakeABSactive") { 1.0 } else { 0.0 },
+        // The sim says it of the car, not of each wheel.
+        tyres_off_track: match row.get("PlayerTrackSurface") {
+            Some(surface) if surface as i32 == OFF_TRACK => 4,
+            _ => 0,
+        },
+        reference_delta_s: match row.is("LapDeltaToBestLap_OK") {
+            true => row.float("LapDeltaToBestLap"),
+            false => 0.0,
+        },
+        force_feedback: row.float("SteeringWheelPctTorque").abs(),
+        pit_limiter: row.int("EngineWarnings") & LIMITER != 0,
+        // The tyres' temperatures, wear and pressures are the last stop's and
+        // not this lap's; left out, with `tyre_edge_temps` and `tyre_wear`
+        // false. Zero is what the engineer takes as nobody measuring.
+        ..Car::default()
+    }
+}
+
+pub fn reading_of(row: &Row<'_>, info: &SessionInfo) -> Reading {
+    let track_position = row.float("LapDistPct").clamp(0.0, 1.0);
+    let laps = row.int("SessionLapsTotal");
+    let left = row.get("SessionTimeRemain").unwrap_or_default();
+    let ms = |name: &str| ms_of(row.get(name).unwrap_or_default());
+    let completed_laps = row.int("LapCompleted").max(0);
+
+    let mut capabilities = super::CAPABILITIES;
+    capabilities.wind = row.has("WindVel");
+    capabilities.ride_height = row.has("LFrideHeight");
+    capabilities.aids = row.has("dcTractionControl") || row.has("dcABS");
+    capabilities.lap_delta = row.has("LapDeltaToBestLap");
+
+    Reading {
+        car: car_of(row),
+        session: Session {
+            status: status_of(row),
+            kind: info.kind(row.int("SessionNum")),
+            completed_laps,
+            total_laps: match (1..UNLIMITED_LAPS).contains(&laps) {
+                true => laps,
+                false => 0,
+            },
+            position: row.int("PlayerCarPosition"),
+            current_lap_ms: ms("LapCurrentLapTime"),
+            last_lap_ms: ms("LapLastLapTime"),
+            best_lap_ms: ms("LapBestLapTime"),
+            session_time_left_ms: match left < UNLIMITED_SECONDS {
+                true => (left.max(0.0) * 1000.0) as f32,
+                false => 0.0,
+            },
+            current_sector: info.sector_at(track_position),
+            track_position,
+            distance_travelled_m: (completed_laps as f32 + track_position) * info.track_length_m,
+            wind_speed_kmh: row.float("WindVel") * 3.6,
+            wind_direction_deg: row.float("WindDir").to_degrees().rem_euclid(360.0),
+            in_pit_lane: row.is("OnPitRoad"),
+            ..Session::default()
+        },
+        fixed: Fixed {
+            car_model: info.car.clone(),
+            track: info.track.clone(),
+            track_config: info.track_config.clone(),
+            driver_name: info.driver.clone(),
+            sector_count: info.sector_starts.len() as i32,
+            max_rpm: info.redline.round() as i32,
+            max_fuel_litres: info.tank_litres,
+            track_length_m: info.track_length_m,
+            car_class: info.car_class.clone(),
+        },
+        capabilities,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::variables::{Table, header};
+    use super::*;
+
+    const FLOAT: i32 = 4;
+    const INT: i32 = 2;
+    const BOOL: i32 = 1;
+
+    fn put(page: &mut [u8], at: usize, value: i32) {
+        page[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// A page the way the sim lays one out: header, table, then two rows, the
+    /// second newer.
+    fn page_with(vars: &[(&str, i32, f32)]) -> Vec<u8> {
+        let (table, row_length) = (200usize, vars.len() * 4);
+        let rows = table + vars.len() * 144;
+        let mut page = vec![0u8; rows + row_length * 2];
+        put(&mut page, header::STATUS, 1);
+        put(&mut page, header::NUM_VARS, vars.len() as i32);
+        put(&mut page, header::VARS_OFFSET, table as i32);
+        put(&mut page, header::NUM_ROWS, 2);
+        put(&mut page, header::ROW_LENGTH, row_length as i32);
+        for (n, tick) in [100, 101].into_iter().enumerate() {
+            put(&mut page, header::ROWS + n * header::ROW_SIZE, tick);
+            put(
+                &mut page,
+                header::ROWS + n * header::ROW_SIZE + 4,
+                (rows + n * row_length) as i32,
+            );
+        }
+        for (n, (name, kind, value)) in vars.iter().enumerate() {
+            let entry = table + n * 144;
+            put(&mut page, entry, *kind);
+            put(&mut page, entry + 4, (n * 4) as i32);
+            put(&mut page, entry + 8, 1);
+            let at = rows + row_length + n * 4;
+            match *kind {
+                FLOAT => put(&mut page, at, value.to_bits() as i32),
+                _ => put(&mut page, at, *value as i32),
+            }
+            page[entry + 16..entry + 16 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        page
+    }
+
+    fn read(vars: &[(&str, i32, f32)]) -> Reading {
+        let page = page_with(vars);
+        let table = Table::read(&page);
+        let row = table.latest(&page).expect("a row");
+        reading_of(&row, &SessionInfo::default())
+    }
+
+    #[test]
+    fn the_newest_row_is_read_by_name() {
+        let r = read(&[
+            ("IsOnTrack", BOOL, 1.0),
+            ("Speed", FLOAT, 50.0),
+            ("Gear", INT, 4.0),
+            ("Clutch", FLOAT, 1.0),
+            ("SteeringWheelAngle", FLOAT, 2.0),
+            ("SteeringWheelAngleMax", FLOAT, 8.0),
+            ("EngineWarnings", 3, 16.0),
+            ("LapLastLapTime", FLOAT, -1.0),
+            ("SessionLapsTotal", INT, 32_767.0),
+        ]);
+        assert_eq!(r.session.status, Status::Live);
+        assert_eq!(r.car.speed_kmh, 180.0);
+        assert_eq!(r.car.gear, 4);
+        assert_eq!(r.car.clutch, 0.0, "the pedal is up");
+        assert_eq!(r.car.steer_angle, -0.25, "left is negative");
+        assert!(r.car.pit_limiter);
+        assert_eq!(r.session.last_lap_ms, 0);
+        assert_eq!(r.session.total_laps, 0, "unlimited is no lap count");
+    }
+
+    /// The plan's own condition for this game being done: a variable that is
+    /// not there is not measured, and not zero.
+    #[test]
+    fn a_missing_variable_is_not_measured() {
+        let bare = read(&[("IsOnTrack", BOOL, 1.0)]).capabilities;
+        assert!(!bare.wind && !bare.ride_height && !bare.aids && !bare.lap_delta);
+
+        let full = read(&[
+            ("WindVel", FLOAT, 0.0),
+            ("LFrideHeight", FLOAT, 0.05),
+            ("dcABS", FLOAT, 0.0),
+            ("LapDeltaToBestLap", FLOAT, 0.0),
+        ]);
+        let c = full.capabilities;
+        assert!(c.wind && c.ride_height && c.aids && c.lap_delta);
+        assert!(!c.tyre_wear && !c.tyre_edge_temps, "only at a stop");
+    }
+
+    /// What a torn header or another program's page would look like.
+    #[test]
+    fn a_nonsense_header_is_no_row_and_no_panic() {
+        let mut page = page_with(&[("Speed", FLOAT, 1.0)]);
+        page[header::NUM_VARS..header::NUM_VARS + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+        page[header::ROW_LENGTH..header::ROW_LENGTH + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+        assert!(Table::read(&page).latest(&page).is_none());
+        let empty = vec![0u8; 512];
+        assert!(Table::read(&empty).latest(&empty).is_none());
+    }
+}

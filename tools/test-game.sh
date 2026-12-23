@@ -45,6 +45,15 @@ case "$game" in
     layout="rfactor2_tests"
     name="rFactor 2"
     ;;
+  drafts)
+    # Written before the games were here, so there are no layout tests yet.
+    for draft in assetto_corsa_evo automobilista2 iracing le_mans_ultimate drafts page; do
+      cargo test -p ac_core --lib "games::$draft::"
+    done
+    module=""
+    layout=""
+    name=""
+    ;;
   core)
     module=""
     layout=""
@@ -54,11 +63,12 @@ case "$game" in
     exec cargo test --workspace
     ;;
   *)
-    echo "usage: ${BASH_SOURCE[0]##*/} <ac|acc|rf2|core|all>" >&2
+    echo "usage: ${BASH_SOURCE[0]##*/} <ac|acc|rf2|drafts|core|all>" >&2
     echo >&2
     echo "  ac    Assetto Corsa's folder and its layout tests, then the core" >&2
     echo "  acc   Competizione's, then the core" >&2
     echo "  rf2   rFactor 2's, then the core" >&2
+    echo "  drafts  EVO's, LMU's, iRacing's and AMS2's, then the core" >&2
     echo "  core  everything that does not name a simulator" >&2
     echo "  all   the whole workspace" >&2
     exit 2

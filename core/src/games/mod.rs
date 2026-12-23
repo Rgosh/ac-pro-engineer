@@ -22,8 +22,14 @@
 
 pub mod assetto_corsa;
 pub mod assetto_corsa_competizione;
+pub mod assetto_corsa_evo;
+pub mod automobilista2;
 pub mod car_class;
 pub mod catalogue;
+pub mod drafts;
+pub mod iracing;
+pub mod le_mans_ultimate;
+pub mod page;
 pub mod reading;
 pub mod registry;
 pub mod rfactor2;

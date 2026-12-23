@@ -101,7 +101,24 @@ pub fn pages_for(app_id: u32) -> Vec<wineshm::Page> {
             })
             .collect();
     }
+    // The games whose readers are drafts: their own pages, and nothing else.
+    let drafted = crate::games::drafts::pages_of(app_id);
+    if !drafted.is_empty() {
+        return drafted
+            .into_iter()
+            .map(|(name, bytes)| wineshm::Page {
+                name: name.to_string(),
+                bytes,
+            })
+            .collect();
+    }
     pages()
+}
+
+/// Whether this game shares Assetto Corsa's pages, rather than having its own.
+#[cfg(unix)]
+fn on_the_kunos_pages(app_id: u32) -> bool {
+    app_id != crate::games::rfactor2::APP_ID && crate::games::drafts::pages_of(app_id).is_empty()
 }
 
 /// The block that moves while the game for this appid is running.
@@ -114,7 +131,10 @@ fn heartbeat_for(app_id: u32) -> Option<String> {
     // back filled them again — the overlay and the radio "turning on at
     // random". A game that has exited is noticed by its process going
     // instead: the front ends stop the bridge, which takes its pages with it.
-    if app_id == crate::games::rfactor2::APP_ID {
+    //
+    // And none for a game nobody has recorded yet: which of its pages stops
+    // when it is paused is one of the things a recording says.
+    if !on_the_kunos_pages(app_id) {
         return None;
     }
     wineshm::page::preset_heartbeat("assetto-corsa").map(str::to_string)
@@ -516,7 +536,7 @@ fn what_to_tell_it(app_id: u32, exe: &Path) -> Vec<String> {
     // and it has not been tried: whether the plugin's handles keep the
     // sections alive after the bridge leaves is a question for a session,
     // not for a comment. Until one says so, the bridge stays.
-    if app_id != crate::games::rfactor2::APP_ID && hands_over(&pages) {
+    if on_the_kunos_pages(app_id) && hands_over(&pages) {
         args.push("--handoff".to_string());
     }
 
@@ -1259,6 +1279,28 @@ mod tests {
             keys,
             ["STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH"]
         );
+    }
+
+    /// A drafted game's bridge holds that game's pages and stays: no page of
+    /// Assetto Corsa's, no heartbeat nobody has measured, no handing over.
+    #[cfg(unix)]
+    #[test]
+    fn a_drafted_game_is_given_its_own_pages() {
+        for (app_id, wanted) in [
+            (crate::games::le_mans_ultimate::APP_ID, "LMU_Data:324820"),
+            (crate::games::automobilista2::APP_ID, "$pcars2$:20700"),
+            (crate::games::iracing::APP_ID, "IRSDKMemMapFileName:1191936"),
+            (
+                crate::games::assetto_corsa_evo::APP_ID,
+                "acevo_pmf_graphics:4900",
+            ),
+        ] {
+            let said = what_to_tell_it(app_id, Path::new("/somewhere/wineshm.exe")).join(" ");
+            assert!(said.contains(&format!("--page {wanted}")), "{said}");
+            for never in ["acpmf_", "--heartbeat", "--handoff"] {
+                assert!(!said.contains(never), "{never}: {said}");
+            }
+        }
     }
 
     /// A bridge for rFactor 2 is judged by the plugin's telemetry section,

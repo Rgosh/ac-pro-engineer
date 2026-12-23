@@ -1,0 +1,104 @@
+//! iRacing — **a draft: written before the game was here to read.**
+//!
+//! Not fixed pages: one mapping with a header, a table describing every
+//! variable by name, up to four rows of values the sim writes in turn, and the
+//! session as YAML text. An offset is asked of the table and never written
+//! down here, so [`variables`] is most of the reader and a variable a car or a
+//! build does not have is `None` — not a zero.
+//!
+//! **What it does not publish decides what the engineer may say.** Tyre
+//! temperatures, wear and hot pressures are measured only when the car stops
+//! for service, so on track they are the last stop's; they are left out rather
+//! than passed off as live. There is no world position either, so no map.
+//!
+//! See `docs/plan-more-sims.md` for what to check on the first drive — first
+//! of all whether the sim and its anti-cheat run under Proton at all.
+
+pub mod reading;
+pub mod session;
+pub mod variables;
+
+use super::page::{self, Page, i32_at};
+use crate::games::{Capabilities, GameId, Reading, Source};
+use session::SessionInfo;
+use variables::{Table, header};
+
+pub const GAME_ID: GameId = "iracing";
+pub const APP_ID: u32 = 266_410;
+pub const PROCESS_NAMES: &[&str] = &["iRacingSim64DX11.exe"];
+
+/// The SDK's mapping, and the size its readers open it at.
+pub const PAGE: (&str, usize) = ("IRSDKMemMapFileName", 1_164 * 1024);
+
+pub fn telemetry_is_reachable() -> bool {
+    page::is_published(PAGE.0)
+}
+
+/// The most it publishes; [`reading::reading_of`] withdraws what the car being
+/// driven has no variable for.
+pub const CAPABILITIES: Capabilities = Capabilities {
+    tyre_edge_temps: false,
+    sectors: false,
+    // `.sto` files, in a format of iRacing's own.
+    setups: false,
+    tyre_wear: false,
+    track_grip: false,
+    brake_wear: false,
+    // An incident count, which is not the same question.
+    lap_validity: false,
+    wind: true,
+    ride_height: true,
+    in_game_panel: false,
+    damage: false,
+    aids: true,
+    lap_delta: true,
+};
+
+pub struct IRacing {
+    page: Page<{ PAGE.1 }>,
+    /// The table and the session, with the header values they were read at.
+    known: Option<(Key, Table, SessionInfo)>,
+}
+
+/// What says the table or the session text has been written again.
+type Key = [i32; 3];
+
+impl IRacing {
+    pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(Self {
+            page: Page::connect(PAGE.0)?,
+            known: None,
+        })
+    }
+}
+
+impl Source for IRacing {
+    fn id(&self) -> GameId {
+        GAME_ID
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+
+    fn poll(&mut self) -> Option<Reading> {
+        let page = self.page.live()?;
+        if i32_at(page, header::STATUS) & header::CONNECTED == 0 {
+            self.known = None;
+            return None;
+        }
+        // The table is a few hundred names and the session tens of kilobytes
+        // of text; both are read when they change and not sixty times a second.
+        let key = [
+            i32_at(page, header::SESSION_UPDATE),
+            i32_at(page, header::NUM_VARS),
+            i32_at(page, header::VARS_OFFSET),
+        ];
+        if self.known.as_ref().is_none_or(|(at, _, _)| *at != key) {
+            let info = SessionInfo::parse(&session::text_of(page));
+            self.known = Some((key, Table::read(page), info));
+        }
+        let (_, table, info) = self.known.as_ref()?;
+        Some(reading::reading_of(&table.latest(page)?, info))
+    }
+}

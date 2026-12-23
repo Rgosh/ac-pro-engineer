@@ -158,6 +158,60 @@ rFactor 2 moved ahead of EVO by the owner's choice: it goes into **0.5.9**.
 - **Registry:** a new `Planned` entry, then a backend.
 - **Done when:** as above.
 
+## Drafted on 23 December, before the games were bought
+
+Readers for all four are in `core/src/games/`, written from each game's
+published header. **None has met its game**, so the registry still calls them
+planned, nothing offers them, and the rule at the top of this file is
+unchanged: a recording pins the layout, and then the entry becomes `Playable`.
+
+| Game | Folder | Where the layout came from | Appid |
+|---|---|---|---|
+| Assetto Corsa EVO | `assetto_corsa_evo` | Kunos's `SharedFileOut.h`, as dSyncro/acevo-shared-memory keeps it | 3058630 |
+| Le Mans Ultimate | `le_mans_ultimate` | Studio 397's header, as TinyPedal/pyLMUSharedMemory transcribes it | 2399420 |
+| iRacing | `iracing` | the SDK's header; variables are found by name | 266410 |
+| Automobilista 2 | `automobilista2` | the game's `SharedMemory.h` v14, as CREST2-AMS2 keeps it | 1066890 |
+
+What that settled without the games:
+
+- **LMU publishes by itself, no plugin**, and its car, wheel, session and
+  scoring structs are rFactor 2's at the same offsets to the byte. It goes
+  through rFactor 2's conversion, which is pinned to a recording.
+- **AMS2's versions 9 to 14 only add to the end**; one set of offsets reads
+  them all.
+- **iRacing measures tyre temperature, wear and pressure at a stop only.** The
+  reader leaves them out, and tyre advice stays silent there.
+
+### The first drive in each
+
+```bash
+cargo run -p ac_core --example game_probe automobilista_2 bridge
+cargo run -p ac_core --example game_probe automobilista_2
+cargo run -p ac_core --example game_probe automobilista_2 save <folder>
+```
+
+The first prints how to put the bridge in the prefix, before the game starts;
+the second prints what is read; the third keeps the raw pages for a layout
+test. `ACPE_DRAFT_GAMES=1` in the environment makes the drafts selectable in
+the terminal.
+
+Check, because the headers do not say or are known to be wrong elsewhere:
+
+- **All:** the process name; braking reads negative and a left-hander has the
+  sign Assetto Corsa gives it; the bridge's pages are the ones the game opens.
+- **EVO:** `sm_version`; whether the tread and the ride height are ever
+  filled; which way tyre wear counts; the unit of `finalFF`; vertical and
+  longitudinal g in that order.
+- **LMU:** brake temperature is Kelvin, as in rFactor 2, whatever the header
+  says; the unit of `FFBTorque`; the Hypercar and LMP2 windows. Virtual
+  energy is on the page and nothing reads it yet.
+- **iRacing:** whether it runs under Proton at all; that
+  `SteeringWheelAngleMax` is half of lock to lock; whether `VertAccel` counts
+  gravity.
+- **AMS2:** shared memory set to "Project CARS 2"; pressure really is PSI;
+  tyre wear counts up from 0; the time remaining is milliseconds; tread left
+  and right are the car's.
+
 ## What is needed from the owner
 
 - Each game installed and driven: a stint per game for the recordings, on

@@ -1410,6 +1410,13 @@ impl Engineer {
         session: &Session,
         recs: &mut Vec<Recommendation>,
     ) {
+        // Four zeros is a game that publishes no pressure on track — iRacing
+        // measures it at a stop — and not four flat tyres. The guard the
+        // temperature rule has; one tyre at zero is a puncture and is said.
+        if car.tyre_pressure_psi.iter().all(|&psi| psi <= 0.0) {
+            return;
+        }
+
         let ru = self.is_ru();
 
         let compound_name = session.compound.to_string().to_lowercase();
@@ -3597,6 +3604,30 @@ mod tests {
             engineer.update_capabilities(Capabilities::all());
             let said = advice_about(&mut engineer, &car);
             assert!(!said.iter().any(|c| c == "Brakes/Wear"), "{said:?}");
+        }
+
+        /// No pressure on any wheel is nobody measuring; none on one is a
+        /// puncture.
+        #[test]
+        fn four_unmeasured_pressures_are_not_four_flat_tyres() {
+            let says_pressure = |tyre_pressure_psi: [f32; 4]| {
+                let car = Car {
+                    speed_kmh: 180.0,
+                    tyre_pressure_psi,
+                    ..Default::default()
+                };
+                let mut engineer = Engineer::new(&AppConfig::default());
+                engineer.update_capabilities(Capabilities::all());
+                age_the_alerts(&mut engineer);
+                drive(&mut engineer, &car, 120);
+                age_the_alerts(&mut engineer);
+                engineer
+                    .analyze_live(&car, &Session::default(), None)
+                    .iter()
+                    .any(|rec| rec.category.ends_with("Pressure"))
+            };
+            assert!(!says_pressure([0.0; 4]));
+            assert!(says_pressure([0.0, 27.5, 27.5, 27.5]));
         }
 
         /// A game that publishes no track grip must not have one invented for
