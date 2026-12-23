@@ -780,9 +780,8 @@ fn ld_of(about: &About<'_>, channels: &[Stored]) -> Vec<u8> {
     put_text(&mut file, 158, 64, about.driver);
     put_text(&mut file, 222, 64, about.car);
     put_text(&mut file, 350, 64, about.track);
-    // Said to be about MoTeC's "Pro Logging" option, and set by both of those
-    // writers. Whether i2 wants it is not confirmed.
-    put_u32(&mut file, 1502, 0x00D2_0822);
+    // The number at 1502 stays zero. Other writers put there what is said to
+    // mark a log made with MoTeC's paid "Pro Logging"; this one was not.
     put_text(&mut file, 1572, 64, COMMENT);
 
     put_text(&mut file, EVENT, 64, about.event);

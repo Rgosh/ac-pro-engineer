@@ -169,6 +169,7 @@ fn the_header_and_its_chain_of_blocks_say_who_and_where() {
     assert_eq!(file.text(158, 64), "Zoë <A&B>", "a byte to a character");
     assert_eq!(file.text(222, 64), "ferrari_296");
     assert_eq!(file.text(350, 64), "Spa");
+    assert_eq!(file.u32(1502), 0, "claims no option MoTeC sells");
     let event = file.u32(36);
     assert_eq!(file.text(event, 64), "A Game");
     // Some readers take these two addresses as two bytes and some as four.
