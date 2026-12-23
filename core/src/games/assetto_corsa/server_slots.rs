@@ -110,6 +110,10 @@ pub fn rooms(places: &[Place]) -> BTreeMap<String, Room> {
     by_car
 }
 
+/// The most a list of places is read to: a full server's is some tens of
+/// kilobytes, and [`find_driver`] reads a dozen at once.
+const PLACES_CAP: u64 = 1 << 20;
+
 /// Ask the server for its places.
 pub fn fetch(
     ip: &str,
@@ -117,15 +121,15 @@ pub fn fetch(
     steam_id: Option<&str>,
     timeout: Duration,
 ) -> Result<Vec<Place>, String> {
-    let text = reqwest::blocking::Client::builder()
+    let answer = reqwest::blocking::Client::builder()
         .timeout(timeout)
         .build()
         .map_err(|why| format!("could not make a client: {why}"))?
         .get(url(ip, http_port, steam_id))
         .send()
         .and_then(|answer| answer.error_for_status())
-        .and_then(|answer| answer.text())
         .map_err(|why| why.to_string())?;
+    let text = crate::net::text_capped(answer, PLACES_CAP)?;
     parse(&text).ok_or_else(|| "the server's answer was not its list of places".to_string())
 }
 
@@ -247,6 +251,16 @@ mod tests {
         assert!(matches("K. Tanaka", " tanaka "));
         assert!(!matches("K. Tanaka", ""));
         assert!(!matches("K. Tanaka", "moreau"));
+    }
+
+    #[test]
+    fn an_answer_without_end_is_refused() {
+        use crate::net::testing::{padded, port, serve};
+        let wait = Duration::from_secs(10);
+        let fair = port(&serve(ANSWER.as_bytes().to_vec()));
+        assert!(fetch("127.0.0.1", fair, None, wait).is_ok());
+        let flood = port(&serve(padded(ANSWER, PLACES_CAP)));
+        assert!(fetch("127.0.0.1", flood, None, wait).is_err());
     }
 
     /// **Servers that do not answer are passed over**, quickly: nothing

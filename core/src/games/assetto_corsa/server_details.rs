@@ -239,6 +239,10 @@ pub fn parse(json: &str) -> Option<Details> {
     serde_json::from_str(json).ok()
 }
 
+/// The most a server's details are read to. A few kilobytes as a rule, and a
+/// hundred or two where every car carries its links.
+const DETAILS_CAP: u64 = 4 << 20;
+
 /// Ask a server for its details.
 ///
 /// **Blocking, so called on a thread** — never from anything that draws.
@@ -249,12 +253,12 @@ pub fn fetch(ip: &str, port: u16, timeout: Duration) -> Result<Details, String> 
         .timeout(timeout)
         .build()
         .map_err(|why| format!("could not make a client: {why}"))?;
-    let text = client
+    let answer = client
         .get(url(ip, port))
         .send()
         .and_then(|answer| answer.error_for_status())
-        .and_then(|answer| answer.text())
         .map_err(|why| why.to_string())?;
+    let text = crate::net::text_capped(answer, DETAILS_CAP)?;
     parse(&text).ok_or_else(|| "the server's details did not read".to_string())
 }
 
@@ -274,6 +278,16 @@ mod tests {
                     "fuelRate": 100, "tyreWearRate": 200},
         "content": {"cars": {}}, "frequency": 18, "players": {"Cars": []}
     }"#;
+
+    #[test]
+    fn an_answer_without_end_is_refused() {
+        use crate::net::testing::{padded, port, serve};
+        let wait = Duration::from_secs(10);
+        let fair = port(&serve(ANSWER.as_bytes().to_vec()));
+        assert!(fetch("127.0.0.1", fair, wait).is_ok());
+        let flood = port(&serve(padded(ANSWER, DETAILS_CAP)));
+        assert!(fetch("127.0.0.1", flood, wait).is_err());
+    }
 
     /// **What differs from an open server is marked**, and what is the same
     /// is still listed, so a driver sees the whole of it in one place.

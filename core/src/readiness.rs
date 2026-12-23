@@ -267,6 +267,40 @@ pub struct Done {
     pub outcome: Result<String, String>,
 }
 
+/// Fetch the bridge `remote` over `local` when that is an improvement, and
+/// say what came of it.
+///
+/// **The best one published is not always better than the one here.** While no
+/// release carries the bridge this build needs, the newest there is may be the
+/// same file again or an older one, and writing it was reported as a fix.
+#[cfg(unix)]
+fn fetch_bridge(
+    remote: &str,
+    local: Option<&str>,
+    wanted: &str,
+    download: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<String, String> {
+    if !crate::overlay::bridge_update::should_fetch(remote, local, wanted) {
+        let here = local.unwrap_or("of unknown version");
+        if here == wanted {
+            return Ok(format!("wineshm {here} is already here"));
+        }
+        return Err(format!(
+            "wineshm {here} is here, the newest published is {remote}, and no {wanted} has \
+             been published yet — left as it is"
+        ));
+    }
+    let at = download()?;
+    let note = match remote == wanted {
+        true => String::new(),
+        false => format!(" — not the {wanted} this build needs, which is not published yet"),
+    };
+    Ok(format!(
+        "wineshm {remote} written to {}{note}",
+        at.display()
+    ))
+}
+
 /// Put right everything [`survey`] called fixable. Blocking — downloads —
 /// so it belongs on a thread of its own.
 pub fn fix_all() -> Vec<Done> {
@@ -277,11 +311,13 @@ pub fn fix_all() -> Vec<Done> {
     if now.machine.iter().any(|c| c.state == State::Fixable) {
         use crate::overlay::bridge_update;
         let destination = bridge_destination();
-        let outcome =
-            bridge_update::best_for(crate::overlay::bridge::BRIDGE_VERSION).and_then(|remote| {
+        let wanted = crate::overlay::bridge::BRIDGE_VERSION;
+        let outcome = bridge_update::best_for(wanted).and_then(|remote| {
+            let local = crate::overlay::bridge::version_in_executable(&destination);
+            fetch_bridge(&remote.version, local.as_deref(), wanted, || {
                 bridge_update::download_to(&remote, &destination)
-                    .map(|at| format!("wineshm {} written to {}", remote.version, at.display()))
-            });
+            })
+        });
         done.push(Done {
             what: "Linux bridge".to_string(),
             outcome,
@@ -352,6 +388,27 @@ mod tests {
                 known.id
             );
         }
+    }
+
+    /// **Never the same bridge again, and never an older one**, and neither is
+    /// called a success.
+    #[cfg(unix)]
+    #[test]
+    fn a_bridge_is_fetched_only_when_it_is_better_than_the_one_here() {
+        let mut fetched = 0;
+        let mut ask = |remote, local| {
+            fetch_bridge(remote, local, "0.7.0", || {
+                fetched += 1;
+                Ok(PathBuf::from("wineshm.exe"))
+            })
+        };
+        assert!(ask("0.6.3", Some("0.6.3")).is_err(), "the same again");
+        assert!(ask("0.6.2", Some("0.6.3")).is_err(), "a downgrade");
+        assert!(ask("0.7.0", Some("0.7.0")).is_ok(), "already right");
+        assert!(ask("0.7.0", Some("0.6.3")).is_ok());
+        let older = ask("0.6.3", None).unwrap_or_default();
+        assert!(older.contains("not the 0.7.0"), "{older}");
+        assert_eq!(fetched, 2);
     }
 
     #[test]

@@ -319,6 +319,9 @@ pub fn refusal(answer: &str) -> Option<String> {
     Some(said.replace(',', " — "))
 }
 
+/// The most a lobby's list is read to: several times the 7.5 MB it is now.
+const LIST_CAP: u64 = 64 << 20;
+
 /// Ask each host in turn for the list, and return the first that answers.
 ///
 /// **Blocking, so called on a thread** — never from anything that draws.
@@ -348,7 +351,7 @@ pub fn fetch(hosts: &[String], timeout: Duration) -> Result<Vec<Listing>, String
             .send()
             .and_then(|answer| answer.error_for_status())
         {
-            Ok(answer) => match answer.text() {
+            Ok(answer) => match crate::net::text_capped(answer, LIST_CAP) {
                 Ok(text) => {
                     let listed = parse(&text);
                     if !listed.is_empty() {
@@ -410,6 +413,18 @@ mod tests {
         one.name = "Info ℹ here".to_string();
         assert_eq!(one.shown_name(), "Info ℹ here");
         assert_eq!(one.details_port(), None);
+    }
+
+    #[test]
+    fn a_list_without_end_is_refused() {
+        use crate::net::testing::{padded, serve};
+        let row = r#"[{"ip":"203.0.113.7","port":9713,"cport":8113,"name":"One"}]"#;
+        let ask = |body: Vec<u8>| {
+            let host = serve(body).trim_start_matches("http://").to_string();
+            fetch(&[host], Duration::from_secs(30))
+        };
+        assert_eq!(ask(row.as_bytes().to_vec()).map(|l| l.len()), Ok(1));
+        assert!(ask(padded(row, LIST_CAP)).is_err());
     }
 
     /// **A server that requires the patch is said to**, and its circuit is

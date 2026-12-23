@@ -440,19 +440,14 @@ impl SetupManager {
             let mut last_scan: Option<Instant> = None;
             let mut last_track = String::new();
 
-            if let Ok(m) = fetch_manifest() {
-                *manifest_clone.safe_lock() = m;
-            }
+            let mut manifest_retry = ManifestRetry::default();
 
             loop {
                 if shutdown_loop.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
                 }
 
-                let is_empty = manifest_clone.safe_lock().is_empty();
-                if is_empty && let Ok(m) = fetch_manifest() {
-                    *manifest_clone.safe_lock() = m;
-                }
+                manifest_retry.refresh(&manifest_clone, Instant::now(), fetch_manifest);
 
                 let car = car_clone.safe_lock().clone();
                 let track = track_clone.safe_lock().clone();
@@ -519,9 +514,7 @@ impl SetupManager {
                                     *fetch_state_clone.safe_lock() = FetchState::Ready;
                                 }
                                 Err(err_msg) => {
-                                    let backoff_secs = 2u64.pow(1);
-                                    let retry_at = std::time::Instant::now()
-                                        + Duration::from_secs(backoff_secs);
+                                    let retry_at = std::time::Instant::now() + retry_delay(1);
                                     *fetch_state_clone.safe_lock() = FetchState::Failed {
                                         error: err_msg,
                                         retry_at,
@@ -549,9 +542,8 @@ impl SetupManager {
                                     }
                                     Err(err_msg) => {
                                         let next_attempts = attempts + 1;
-                                        let backoff_secs = 2u64.pow(next_attempts.min(6)).min(60);
-                                        let next_retry = std::time::Instant::now()
-                                            + Duration::from_secs(backoff_secs);
+                                        let next_retry =
+                                            std::time::Instant::now() + retry_delay(next_attempts);
                                         *fetch_state_clone.safe_lock() = FetchState::Failed {
                                             error: err_msg,
                                             retry_at: next_retry,
@@ -855,14 +847,54 @@ impl SetupManager {
     }
 }
 
+/// The most a file of the setups repository is read to.
+const SETUPS_CAP: u64 = 16 << 20;
+
+/// How long to leave the server alone after `attempts` failures in a row:
+/// two seconds, doubling, up to a minute.
+fn retry_delay(attempts: u32) -> Duration {
+    Duration::from_secs(2u64.pow(attempts.min(6)).min(60))
+}
+
+/// When the manifest may next be asked for, while there is none.
+#[derive(Default)]
+struct ManifestRetry {
+    attempts: u32,
+    at: Option<Instant>,
+}
+
+impl ManifestRetry {
+    /// Fill `manifest` with `fetch` if it is empty and the wait is over.
+    ///
+    /// **An empty answer waits like a failed one.** The loop comes round twice
+    /// a second and asked every time, for as long as the program ran, on a
+    /// machine that was offline or a manifest with nothing in it.
+    fn refresh(
+        &mut self,
+        manifest: &Mutex<Vec<ManifestItem>>,
+        now: Instant,
+        fetch: impl FnOnce() -> Result<Vec<ManifestItem>, String>,
+    ) {
+        if !manifest.safe_lock().is_empty() || self.at.is_some_and(|at| now < at) {
+            return;
+        }
+        match fetch() {
+            Ok(items) if !items.is_empty() => {
+                *manifest.safe_lock() = items;
+                *self = Self::default();
+            }
+            _ => {
+                self.attempts = self.attempts.saturating_add(1);
+                self.at = Some(now + retry_delay(self.attempts));
+            }
+        }
+    }
+}
+
 /// Off the caller's thread, like every blocking request in this crate: this is
 /// reached from a background thread today, and `reqwest::blocking` panics if a
 /// future caller reaches it from inside an async runtime. See [`crate::net`].
-fn fetch_manifest() -> Result<Vec<ManifestItem>, String> {
-    let url = format!(
-        "https://raw.githubusercontent.com/{}/{}/manifest.json",
-        GITHUB_USER_REPO, GITHUB_BRANCH
-    );
+fn fetch_json<T: serde::de::DeserializeOwned + Send>(url: &str) -> Result<T, String> {
     crate::net::off_runtime(|| {
         let client = match reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -871,42 +903,32 @@ fn fetch_manifest() -> Result<Vec<ManifestItem>, String> {
             Ok(c) => c,
             Err(e) => return Err(format!("Client build error: {}", e)),
         };
-        let resp = match client.get(&url).send() {
+        let resp = match client.get(url).send() {
             Ok(r) => r,
             Err(e) => return Err(format!("Network error: {}", e)),
         };
         if !resp.status().is_success() {
             return Err(format!("HTTP status {}", resp.status()));
         }
-        resp.json::<Vec<ManifestItem>>()
-            .map_err(|e| format!("JSON parse error: {}", e))
+        let text = crate::net::text_capped(resp, SETUPS_CAP)?;
+        serde_json::from_str(&text).map_err(|e| format!("JSON parse error: {}", e))
     })
 }
 
-/// Same again — see [`fetch_manifest`].
+fn fetch_manifest() -> Result<Vec<ManifestItem>, String> {
+    let url = format!(
+        "https://raw.githubusercontent.com/{}/{}/manifest.json",
+        GITHUB_USER_REPO, GITHUB_BRANCH
+    );
+    fetch_json(&url)
+}
+
 fn fetch_server_setups(car: &str) -> Result<Vec<CarSetup>, String> {
     let url = format!(
         "https://raw.githubusercontent.com/{}/{}/{}.json",
         GITHUB_USER_REPO, GITHUB_BRANCH, car
     );
-    let mut setups = crate::net::off_runtime(|| {
-        let client = match reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => return Err(format!("Client build error: {}", e)),
-        };
-        let resp = match client.get(&url).send() {
-            Ok(r) => r,
-            Err(e) => return Err(format!("Network error: {}", e)),
-        };
-        if !resp.status().is_success() {
-            return Err(format!("HTTP status {}", resp.status()));
-        }
-        resp.json::<Vec<CarSetup>>()
-            .map_err(|e| format!("JSON parse error: {}", e))
-    })?;
+    let mut setups: Vec<CarSetup> = fetch_json(&url)?;
     for s in &mut setups {
         s.is_remote = true;
         s.car_id = car.to_string();
@@ -1043,6 +1065,47 @@ mod tests {
 
         let is_failed = matches!(state, FetchState::Failed { .. });
         assert!(is_failed, "Expected FetchState::Failed");
+    }
+
+    /// Ten minutes of the loop with nobody answering: a handful of requests
+    /// that get further apart, and none once there is a manifest.
+    #[test]
+    fn an_empty_manifest_is_asked_for_less_and_less_often() {
+        for answer in [Ok(Vec::new()), Err("offline".to_string())] {
+            let manifest = Mutex::new(Vec::new());
+            let mut retry = ManifestRetry::default();
+            let start = Instant::now();
+            let mut asked = Vec::new();
+            for tick in 0..1200u64 {
+                let now = start + Duration::from_millis(500 * tick);
+                retry.refresh(&manifest, now, || {
+                    asked.push((now - start).as_secs());
+                    answer.clone()
+                });
+            }
+            assert_eq!(asked.get(..7), Some(&[0, 2, 6, 14, 30, 62, 122][..]));
+            assert!(asked.len() < 20, "{asked:?}");
+
+            let items: Vec<ManifestItem> = vec![ManifestItem {
+                id: "ks_mazda_mx5_cup".to_string(),
+                count: 1,
+                authors: Vec::new(),
+            }];
+            let later = start + Duration::from_secs(3600);
+            retry.refresh(&manifest, later, || Ok(items));
+            assert_eq!(manifest.safe_lock().len(), 1);
+            retry.refresh(&manifest, later + Duration::from_secs(3600), || {
+                unreachable!("there is a manifest already")
+            });
+        }
+    }
+
+    #[test]
+    fn a_setups_file_without_end_is_refused() {
+        use crate::net::testing::{padded, serve};
+        assert!(fetch_json::<Vec<CarSetup>>(&serve(b"[]".to_vec())).is_ok());
+        let flood = serve(padded("[]", SETUPS_CAP));
+        assert!(fetch_json::<Vec<CarSetup>>(&flood).is_err());
     }
 
     #[test]
