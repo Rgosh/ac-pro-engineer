@@ -9,22 +9,24 @@
 //!
 //! Deliberately separate from [`crate::updater`], which replaces the running
 //! application. This downloads one auxiliary file and never touches the
-//! executable, so it needs none of that machinery — no archive decoding, no
-//! restart, no rollback.
+//! executable, so it needs little of that machinery — only the swap itself.
 //!
-//! The downloaded file is verified before it replaces anything: the marker the
+//! The downloaded file is verified before it replaces anything. Its SHA-256 has
+//! to be the one the release states — see [`crate::checksum`], which also says
+//! what that does not prove — and then the marker the
 //! bridge compiles into itself has to be there and has to say the version the
 //! release page promised. A truncated download, an HTML error page saved under
 //! an `.exe` name, or an asset from another project all fail that check, and
 //! the bridge already in place is left alone.
 
+use crate::checksum::{self, Published};
 use crate::overlay::bridge::{BRIDGE_EXE, version_in_bytes};
 use crate::overlay::frame::OVERLAY_MMF_NAME;
 use serde::Deserialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tracing::{info, warn};
+use tracing::info;
 
 const GITHUB_OWNER: &str = "Rgosh";
 // **The bridge's own repository, not this one.** It used to be a crate in
@@ -36,6 +38,11 @@ const GITHUB_REPO: &str = "wineshm";
 /// not appear to have hung.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The most the release feed is read to, and the most a bridge is when the
+/// feed did not give its size — it is under half a megabyte.
+const FEED_CAP: u64 = 16 << 20;
+const BRIDGE_CAP: u64 = 64 << 20;
+
 /// A published bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteBridge {
@@ -45,6 +52,8 @@ pub struct RemoteBridge {
     pub size: u64,
     /// Whether the asset is the `.exe` or a `.zip` around it.
     pub delivery: Delivery,
+    /// What the release states the asset's SHA-256 to be.
+    pub checksum: Published,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +72,8 @@ struct GitHubAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 /// Compare two versions the way the release page numbers them.
@@ -277,11 +288,15 @@ pub fn published_bridges() -> Result<Vec<RemoteBridge>, String> {
             return Err(describe_failure(&response));
         }
 
-        response
-            .json()
+        crate::net::read_capped(response, FEED_CAP)
+            .and_then(|body| serde_json::from_slice(&body).map_err(|e| e.to_string()))
             .map_err(|e| format!("could not read GitHub's answer: {e}"))
     })?;
+    Ok(bridges_in(releases))
+}
 
+/// The bridges among `releases`, newest first.
+fn bridges_in(releases: Vec<GitHubRelease>) -> Vec<RemoteBridge> {
     let mut found: Vec<RemoteBridge> = Vec::new();
     for release in releases {
         if release.draft || release.prerelease {
@@ -290,8 +305,8 @@ pub fn published_bridges() -> Result<Vec<RemoteBridge>, String> {
         let version = release.tag_name.trim_start_matches('v').to_string();
         // Prefer the zip: it is what dist publishes, and a release carrying
         // both is one where the loose .exe is the older artifact.
-        let mut best: Option<(Delivery, GitHubAsset)> = None;
-        for asset in release.assets {
+        let mut best: Option<(Delivery, &GitHubAsset)> = None;
+        for asset in &release.assets {
             let Some(delivery) = classify_asset(&asset.name) else {
                 continue;
             };
@@ -302,15 +317,23 @@ pub fn published_bridges() -> Result<Vec<RemoteBridge>, String> {
         if let Some((delivery, asset)) = best {
             found.push(RemoteBridge {
                 version: version.clone(),
-                url: asset.browser_download_url,
+                url: asset.browser_download_url.clone(),
                 size: asset.size,
                 delivery,
+                checksum: Published::of(
+                    &asset.name,
+                    asset.digest.as_deref(),
+                    release
+                        .assets
+                        .iter()
+                        .map(|a| (a.name.as_str(), a.browser_download_url.as_str())),
+                ),
             });
         }
     }
 
     found.sort_by(|a, b| compare_versions(&b.version, &a.version));
-    Ok(found)
+    found
 }
 
 /// Download `remote` and put it at `destination`.
@@ -329,7 +352,10 @@ pub fn download_to(remote: &RemoteBridge, destination: &Path) -> Result<PathBuf,
             .build()
             .map_err(|e| format!("could not build an HTTP client: {e}"))?;
 
-        let mut response = client
+        // Before the download, so a release that states nothing costs nothing.
+        let expected = remote.checksum.expected(&client)?;
+
+        let response = client
             .get(&remote.url)
             .send()
             .map_err(|e| format!("could not reach GitHub: {e}"))?;
@@ -338,10 +364,18 @@ pub fn download_to(remote: &RemoteBridge, destination: &Path) -> Result<PathBuf,
             return Err(format!("download answered {}", response.status()));
         }
 
-        let mut bytes: Vec<u8> = Vec::new();
-        response
-            .copy_to(&mut bytes)
-            .map_err(|e| format!("download broke off: {e}"))?;
+        let cap = match remote.size {
+            0 => BRIDGE_CAP,
+            size => size,
+        };
+        let bytes = crate::net::read_capped(response, cap)?;
+        let actual = checksum::of_bytes(&bytes);
+        if actual != expected {
+            return Err(format!(
+                "the download is not the published file: its SHA-256 is {actual} and the \
+                 release states {expected}"
+            ));
+        }
         Ok(bytes)
     })?;
 
@@ -365,28 +399,16 @@ pub fn download_to(remote: &RemoteBridge, destination: &Path) -> Result<PathBuf,
             .map_err(|e| format!("could not create {}: {e}", staged.display()))?;
         file.write_all(&bytes)
             .map_err(|e| format!("could not write {}: {e}", staged.display()))?;
-        file.sync_all()
-            .map_err(|e| format!("could not flush {}: {e}", staged.display()))?;
     }
 
-    if destination.exists() {
-        let kept = destination.with_extension("exe.previous");
-        if let Err(error) = std::fs::rename(destination, &kept) {
-            warn!(?error, "could not keep the bridge that was there");
-        }
-    }
-
-    std::fs::rename(&staged, destination).map_err(|e| {
+    // Flushed, made executable — Wine runs it, but a Linux user will reach for
+    // it from a shell first — and the one that was there put back if the new
+    // one cannot take its place.
+    let kept = destination.with_extension("exe.previous");
+    crate::updater::swap_in(&staged, destination, &kept).map_err(|e| {
         let _ = std::fs::remove_file(&staged);
         format!("could not put the bridge at {}: {e}", destination.display())
     })?;
-
-    // Wine runs it, but a Linux user will reach for it from a shell first.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o755));
-    }
 
     info!(
         "Fetched the bridge {} into {}",
@@ -636,6 +658,60 @@ mod tests {
         }
         bytes.extend_from_slice(&[0u8; 512]);
         bytes
+    }
+
+    /// **The checksum decides before the marker does**: a file that says it is
+    /// the right bridge and is not the published one leaves the old in place.
+    #[test]
+    fn only_the_published_bridge_replaces_the_one_here() {
+        let dir = std::env::temp_dir().join(format!("rgpe_bridge_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create a folder");
+        let destination = dir.join(BRIDGE_EXE);
+        std::fs::write(&destination, "the old one").expect("write");
+
+        let published = fake_bridge(Some("0.7.0"));
+        let mut swapped = published.clone();
+        swapped.push(1);
+        let stated = Published {
+            digest: Some(format!("sha256:{}", checksum::of_bytes(&published))),
+            sidecar: None,
+        };
+        let remote = |body: &[u8], checksum: &Published| RemoteBridge {
+            version: "0.7.0".to_string(),
+            url: crate::net::testing::serve(body.to_vec()),
+            size: body.len() as u64,
+            delivery: Delivery::Executable,
+            checksum: checksum.clone(),
+        };
+
+        for refused in [
+            remote(&swapped, &stated),
+            remote(&published, &Published::default()),
+        ] {
+            assert!(download_to(&refused, &destination).is_err());
+            assert_eq!(std::fs::read(&destination).expect("read"), b"the old one");
+        }
+
+        download_to(&remote(&published, &stated), &destination).expect("the published one");
+        assert_eq!(std::fs::read(&destination).expect("read"), published);
+        let kept = std::fs::read(dir.join("wineshm.exe.previous")).expect("kept");
+        assert_eq!(kept, b"the old one");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_published_bridge_carries_the_digest_github_gives_it() {
+        let releases = serde_json::from_str(
+            r#"[{"tag_name": "v0.7.0", "assets": [
+                {"name": "wineshm.exe", "size": 3, "digest": "sha256:abc",
+                 "browser_download_url": "https://example.invalid/wineshm.exe"}
+            ]}]"#,
+        )
+        .expect("the feed's shape");
+        let found = bridges_in(releases);
+        let digest = found.first().and_then(|b| b.checksum.digest.as_deref());
+        assert_eq!(digest, Some("sha256:abc"));
     }
 
     #[test]

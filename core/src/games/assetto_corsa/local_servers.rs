@@ -92,6 +92,10 @@ pub fn find_at(at: &[Ipv4Addr], ports: &[u16], wait: Duration) -> Vec<(IpAddr, u
     found
 }
 
+/// The most a server's `/INFO` is read to. It is one lobby row, of a
+/// kilobyte or two.
+const INFO_CAP: u64 = 1 << 20;
+
 /// A server's own account of itself, read from its HTTP port.
 ///
 /// The `/INFO` object leaves `ip` empty — the server does not know the
@@ -101,12 +105,12 @@ pub fn info(ip: IpAddr, http: u16, timeout: Duration) -> Result<Listing, String>
         .timeout(timeout)
         .build()
         .map_err(|why| format!("could not make a client: {why}"))?;
-    let text = client
+    let answer = client
         .get(format!("http://{ip}:{http}/INFO"))
         .send()
         .and_then(|answer| answer.error_for_status())
-        .and_then(|answer| answer.text())
         .map_err(|why| why.to_string())?;
+    let text = crate::net::text_capped(answer, INFO_CAP)?;
     read_info(&text, ip, http).ok_or_else(|| "the server's INFO did not read".to_string())
 }
 
@@ -145,6 +149,18 @@ mod tests {
         assert_eq!(answer(&[200]), None);
         assert_eq!(answer(&[199, 1, 1]), None);
         assert_eq!(answer(&[200, 0, 0]), None);
+    }
+
+    #[test]
+    fn an_answer_without_end_is_refused() {
+        use crate::net::testing::{padded, port, serve};
+        let here = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let wait = Duration::from_secs(10);
+        let row = r#"{"ip":"","port":9600,"cport":8081,"name":"Garage server"}"#;
+        let fair = port(&serve(row.as_bytes().to_vec()));
+        assert!(info(here, fair, wait).is_ok());
+        let flood = port(&serve(padded(row, INFO_CAP)));
+        assert!(info(here, flood, wait).is_err());
     }
 
     /// **A stand-in server on this machine is found, and its INFO read**:

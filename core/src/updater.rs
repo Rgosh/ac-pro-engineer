@@ -1,8 +1,10 @@
+use crate::checksum::{self, Published};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -91,6 +93,10 @@ pub struct RemoteVersion {
     /// download step does with it — rename into place, unpack, or refuse.
     #[serde(default)]
     pub delivery: AssetKind,
+    /// What the release states the asset's SHA-256 to be. A release that
+    /// states none is not installed — see [`crate::checksum`].
+    #[serde(default)]
+    pub checksum: Published,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +113,8 @@ struct GitHubAsset {
     name: String,
     browser_download_url: String,
     size: u64,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 /// Names the end-user binary can carry in a release asset, newest first.
@@ -437,6 +445,14 @@ fn build_version_list(gh_releases: &[GitHubRelease]) -> Vec<RemoteVersion> {
                 is_latest: false,
                 expected_size: asset.size,
                 delivery: kind,
+                checksum: Published::of(
+                    &asset.name,
+                    asset.digest.as_deref(),
+                    release
+                        .assets
+                        .iter()
+                        .map(|a| (a.name.as_str(), a.browser_download_url.as_str())),
+                ),
             });
         } else {
             info!(
@@ -453,6 +469,211 @@ fn build_version_list(gh_releases: &[GitHubRelease]) -> Vec<RemoteVersion> {
     }
 
     versions
+}
+
+/// The most the release feed is read to. It is a few hundred kilobytes.
+const FEED_CAP: u64 = 16 << 20;
+
+/// The most a release asset is read to when the feed did not give its size.
+const ASSET_CAP: u64 = 512 << 20;
+
+/// Download `info`, check it, and leave the new executable beside the running
+/// one, ready for [`Updater::restart_and_apply`]. Returns where it is; the
+/// error is what the launcher shows.
+///
+/// **Nothing is unpacked or put under an executable's name before its SHA-256
+/// matched.** The size alone was checked before, which says only that the
+/// transfer finished.
+fn stage_release(
+    info: &RemoteVersion,
+    exe_dir: &Path,
+    progress: impl FnMut(f32),
+) -> Result<PathBuf, String> {
+    let final_name = if cfg!(target_os = "windows") {
+        "ac_pro_engineer_new.exe"
+    } else {
+        "ac_pro_engineer_new"
+    };
+    // Use .tmp extension during download, rename atomically after verification
+    let temp_path = exe_dir.join(format!("{final_name}.tmp"));
+    let final_path = exe_dir.join(final_name);
+
+    let staged = download_checked(info, &temp_path, progress).and_then(|()| {
+        // An archive holds the binary alongside LICENSE and README, so unpack
+        // it. A bare binary is already the finished article and only needs
+        // renaming.
+        if info.delivery == AssetKind::Archive {
+            extract_app_binary(&temp_path, &final_path).map_err(|e| {
+                error!("Failed to extract update archive: {e}");
+                let _ = std::fs::remove_file(&final_path);
+                "Extract failed".to_string()
+            })
+        } else {
+            std::fs::rename(&temp_path, &final_path).map_err(|e| {
+                error!("Failed to rename temp file: {e}");
+                "Rename failed".to_string()
+            })
+        }
+    });
+    // Whatever happened, the download itself is no longer needed.
+    let _ = std::fs::remove_file(&temp_path);
+    staged.map(|()| final_path)
+}
+
+/// Download `info`'s asset to `to` and check it against its published SHA-256.
+fn download_checked(
+    info: &RemoteVersion,
+    to: &Path,
+    mut progress: impl FnMut(f32),
+) -> Result<(), String> {
+    let net_error = |e: reqwest::Error| {
+        error!("Connection lost during download: {e}");
+        "Net Error (Check logs)".to_string()
+    };
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("AC-Pro-Engineer-Updater")
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(net_error)?;
+
+    // Before the download, so a release that states nothing costs nothing.
+    let expected = info.checksum.expected(&client).map_err(|e| {
+        error!("No usable checksum for v{}: {e}", info.version);
+        "No usable checksum - not installed".to_string()
+    })?;
+
+    info!("Starting download from: {}", info.url);
+    let mut resp = client.get(&info.url).send().map_err(net_error)?;
+    if !resp.status().is_success() {
+        error!("Download failed with status: {}", resp.status());
+        return Err("Download failed".to_string());
+    }
+    let total_size = resp.content_length().unwrap_or(0);
+    let cap = match info.expected_size {
+        0 => ASSET_CAP,
+        size => size,
+    };
+
+    let mut file = File::create(to).map_err(|e| {
+        error!("Could not create temp file for update: {e}");
+        "File access error".to_string()
+    })?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 8192];
+    let mut downloaded: u64 = 0;
+    loop {
+        let n = resp.read(&mut buffer).map_err(|e| {
+            error!("Error reading download stream: {e}");
+            "Download interrupted".to_string()
+        })?;
+        if n == 0 {
+            break;
+        }
+        downloaded += n as u64;
+        if downloaded > cap {
+            return Err("Download longer than published".to_string());
+        }
+        hash.update(&buffer[..n]);
+        file.write_all(&buffer[..n]).map_err(|e| {
+            error!("Failed to write bytes to disk: {e}");
+            "Write error".to_string()
+        })?;
+        if total_size > 0 {
+            // Clamped because a body longer than its Content-Length would
+            // otherwise report over 100%, and the launcher sizes its progress
+            // bar from this number.
+            progress(((downloaded as f32 / total_size as f32) * 100.0).clamp(0.0, 100.0));
+        }
+    }
+
+    // Verify download size
+    if info.expected_size > 0 && downloaded != info.expected_size {
+        return Err(format!(
+            "Incomplete download ({downloaded}/{})",
+            info.expected_size
+        ));
+    }
+    if downloaded == 0 {
+        return Err("Empty download".to_string());
+    }
+
+    let actual = checksum::hex(hash);
+    if actual != expected {
+        error!("Checksum mismatch: published {expected}, downloaded {actual}");
+        return Err("Checksum mismatch - not installed".to_string());
+    }
+    info!("Download completed and verified: {downloaded} bytes, sha256 {actual}");
+    Ok(())
+}
+
+/// Put `new` where `current` is, keeping what was there as `kept`.
+///
+/// Whatever goes wrong, `current` is a whole executable afterwards: `new` is
+/// made executable and flushed to the disk before anything moves, and what was
+/// there is moved back if `new` cannot take its place.
+pub(crate) fn swap_in(new: &Path, current: &Path, kept: &Path) -> std::io::Result<()> {
+    swap_in_by(new, current, kept, |from, to| std::fs::rename(from, to))
+}
+
+/// [`swap_in`], with the rename given so a test can make one fail.
+fn swap_in_by(
+    new: &Path,
+    current: &Path,
+    kept: &Path,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755))?;
+    }
+    // Opened for writing because Windows flushes no other kind of handle.
+    File::options().write(true).open(new)?.sync_all()?;
+
+    let had_one = current.exists();
+    if had_one {
+        rename(current, kept)?;
+    }
+    if let Err(why) = rename(new, current) {
+        if had_one && let Err(worse) = rename(kept, current) {
+            return Err(std::io::Error::other(format!(
+                "{why}; and what was there could not be put back ({worse}) — it is at {}",
+                kept.display()
+            )));
+        }
+        return Err(why);
+    }
+    // The renames themselves live in the directory. Best effort: the files are
+    // whole either way.
+    #[cfg(unix)]
+    if let Some(dir) = current.parent().and_then(|dir| File::open(dir).ok()) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// The batch file that swaps the executable on Windows once this one closes.
+///
+/// The line after the two moves is the way back: without it a second move that
+/// failed — an antivirus holding the new file is enough — left no executable
+/// at all under the program's name.
+#[cfg(any(target_os = "windows", test))]
+fn windows_swap_script(exe_path: &str, new_exe: &str) -> String {
+    format!(
+        "@echo off\r\n\
+         chcp 65001 >nul\r\n\
+         :wait_close\r\n\
+         timeout /t 1 /nobreak > NUL\r\n\
+         del \"{0}.bak\" >nul 2>&1\r\n\
+         if exist \"{0}.bak\" goto wait_close\r\n\
+         move /y \"{0}\" \"{0}.bak\" >nul\r\n\
+         move /y \"{1}\" \"{0}\" >nul\r\n\
+         if not exist \"{0}\" move /y \"{0}.bak\" \"{0}\" >nul\r\n\
+         start \"\" \"{0}\"\r\n\
+         (goto) 2>nul & del \"%~f0\"\r\n\
+         exit",
+        exe_path, new_exe
+    )
 }
 
 #[derive(Clone)]
@@ -616,7 +837,11 @@ impl Updater {
                         return;
                     }
 
-                    match resp.json::<Vec<GitHubRelease>>() {
+                    let feed = crate::net::read_capped(resp, FEED_CAP).and_then(|body| {
+                        serde_json::from_slice::<Vec<GitHubRelease>>(&body)
+                            .map_err(|e| e.to_string())
+                    });
+                    match feed {
                         Ok(gh_releases) => {
                             let parsed_versions = build_version_list(&gh_releases);
 
@@ -699,154 +924,20 @@ impl Updater {
 
             let current_exe =
                 env::current_exe().unwrap_or_else(|_| PathBuf::from("ac_pro_engineer"));
-            let exe_dir = current_exe
-                .parent()
-                .unwrap_or_else(|| std::path::Path::new("."));
+            let exe_dir = current_exe.parent().unwrap_or_else(|| Path::new("."));
 
-            // Use .tmp extension during download, rename atomically after verification
-            let final_name = if cfg!(target_os = "windows") {
-                "ac_pro_engineer_new.exe"
-            } else {
-                "ac_pro_engineer_new"
+            let staged = stage_release(&info, exe_dir, |percent| {
+                *status.lock().unwrap_or_else(|e| e.into_inner()) =
+                    UpdateStatus::Downloading(percent);
+            });
+            let said = match staged {
+                Ok(path) => UpdateStatus::Downloaded(path.to_string_lossy().into_owned()),
+                Err(why) => {
+                    error!("Update to v{} not taken: {why}", info.version);
+                    UpdateStatus::Error(why)
+                }
             };
-            let temp_path = exe_dir.join(format!("{}.tmp", final_name));
-            let final_path = exe_dir.join(final_name);
-            let final_path_str = final_path.to_str().unwrap_or(final_name).to_string();
-
-            let client = reqwest::blocking::Client::builder()
-                .user_agent("AC-Pro-Engineer-Updater")
-                .timeout(Duration::from_secs(120))
-                .build()
-                .unwrap_or_default();
-
-            info!("Starting download from: {}", info.url);
-
-            match client.get(&info.url).send() {
-                Ok(mut resp) => {
-                    if !resp.status().is_success() {
-                        error!("Download failed with status: {}", resp.status());
-                        let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                        *lock = UpdateStatus::Error("Download failed".to_string());
-                        return;
-                    }
-                    let total_size = resp.content_length().unwrap_or(0);
-
-                    match File::create(&temp_path) {
-                        Ok(mut file) => {
-                            let mut buffer = [0; 8192];
-                            let mut downloaded: u64 = 0;
-                            loop {
-                                match resp.read(&mut buffer) {
-                                    Ok(0) => break,
-                                    Ok(n) => {
-                                        if file.write_all(&buffer[..n]).is_err() {
-                                            error!("Failed to write bytes to disk.");
-                                            let _ = std::fs::remove_file(&temp_path);
-                                            let mut lock =
-                                                status.lock().unwrap_or_else(|e| e.into_inner());
-                                            *lock = UpdateStatus::Error("Write error".to_string());
-                                            return;
-                                        }
-                                        downloaded += n as u64;
-                                        if total_size > 0 {
-                                            // Clamped because a body longer
-                                            // than its Content-Length would
-                                            // otherwise report over 100%, and
-                                            // the launcher sizes its progress
-                                            // bar from this number.
-                                            let pct = ((downloaded as f32 / total_size as f32)
-                                                * 100.0)
-                                                .clamp(0.0, 100.0);
-                                            let mut lock =
-                                                status.lock().unwrap_or_else(|e| e.into_inner());
-                                            *lock = UpdateStatus::Downloading(pct);
-                                        }
-                                    }
-                                    Err(e) => {
-                                        error!("Error reading download stream: {}", e);
-                                        let _ = std::fs::remove_file(&temp_path);
-                                        let mut lock =
-                                            status.lock().unwrap_or_else(|e| e.into_inner());
-                                        *lock =
-                                            UpdateStatus::Error("Download interrupted".to_string());
-                                        return;
-                                    }
-                                }
-                            }
-
-                            // Verify download size
-                            if info.expected_size > 0 && downloaded != info.expected_size {
-                                error!(
-                                    "Size mismatch: expected {} bytes, got {} bytes",
-                                    info.expected_size, downloaded
-                                );
-                                let _ = std::fs::remove_file(&temp_path);
-                                let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                                *lock = UpdateStatus::Error(format!(
-                                    "Incomplete download ({}/{})",
-                                    downloaded, info.expected_size
-                                ));
-                                return;
-                            }
-
-                            if downloaded == 0 {
-                                error!("Downloaded 0 bytes — aborting");
-                                let _ = std::fs::remove_file(&temp_path);
-                                let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                                *lock = UpdateStatus::Error("Empty download".to_string());
-                                return;
-                            }
-
-                            // An archive holds the binary alongside LICENSE and
-                            // README, so unpack it. A bare binary is already
-                            // the finished article and only needs renaming.
-                            if info.delivery == AssetKind::Archive {
-                                if let Err(e) = extract_app_binary(&temp_path, &final_path) {
-                                    error!("Failed to extract update archive: {}", e);
-                                    let _ = std::fs::remove_file(&temp_path);
-                                    let _ = std::fs::remove_file(&final_path);
-                                    let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                                    *lock = UpdateStatus::Error("Extract failed".to_string());
-                                    return;
-                                }
-                                // The archive itself is no longer needed.
-                                let _ = std::fs::remove_file(&temp_path);
-                            } else if let Err(e) = std::fs::rename(&temp_path, &final_path) {
-                                error!("Failed to rename temp file: {}", e);
-                                let _ = std::fs::remove_file(&temp_path);
-                                let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                                *lock = UpdateStatus::Error("Rename failed".to_string());
-                                return;
-                            }
-
-                            // Set executable permission on Linux/macOS
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::PermissionsExt;
-                                if let Ok(metadata) = std::fs::metadata(&final_path) {
-                                    let mut perms = metadata.permissions();
-                                    perms.set_mode(0o755);
-                                    let _ = std::fs::set_permissions(&final_path, perms);
-                                }
-                            }
-
-                            info!("Download completed and verified: {} bytes", downloaded);
-                            let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                            *lock = UpdateStatus::Downloaded(final_path_str);
-                        }
-                        Err(e) => {
-                            error!("Could not create temp file for update: {}", e);
-                            let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                            *lock = UpdateStatus::Error("File access error".to_string());
-                        }
-                    }
-                }
-                Err(e) => {
-                    error!("Connection lost during download: {}", e);
-                    let mut lock = status.lock().unwrap_or_else(|e| e.into_inner());
-                    *lock = UpdateStatus::Error("Net Error (Check logs)".to_string());
-                }
-            }
+            *status.lock().unwrap_or_else(|e| e.into_inner()) = said;
         });
     }
 
@@ -867,20 +958,7 @@ impl Updater {
             let new_exe_str = new_exe.to_str().unwrap_or("ac_pro_engineer_new.exe");
             let bat_path = exe_dir.join("updater.bat");
 
-            let script = format!(
-                "@echo off\r\n\
-                 chcp 65001 >nul\r\n\
-                 :wait_close\r\n\
-                 timeout /t 1 /nobreak > NUL\r\n\
-                 del \"{0}.bak\" >nul 2>&1\r\n\
-                 if exist \"{0}.bak\" goto wait_close\r\n\
-                 move /y \"{0}\" \"{0}.bak\" >nul\r\n\
-                 move /y \"{1}\" \"{0}\" >nul\r\n\
-                 start \"\" \"{0}\"\r\n\
-                 (goto) 2>nul & del \"%~f0\"\r\n\
-                 exit",
-                exe_path, new_exe_str
-            );
+            let script = windows_swap_script(exe_path, new_exe_str);
 
             let mut file = File::create(&bat_path)?;
             file.write_all(script.as_bytes())?;
@@ -903,12 +981,7 @@ impl Updater {
             }
 
             // Rename current → backup, new → current
-            if current_exe.exists() {
-                std::fs::rename(&current_exe, &backup)?;
-            }
-            if new_exe.exists() {
-                std::fs::rename(&new_exe, &current_exe)?;
-            }
+            swap_in(&new_exe, &current_exe, &backup)?;
 
             // Launch the new binary
             Command::new(&current_exe).spawn()?;
@@ -971,7 +1044,134 @@ mod tests {
             name: name.to_string(),
             browser_download_url: format!("https://example.invalid/{name}"),
             size: 1234,
+            digest: None,
         }
+    }
+
+    /// A folder of this test's own, empty.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rgpe_updater_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create a folder");
+        dir
+    }
+
+    fn served(body: &[u8], checksum: Published) -> RemoteVersion {
+        RemoteVersion {
+            version: "9.9.9".to_string(),
+            url: crate::net::testing::serve(body.to_vec()),
+            notes: String::new(),
+            is_latest: true,
+            expected_size: body.len() as u64,
+            delivery: AssetKind::Executable,
+            checksum,
+        }
+    }
+
+    fn digest_of(body: &[u8]) -> Published {
+        Published {
+            digest: Some(format!("sha256:{}", checksum::of_bytes(body))),
+            sidecar: None,
+        }
+    }
+
+    /// **The right size is not the right file.** Only what matches the
+    /// published hash is left under the name the restart picks up.
+    #[test]
+    fn a_download_is_staged_only_when_it_matches_its_checksum() {
+        let dir = folder("staged");
+        let good = b"the published build";
+        let swapped = b"another build, same";
+        assert_eq!(good.len(), swapped.len());
+
+        for (body, stated) in [(swapped, digest_of(good)), (good, Published::default())] {
+            let answer = stage_release(&served(body, stated), &dir, |_| {});
+            assert!(answer.is_err(), "{answer:?}");
+            let left = std::fs::read_dir(&dir).expect("list").count();
+            assert_eq!(left, 0, "nothing may be left to install");
+        }
+
+        let staged = stage_release(&served(good, digest_of(good)), &dir, |_| {});
+        let staged = staged.expect("a matching build is taken");
+        assert_eq!(std::fs::read(staged).expect("read"), good);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_download_longer_than_published_is_given_up_on() {
+        let dir = folder("long");
+        let body = vec![7u8; 1 << 20];
+        let mut info = served(&body, digest_of(&body));
+        info.expected_size = 1000;
+        let answer = stage_release(&info, &dir, |_| {});
+        assert_eq!(answer, Err("Download longer than published".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Both places a release states a checksum reach the version offered.
+    #[test]
+    fn the_offered_version_carries_what_the_release_states() {
+        let mut one = release("v9.9.9", false);
+        let mut chosen = platform_asset();
+        chosen.digest = Some("sha256:abc".to_string());
+        let beside = asset(&format!("{}.sha256", chosen.name));
+        let url = beside.browser_download_url.clone();
+        one.assets = vec![beside, chosen];
+        let list = build_version_list(&[one]);
+        let stated = list.first().map(|v| v.checksum.clone());
+        assert_eq!(
+            stated,
+            Some(Published {
+                digest: Some("sha256:abc".to_string()),
+                sidecar: Some(url),
+            })
+        );
+    }
+
+    #[test]
+    fn the_new_executable_takes_the_old_one_s_place() {
+        let dir = folder("swap");
+        let [new, current, kept] = ["new", "app", "app.bak"].map(|n| dir.join(n));
+        std::fs::write(&new, "new").expect("write");
+        std::fs::write(&current, "old").expect("write");
+        swap_in(&new, &current, &kept).expect("swap");
+        assert_eq!(std::fs::read(&current).expect("read"), b"new");
+        assert_eq!(std::fs::read(&kept).expect("read"), b"old");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&current).expect("stat").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o755);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **There is always a program to start.** The second rename failing left
+    /// nothing under its name, and the way back was by hand.
+    #[test]
+    fn a_failed_swap_puts_the_old_executable_back() {
+        let dir = folder("rollback");
+        let [new, current, kept] = ["new", "app", "app.bak"].map(|n| dir.join(n));
+        std::fs::write(&new, "new").expect("write");
+        std::fs::write(&current, "old").expect("write");
+        let answer = swap_in_by(&new, &current, &kept, |from, to| {
+            if from == new {
+                return Err(std::io::Error::other("held by something"));
+            }
+            std::fs::rename(from, to)
+        });
+        assert!(answer.is_err());
+        assert_eq!(std::fs::read(&current).expect("still there"), b"old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_windows_swap_has_a_way_back() {
+        let script = windows_swap_script("C:\\app.exe", "C:\\new.exe");
+        let taken = script.find("move /y \"C:\\new.exe\"");
+        let back = script.find("if not exist \"C:\\app.exe\" move /y \"C:\\app.exe.bak\"");
+        let start = script.find("start ");
+        assert!(taken.is_some() && taken < back && back < start, "{script}");
     }
 
     /// Every artifact `dist plan` emits for this workspace, verbatim. Exactly
