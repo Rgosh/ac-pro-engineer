@@ -430,4 +430,55 @@ mod tests {
         });
         assert_eq!(session.compound.as_str(), "Semislick");
     }
+
+    #[test]
+    fn every_session_and_status_has_its_own_name() {
+        for (raw, kind) in [
+            (0, SessionKind::Booking),
+            (1, SessionKind::Practice),
+            (2, SessionKind::Qualifying),
+            (3, SessionKind::Race),
+            (4, SessionKind::Hotlap),
+            (5, SessionKind::TimeAttack),
+            (6, SessionKind::Drift),
+            (7, SessionKind::Drag),
+            (8, SessionKind::Unknown),
+        ] {
+            assert_eq!(session_kind_of(raw), kind, "session {raw}");
+        }
+        assert_eq!(status_of(1), Status::Replay);
+        assert_eq!(status_of(3), Status::Paused);
+    }
+
+    #[test]
+    fn the_three_pages_are_one_reading() {
+        let reading = reading_of(
+            &AcPhysics {
+                rpms: 7100,
+                ..Default::default()
+            },
+            &AcGraphics {
+                is_in_pit_lane: 1,
+                completed_laps: 4,
+                ..Default::default()
+            },
+            &AcStatic {
+                car_model: "ks_mazda_mx5_cup".into(),
+                track: "ks_nurburgring".into(),
+                track_configuration: "layout_gp_a".into(),
+                player_nick: "Driver".into(),
+                track_spline_length: 5137.0,
+                ..Default::default()
+            },
+        );
+        assert_eq!(reading.car.rpm, 7100);
+        assert!(reading.session.in_pit_lane);
+        assert!(!Session::from(&AcGraphics::default()).in_pit_lane);
+        assert_eq!(reading.session.completed_laps, 4);
+        assert_eq!(reading.fixed.car_model, "ks_mazda_mx5_cup");
+        assert_eq!(reading.fixed.track, "ks_nurburgring");
+        assert_eq!(reading.fixed.track_config, "layout_gp_a");
+        assert_eq!(reading.fixed.driver_name, "Driver");
+        assert_eq!(reading.fixed.track_length_m, 5137.0);
+    }
 }

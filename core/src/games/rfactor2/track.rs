@@ -372,7 +372,11 @@ pub fn still_unpacking() -> bool {
 /// extractor a few times under Proton — 13.6 s at Monza — and the caller is
 /// the thread that reads the game; telemetry stood still for all of it. The
 /// map arrives when this finishes and the caller asks again.
-fn unpack_in_background(mod_mgr: PathBuf, version: PathBuf, into: PathBuf) {
+fn unpack_in_background(
+    version: PathBuf,
+    into: PathBuf,
+    extract: impl Fn(&Path, &Path) -> bool + Send + 'static,
+) {
     {
         let mut busy = UNPACKING
             .lock()
@@ -387,7 +391,7 @@ fn unpack_in_background(mod_mgr: PathBuf, version: PathBuf, into: PathBuf) {
         .spawn({
             let into = into.clone();
             move || {
-                unpack(&mod_mgr, &version, &into);
+                unpack(&version, &into, extract);
                 UNPACKING
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -403,7 +407,10 @@ fn unpack_in_background(mod_mgr: PathBuf, version: PathBuf, into: PathBuf) {
 }
 
 /// Take the layout files out of one version folder, unless that was done.
-fn unpack(mod_mgr: &Path, version: &Path, into: &Path) {
+///
+/// `extract` takes one archive's files into a folder and says whether it ran:
+/// [`extract`] everywhere but in the tests, which have no game to run.
+fn unpack(version: &Path, into: &Path, extract: impl Fn(&Path, &Path) -> bool) {
     if into.join(DONE).exists() || std::fs::create_dir_all(into).is_err() {
         return;
     }
@@ -419,7 +426,7 @@ fn unpack(mod_mgr: &Path, version: &Path, into: &Path) {
             .metadata()
             .is_ok_and(|meta| meta.len() <= LARGEST_LAYOUT_ARCHIVE);
         if is_mas && small {
-            let ok = extract(mod_mgr, &archive, into);
+            let ok = extract(&archive, into);
             debug!("rFactor 2: extracted from {} ({ok})", archive.display());
             tried += 1;
             worked += usize::from(ok);
@@ -484,6 +491,10 @@ fn layout_in(folder: &Path, track: &str) -> Option<TrackData> {
 /// archives on a thread of its own and returns nothing yet; ask again while
 /// [`still_unpacking`] says so. Every visit after reads the cache.
 pub fn read(install: &Path, track: &str) -> TrackData {
+    read_through(&cache_root(), install, track)
+}
+
+fn read_through(cache: &Path, install: &Path, track: &str) -> TrackData {
     let mod_mgr = install.join("Bin64").join("ModMgr.exe");
     let locations = install.join("Installed").join("Locations");
     let Ok(entries) = std::fs::read_dir(&locations) else {
@@ -508,10 +519,13 @@ pub fn read(install: &Path, track: &str) -> TrackData {
         let (Some(folder), Some(number)) = (location.file_name(), version.file_name()) else {
             continue;
         };
-        let into = cache_root().join(folder).join(number);
+        let into = cache.join(folder).join(number);
         if !into.join(DONE).exists() {
             if mod_mgr.exists() {
-                unpack_in_background(mod_mgr.clone(), version.clone(), into);
+                let mod_mgr = mod_mgr.clone();
+                unpack_in_background(version, into, move |archive, into| {
+                    extract(&mod_mgr, archive, into)
+                });
             }
             continue;
         }
@@ -614,5 +628,319 @@ Monza_GP
         assert!(likeness("RaceRfactor_Monza_2014", track) > likeness("Sebring_12h_Course", track));
         assert_eq!(likeness("Sebring_12h_Course", track), 0);
         assert!(likeness("Monza", "Autodromo Nazionale Monza") > 0);
+    }
+
+    /// A folder of this test's own, gone when it ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn named(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("pe-rf2-track-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).expect("a scratch folder");
+            Self(folder)
+        }
+
+        fn folder(&self, name: &str) -> PathBuf {
+            let folder = self.0.join(name);
+            std::fs::create_dir_all(&folder).expect("a folder");
+            folder
+        }
+
+        fn file(&self, name: &str, text: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
+            std::fs::write(&path, text).expect("a file");
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// What the file leaves out decides whether a waypoint is on the line, on
+    /// a road of unknown width, or nowhere.
+    #[test]
+    fn a_waypoint_with_something_missing() {
+        let aiw = parse_aiw(
+            "\
+[waypoint]
+wp_pos=(1.0,2.0,3.0)
+wp_score=(0,10.0)
+wp_pos=(4.0,5.0,6.0)
+wp_width=(3.0,3.0)
+wp_pos=(7.0,8.0)
+wp_score=(0,20.0)
+wp_pos=(9.0,9.0,9.0)
+wp_score=(0,15.0)
+wp_branchID=(2)
+wp_pos=(10.0,11.0,12.0)
+wp_width=(4.0,5.0)
+wp_score=(0,30.0)
+[Other]
+lap_length=99.0
+wp_pos=(0.0,0.0,0.0)
+wp_score=(0,40.0)
+",
+        )
+        .expect("two waypoints are a path");
+        assert_eq!(
+            aiw.line,
+            [
+                // No width: kept, with no road either side.
+                Waypoint {
+                    pos: [1.0, 2.0, 3.0],
+                    left: 0.0,
+                    right: 0.0,
+                    metres: 10.0
+                },
+                // No metres, half a position and the second pit lane are not
+                // on the line; nor is anything after the section.
+                Waypoint {
+                    pos: [10.0, 11.0, 12.0],
+                    left: 4.0,
+                    right: 5.0,
+                    metres: 30.0
+                },
+            ]
+        );
+        assert!(aiw.pit.is_empty());
+        assert_eq!(aiw.lap_length, 30.0, "no length, so the last waypoint's");
+    }
+
+    #[test]
+    fn one_waypoint_is_not_a_path() {
+        assert!(parse_aiw("[Waypoint]\nwp_pos=(1,2,3)\nwp_score=(0,10)\n").is_none());
+    }
+
+    #[test]
+    fn a_zone_is_all_three_of_its_marks() {
+        let gdb = parse_gdb(
+            "\
+Track
+{
+  TrackName = The Track // as the game says it
+  TrackName = Another
+  rearflapzone
+  {
+    DetectionLapDist=100.0
+    ActivationLapDist=200.0
+  }
+  RearFlapZone
+  {
+    TrackName = Not a name
+    DetectionLapDist=300.0 // metres
+    ActivationLapDist=400.0
+    DeactivationLapDist=500.0
+  }
+  DetectionLapDist=900.0
+}
+",
+        );
+        assert_eq!(gdb.track_name, "The Track");
+        assert_eq!(gdb.drs_metres, [[300.0, 400.0, 500.0]]);
+    }
+
+    #[test]
+    fn a_name_is_not_taken_from_inside_a_zone() {
+        let gdb = parse_gdb("RearFlapZone\n{\nTrackName=Zone\n}\nTrackName=Track\n");
+        assert_eq!(gdb.track_name, "Track");
+    }
+
+    #[test]
+    fn the_map_is_the_path_in_metres_and_the_zones_in_laps() {
+        let aiw = Aiw {
+            lap_length: 4000.0,
+            line: vec![Waypoint {
+                pos: [1.0, 2.0, 3.0],
+                left: 4.0,
+                right: 5.0,
+                metres: 6.0,
+            }],
+            pit: Vec::new(),
+        };
+        let gdb = Gdb {
+            track_name: String::new(),
+            // The last one ends past the line, on the next lap.
+            drs_metres: vec![[1000.0, 2000.0, 3000.0], [3500.0, 3800.0, 4400.0]],
+        };
+        let data = track_data_of(Path::new("/cache/GP.AIW"), &aiw, &gdb);
+        assert_eq!(data.source, "/cache/GP.AIW");
+        let point = &data.ai_line[0];
+        assert_eq!(
+            [point.x, point.y, point.z, point.metres],
+            [1.0, 2.0, 3.0, 6.0]
+        );
+        let zones: Vec<[f32; 3]> = data
+            .drs
+            .iter()
+            .map(|zone| [zone.detection, zone.start, zone.end])
+            .collect();
+        assert_eq!(zones[0], [0.25, 0.5, 0.75]);
+        assert_eq!(&zones[1][..2], [0.875, 0.95]);
+        assert!((zones[1][2] - 0.1).abs() < 1e-5, "{}", zones[1][2]);
+    }
+
+    #[test]
+    fn likeness_counts_the_words_worth_counting() {
+        // "Park" and "Circuit", and not "GP", which is on half the folders.
+        assert_eq!(likeness("Circuit_GP_Donington_Park", "Park GP Circuit"), 2);
+        assert_eq!(likeness("Oulton_Park", "Donington Park"), 1);
+        assert_eq!(likeness("", "Monza"), 0);
+        assert_eq!(likeness("Monza", "--"), 0);
+        assert_eq!(likeness("Monza", "Autodromo di Monza"), 1000);
+        assert_eq!(likeness("Monza_1966", "monza"), 1000);
+    }
+
+    #[test]
+    fn the_newest_version_is_the_highest_number_and_not_the_last_word() {
+        let dir = Scratch::named("versions");
+        assert_eq!(newest_version(&dir.0), None);
+        for version in ["1.9", "1.10", "1.2"] {
+            dir.folder(version);
+        }
+        dir.file("2.0", "a file, not a version");
+        assert_eq!(newest_version(&dir.0), Some(dir.0.join("1.10")));
+        assert_eq!(newest_version(&dir.0.join("nowhere")), None);
+    }
+
+    #[test]
+    fn only_an_aiw_is_read_as_one() {
+        let dir = Scratch::named("read-aiw");
+        let aiw = read_aiw(&dir.file("GP.AIW", AIW)).expect("a path");
+        assert_eq!(aiw.line.len(), 3);
+        assert_eq!(read_aiw(&dir.file("GP.txt", AIW)), None);
+        assert_eq!(read_aiw(&dir.0.join("missing.aiw")), None);
+    }
+
+    #[test]
+    fn files_are_found_in_any_case_and_in_the_same_order() {
+        let dir = Scratch::named("extension");
+        for name in ["SRE.gdb", "ACCD.GDB", "GP.gdb", "GP.aiw"] {
+            dir.file(name, "");
+        }
+        assert_eq!(
+            with_extension(&dir.0, "gdb"),
+            ["ACCD.GDB", "GP.gdb", "SRE.gdb"].map(|name| dir.0.join(name))
+        );
+    }
+
+    #[test]
+    fn the_layout_is_the_one_whose_gdb_has_the_name() {
+        let dir = Scratch::named("layout");
+        dir.file("Short.GDB", "TrackName = Monza Junior\n");
+        dir.file("Short.AIW", "not a path");
+        dir.file("GP.gdb", GDB);
+        dir.file("gp.aiw", AIW);
+        let found = layout_in(&dir.0, " racerfactor monza 2014 ").expect("the GP layout");
+        assert_eq!(found.source, dir.0.join("gp.aiw").to_string_lossy());
+        assert_eq!((found.ai_line.len(), found.drs.len()), (3, 1));
+        assert!(layout_in(&dir.0, "Spa").is_none());
+    }
+
+    /// The archives a layout is in are the small ones, and the extractor is
+    /// asked about those alone.
+    #[test]
+    fn only_the_small_archives_are_opened_and_only_once() {
+        let dir = Scratch::named("unpack");
+        let version = dir.folder("1.0");
+        let into = dir.0.join("cache");
+        for (name, bytes) in [
+            ("layout.MAS", 32 * 1024 * 1024),
+            ("scenery.mas", 32 * 1024 * 1024 + 1),
+            ("readme.txt", 10),
+        ] {
+            // Sparse: the length is all that is looked at.
+            std::fs::File::create(version.join(name))
+                .and_then(|file| file.set_len(bytes))
+                .expect("an archive");
+        }
+        let opened = std::cell::RefCell::new(Vec::new());
+        let extract = |archive: &Path, folder: &Path| {
+            assert_eq!(folder, into);
+            opened.borrow_mut().push(archive.to_path_buf());
+            true
+        };
+        unpack(&version, &into, extract);
+        assert_eq!(*opened.borrow(), [version.join("layout.MAS")]);
+        assert!(into.join(DONE).exists());
+        unpack(&version, &into, extract);
+        assert_eq!(opened.borrow().len(), 1, "it was done the first time");
+    }
+
+    #[test]
+    fn a_folder_is_done_when_the_extractor_ran_and_not_when_it_could_not() {
+        let dir = Scratch::named("done");
+        let version = dir.folder("1.0");
+        // Nothing to open: there is nothing to come back for.
+        unpack(&version, &dir.0.join("empty"), |_, _| false);
+        assert!(dir.0.join("empty").join(DONE).exists());
+
+        dir.file("1.0/a.mas", "");
+        dir.file("1.0/b.mas", "");
+        // No Proton: every call fails, and it is asked again next time.
+        unpack(&version, &dir.0.join("failed"), |_, _| false);
+        assert!(!dir.0.join("failed").join(DONE).exists());
+        // One encrypted archive out of two is a folder that was read.
+        unpack(&version, &dir.0.join("half"), |archive, _| {
+            archive.ends_with("a.mas")
+        });
+        assert!(dir.0.join("half").join(DONE).exists());
+    }
+
+    /// The whole way: from the game's folders to the map, and nothing on the
+    /// caller's thread. One test, because the list of folders being unpacked
+    /// is the program's and not a test's.
+    #[test]
+    fn a_track_is_unpacked_behind_the_caller_and_then_read() {
+        use std::time::{Duration, Instant};
+        let dir = Scratch::named("read");
+        let (game, cache) = (dir.folder("game"), dir.folder("cache"));
+        let track = "RaceRfactor Monza 2014";
+        let location = "game/Installed/Locations/RaceRfactor_Monza_2014";
+        let version = dir.folder(&format!("{location}/1.10"));
+        dir.folder(&format!("{location}/1.9"));
+        dir.folder("game/Installed/Locations/Sebring_12h_Course/1.0");
+        let into = cache.join("RaceRfactor_Monza_2014").join("1.10");
+
+        // No extractor beside the game: nothing yet, and nothing started.
+        assert!(read_through(&cache, &game, track).ai_line.is_empty());
+        assert!(!still_unpacking());
+
+        dir.file(&format!("{location}/1.10/layout.mas"), "");
+        let (let_go, wait) = std::sync::mpsc::channel::<()>();
+        unpack_in_background(version.clone(), into.clone(), move |_, into| {
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+            std::fs::write(into.join("GP.GDB"), GDB).is_ok()
+                && std::fs::write(into.join("GP.AIW"), AIW).is_ok()
+        });
+        assert!(still_unpacking());
+        // Asked again meanwhile, it is not started again.
+        unpack_in_background(version, into.clone(), |_, into| {
+            std::fs::write(into.join("twice"), "").is_ok()
+        });
+        assert!(
+            read_through(&cache, &dir.0.join("nowhere"), track)
+                .ai_line
+                .is_empty()
+        );
+
+        let_go.send(()).expect("the extractor is waiting");
+        let started = Instant::now();
+        while still_unpacking() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!still_unpacking());
+        assert!(!into.join("twice").exists());
+
+        let found = read_through(&cache, &game, track);
+        assert_eq!(found.source, into.join("GP.AIW").to_string_lossy());
+        assert_eq!(found.ai_line.len(), 3);
+        // Another circuit's folder is not opened for want of a better one.
+        assert!(read_through(&cache, &game, "Spa").ai_line.is_empty());
     }
 }

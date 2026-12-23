@@ -320,3 +320,70 @@ impl crate::memory::Versioned for AcGraphics {
         self.packet_id
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::Versioned;
+
+    /// Thirty-two characters and the zero the game ends a name with.
+    #[test]
+    fn a_name_too_long_for_its_field_is_cut_and_still_ends() {
+        let long = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let name = StringU16_33::from(long);
+        assert_eq!(name.to_string(), &long[..32]);
+        assert_eq!(name.0[32], 0);
+        assert_eq!(StringU16_33::from("Spa").to_string(), "Spa");
+        assert_eq!(StringU16_33::default().to_string(), "");
+    }
+
+    #[test]
+    fn a_name_ends_at_its_first_zero_or_at_the_field() {
+        let mut units = [u16::from(b'x'); 33];
+        assert_eq!(StringU16_33::from(units).to_string(), "x".repeat(33));
+        units[2] = 0;
+        assert_eq!(StringU16_33::from(units).to_string(), "xx");
+        assert_eq!(read_ac_string(&[]), "");
+    }
+
+    /// The counter the torn-read check compares, off both pages.
+    #[test]
+    fn the_pages_say_which_write_they_are() {
+        let physics = AcPhysics {
+            packet_id: 41,
+            ..Default::default()
+        };
+        let graphics = AcGraphics {
+            packet_id: 42,
+            ..Default::default()
+        };
+        assert_eq!(Versioned::packet_id(&physics), 41);
+        assert_eq!(Versioned::packet_id(&graphics), 42);
+    }
+
+    #[test]
+    fn a_wheels_load_is_its_share_of_the_car() {
+        let mut p = AcPhysics {
+            wheel_load: [4000.0, 3000.0, 2000.0, 1000.0],
+            ..Default::default()
+        };
+        let shares = [0, 1, 2, 3].map(|wheel| p.get_tyre_load_ratio(wheel));
+        assert_eq!(shares, [0.4, 0.3, 0.2, 0.1]);
+        assert_eq!(p.get_tyre_load_ratio(4), 0.0, "there is no fifth wheel");
+        // In the air, or not published: no share rather than a quarter each.
+        p.wheel_load = [0.25; 4];
+        assert_eq!(p.get_tyre_load_ratio(0), 0.0);
+    }
+
+    #[test]
+    fn a_tyres_temperature_is_the_middle_of_its_tread() {
+        let p = AcPhysics {
+            tyre_temp_i: [90.0, 60.0, 30.0, 0.0],
+            tyre_temp_m: [84.0, 63.0, 30.0, 3.0],
+            tyre_temp_o: [72.0, 69.0, 33.0, 0.0],
+            ..Default::default()
+        };
+        let averages = [0, 1, 2, 3, 4].map(|wheel| p.get_avg_tyre_temp(wheel));
+        assert_eq!(averages, [82.0, 64.0, 31.0, 1.0, 0.0]);
+    }
+}

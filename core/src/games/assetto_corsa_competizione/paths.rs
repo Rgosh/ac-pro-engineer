@@ -143,4 +143,10 @@ mod tests {
             crate::games::assetto_corsa::paths::AC_APP_ID_NUMBER
         );
     }
+
+    /// The cars are inside packed Unreal assets, whatever folder is named.
+    #[test]
+    fn there_are_no_cars_on_disk_to_scan() {
+        assert!(scan_cars(None).is_empty());
+    }
 }

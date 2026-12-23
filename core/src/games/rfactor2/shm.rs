@@ -103,7 +103,13 @@ pub struct Memory {
 
 impl Memory {
     pub fn try_connect() -> Result<Self, Box<dyn std::error::Error>> {
-        let page = |(name, _): (&str, usize)| format!("{SHM_MEM_DIR}{name}");
+        Self::on(SHM_MEM_DIR)
+    }
+
+    /// The same pages under another folder — how the tests publish some of
+    /// their own without touching the ones the plugin may be writing.
+    pub(super) fn on(dir: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let page = |(name, _): (&str, usize)| format!("{dir}{name}");
         let memory = Self {
             telemetry_mem: SharedMemory::connect(&page(layout::pages::TELEMETRY))?,
             scoring_mem: SharedMemory::connect(&page(layout::pages::SCORING))?,
@@ -212,5 +218,228 @@ mod tests {
     #[test]
     fn no_player_is_no_reading() {
         assert!(player_scoring(&vec![0u8; SCORING_BYTES]).is_none());
+    }
+
+    /// A settled page is copied once.
+    #[test]
+    fn a_settled_page_is_read_once() {
+        let mut page = vec![0u8; 16];
+        page[0..4].copy_from_slice(&7u32.to_le_bytes());
+        page[4..8].copy_from_slice(&7u32.to_le_bytes());
+        let tries = std::cell::Cell::new(0);
+        stable(&page, |_| {
+            tries.set(tries.get() + 1);
+            Some(())
+        });
+        assert_eq!(tries.get(), 1);
+    }
+
+    /// A folder of pages of this test's own, gone when it ends. Not in
+    /// `/dev/shm`: the reader maps any file, and the names there are a game's.
+    #[cfg(not(target_os = "windows"))]
+    struct Pages(std::path::PathBuf);
+
+    #[cfg(not(target_os = "windows"))]
+    impl Pages {
+        const ID: i32 = 7;
+
+        /// Two cars, the player's second in the scoring and first in the
+        /// telemetry, in fourth gear.
+        fn published(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("acpe-rf2-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).expect("a scratch folder");
+            let pages = Self(folder);
+
+            // Offsets written out: version block, then the plugin's structs.
+            let mut scoring = vec![0u8; SCORING_BYTES];
+            scoring[12..17].copy_from_slice(b"Monza");
+            scoring[12 + 104..][..4].copy_from_slice(&2i32.to_le_bytes());
+            scoring[560 + 584..][..4].copy_from_slice(&Self::ID.to_le_bytes());
+            scoring[560 + 584 + 196] = 1;
+            scoring[560 + 584 + 199] = 5;
+            pages.write(layout::pages::SCORING, &scoring);
+
+            let mut telemetry = vec![0u8; TELEMETRY_BYTES];
+            telemetry[12..16].copy_from_slice(&2i32.to_le_bytes());
+            telemetry[16..20].copy_from_slice(&Self::ID.to_le_bytes());
+            telemetry[16 + 352..][..4].copy_from_slice(&4i32.to_le_bytes());
+            pages.write(layout::pages::TELEMETRY, &telemetry);
+
+            pages.force(-0.75);
+            pages
+        }
+
+        fn path(&self, page: (&str, usize)) -> std::path::PathBuf {
+            self.0.join(page.0)
+        }
+
+        fn write(&self, page: (&str, usize), bytes: &[u8]) {
+            std::fs::write(self.path(page), bytes).expect("a page");
+        }
+
+        fn force(&self, value: f64) {
+            let mut bytes = [0u8; FORCE_FEEDBACK_BYTES];
+            bytes[8..].copy_from_slice(&value.to_le_bytes());
+            self.write(layout::pages::FORCE_FEEDBACK, &bytes);
+        }
+
+        /// The same bytes in a new file under the same name.
+        fn made_again(&self, page: (&str, usize)) {
+            let bytes = std::fs::read(self.path(page)).expect("the page");
+            let fresh = self.0.join("fresh");
+            std::fs::write(&fresh, bytes).expect("a new page");
+            std::fs::rename(fresh, self.path(page)).expect("under the old name");
+        }
+
+        fn connect(&self) -> Result<Memory, String> {
+            Memory::on(&format!("{}/", self.0.display())).map_err(|e| e.to_string())
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    impl Drop for Pages {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// **The torn read itself.** The page is rewritten under the first copy,
+    /// the way the plugin does it, and what comes back is the second.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_copy_the_plugin_wrote_over_is_thrown_away() {
+        use std::os::unix::fs::FileExt;
+        let pages = Pages::published("torn");
+        let page = layout::pages::FORCE_FEEDBACK;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(pages.path(page))
+            .expect("the page");
+        let mapped = SharedMemory::<[u8; FORCE_FEEDBACK_BYTES]>::connect(
+            pages.path(page).to_str().expect("a path"),
+        )
+        .expect("maps");
+        let tries = std::cell::Cell::new(0);
+        let got = stable(mapped.bytes(), |bytes| {
+            tries.set(tries.get() + 1);
+            // Volatile, because the file is changed behind the reference.
+            let value = unsafe { std::ptr::read_volatile(&bytes[8]) };
+            if tries.get() == 1 {
+                // A whole update: both counters move on and agree again, so
+                // only the move itself says the first copy is stale.
+                file.write_all_at(&[1, 0, 0, 0, 1, 0, 0, 0, 42], 0)
+                    .expect("the plugin writes");
+            }
+            Some(value)
+        });
+        assert_eq!(got, Some(42));
+        assert_eq!(tries.get(), 2);
+    }
+
+    #[test]
+    fn a_car_past_the_count_is_left_over_from_another_session() {
+        let mut scoring = vec![0u8; SCORING_BYTES];
+        // The player is in the last slot of all 128.
+        scoring[560 + 127 * 584 + 196] = 1;
+        scoring[12 + 104..][..4].copy_from_slice(&127i32.to_le_bytes());
+        assert!(player_scoring(&scoring).is_none());
+        // A count no page can hold is the page's own limit, not a crash.
+        scoring[12 + 104..][..4].copy_from_slice(&i32::MAX.to_le_bytes());
+        assert!(player_scoring(&scoring).is_some());
+
+        let mut telemetry = vec![0u8; TELEMETRY_BYTES];
+        telemetry[16 + 127 * 1888..][..4].copy_from_slice(&9i32.to_le_bytes());
+        telemetry[12..16].copy_from_slice(&127i32.to_le_bytes());
+        assert!(car_telemetry(&telemetry, 9).is_none());
+        telemetry[12..16].copy_from_slice(&i32::MAX.to_le_bytes());
+        assert!(car_telemetry(&telemetry, 9).is_some());
+        telemetry[12..16].copy_from_slice(&(-1i32).to_le_bytes());
+        assert!(car_telemetry(&telemetry, 9).is_none());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_tick_is_the_players_car_out_of_every_page() {
+        let pages = Pages::published("tick");
+        let mut memory = pages.connect().expect("the pages are there");
+        memory.refresh().expect("and the player is on them");
+        let s = memory.snapshot();
+        assert_eq!(&s.info[..5], b"Monza");
+        assert_eq!(s.scoring[scoring_vehicle::PLACE], 5);
+        assert_eq!(i32_at(&s.telemetry, vehicle::GEAR), 4);
+        assert_eq!(s.force_feedback, -0.75);
+
+        // And the same through the door the front ends use.
+        use crate::games::Source;
+        let mut game = super::super::RFactor2 {
+            memory: pages.connect().expect("again"),
+        };
+        assert_eq!(game.id(), "rfactor2");
+        assert!(game.capabilities().tyre_wear && game.capabilities().sectors);
+        let reading = game.poll().expect("a reading");
+        assert_eq!(reading.fixed.track, "Monza");
+        assert_eq!(reading.car.gear, 4);
+        assert_eq!(reading.session.position, 5);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_tick_with_no_car_to_read_says_which_page_has_none() {
+        let pages = Pages::published("no-car");
+        let mut memory = pages.connect().expect("connects");
+        pages.write(layout::pages::TELEMETRY, &vec![0u8; TELEMETRY_BYTES]);
+        let why = memory.refresh().expect_err("no telemetry").to_string();
+        assert!(why.contains("no telemetry"), "{why}");
+        pages.write(layout::pages::SCORING, &vec![0u8; SCORING_BYTES]);
+        let why = memory.refresh().expect_err("no player").to_string();
+        assert!(why.contains("no car as the player's"), "{why}");
+    }
+
+    /// The wheel's force is worth showing and not worth refusing over.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn no_force_feedback_is_no_force_and_not_a_failure() {
+        let pages = Pages::published("force");
+        pages.force(f64::NAN);
+        let mut memory = pages.connect().expect("connects");
+        memory.refresh().expect("reads");
+        assert_eq!(memory.snapshot().force_feedback, 0.0);
+
+        std::fs::remove_file(pages.path(layout::pages::FORCE_FEEDBACK)).expect("gone");
+        let mut memory = pages.connect().expect("connects without it");
+        memory.refresh().expect("reads");
+        assert_eq!(memory.snapshot().force_feedback, 0.0);
+    }
+
+    /// Eight bytes short is a bridge that forgot the version block, and the
+    /// plugin opens none of it.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_page_the_plugin_would_not_open_is_refused_by_name() {
+        for page in [layout::pages::TELEMETRY, layout::pages::SCORING] {
+            let pages = Pages::published("short");
+            pages.write(page, &vec![0u8; page.1 - 8]);
+            let why = pages.connect().err().expect("too small");
+            assert!(why.contains(page.0), "{why}");
+            assert!(why.contains(&page.1.to_string()), "{why}");
+        }
+    }
+
+    /// Either page made again is enough, and it is asked once a second.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn pages_made_again_end_the_connection() {
+        for page in [layout::pages::TELEMETRY, layout::pages::SCORING] {
+            let pages = Pages::published("replaced");
+            let mut memory = pages.connect().expect("connects");
+            memory.refresh().expect("nothing has changed");
+            pages.made_again(page);
+            memory.refresh().expect("not asked again within the second");
+            memory.recheck = crate::memory::Recheck::default();
+            let why = memory.refresh().expect_err("replaced").to_string();
+            assert_eq!(why, crate::memory::REPLACED);
+        }
     }
 }

@@ -439,4 +439,351 @@ mod tests {
         s.info[info::MAX_LAPS..info::MAX_LAPS + 4].copy_from_slice(&i32::MAX.to_le_bytes());
         assert_eq!(session_of(&s).total_laps, 0);
     }
+
+    fn put_i32(bytes: &mut [u8], at: usize, value: i32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_text(bytes: &mut [u8], at: usize, value: &str) {
+        bytes[at..at + value.len()].copy_from_slice(value.as_bytes());
+    }
+
+    /// One field of one wheel. The start of the wheels and the stride are
+    /// written out rather than asked of `wheel_at`, so that a wheel read from
+    /// the wrong place is not also written there.
+    fn put_wheel(s: &mut Snapshot, i: usize, field: usize, value: f64) {
+        put_f64(&mut s.telemetry, 848 + 260 * i + field, value);
+    }
+
+    #[track_caller]
+    fn near(got: f32, wanted: f32) {
+        assert!((got - wanted).abs() < 2e-3, "{got} and not {wanted}");
+    }
+
+    /// Four wheels with four different numbers in every field, so a wheel out
+    /// of order, a unit left as the game has it and a neighbouring field all
+    /// read as something else.
+    #[test]
+    fn each_wheel_is_its_own_and_in_the_programs_units() {
+        let mut s = Snapshot::default();
+        for i in 0..4 {
+            let n = i as f64;
+            put_wheel(&mut s, i, wheel::SUSPENSION_DEFLECTION, 0.01 + n * 0.02);
+            put_wheel(&mut s, i, wheel::BRAKE_TEMP, 673.15 + n * 10.0);
+            put_wheel(&mut s, i, wheel::CAMBER, -0.05 + n * 0.02);
+            put_wheel(&mut s, i, wheel::TIRE_LOAD, 3000.0 + n * 250.0);
+            put_wheel(&mut s, i, wheel::PRESSURE, 170.0 + n * 10.0);
+            put_wheel(&mut s, i, wheel::WEAR, 1.0 - n * 0.125);
+            put_wheel(&mut s, i, wheel::TIRE_CARCASS_TEMPERATURE, 353.15 + n * 5.0);
+        }
+        let car = car_of(&s);
+        // kPa to psi: 170 is 24.66, and ten more is 1.45 more.
+        for (got, wanted) in car
+            .tyre_pressure_psi
+            .iter()
+            .zip([24.656, 26.107, 27.557, 29.008])
+        {
+            near(*got, wanted);
+        }
+        for i in 0..4 {
+            let n = i as f32;
+            near(car.suspension_travel[i], 0.01 + n * 0.02);
+            near(car.brake_temp_c[i], 400.0 + n * 10.0);
+            near(car.camber_rad[i], -0.05 + n * 0.02);
+            near(car.wheel_load[i], 3000.0 + n * 250.0);
+            // A fraction of tread left, as the percentage the program uses.
+            near(car.tyre_wear[i], 100.0 - n * 12.5);
+            near(car.tyre_core_temp_c[i], 80.0 + n * 5.0);
+        }
+    }
+
+    #[test]
+    fn slip_is_the_patch_against_the_ground_it_covers() {
+        let mut s = Snapshot::default();
+        // Sliding at 5 m/s over ground passing at 10: half gripping.
+        put_wheel(&mut s, 0, wheel::LATERAL_PATCH_VEL, 3.0);
+        put_wheel(&mut s, 0, wheel::LONGITUDINAL_PATCH_VEL, -4.0);
+        put_wheel(&mut s, 0, wheel::LATERAL_GROUND_VEL, 6.0);
+        put_wheel(&mut s, 0, wheel::LONGITUDINAL_GROUND_VEL, -8.0);
+        // Locked: the patch slides as fast as the ground goes by.
+        put_wheel(&mut s, 1, wheel::LONGITUDINAL_PATCH_VEL, 40.0);
+        put_wheel(&mut s, 1, wheel::LONGITUDINAL_GROUND_VEL, 40.0);
+        // Barely moving: a tenth of a metre a second is not a tyre spinning
+        // ten times over.
+        put_wheel(&mut s, 3, wheel::LONGITUDINAL_PATCH_VEL, 0.1);
+        put_wheel(&mut s, 3, wheel::LONGITUDINAL_GROUND_VEL, 0.01);
+        let slip = car_of(&s).wheel_slip;
+        near(slip[0], 0.5);
+        near(slip[1], 1.0);
+        near(slip[2], 0.0);
+        near(slip[3], 0.1);
+    }
+
+    #[test]
+    fn grass_dirt_and_gravel_are_off_the_track_and_a_kerb_is_not() {
+        let off = |surfaces: [u8; 4]| {
+            let mut s = Snapshot::default();
+            for (i, surface) in surfaces.into_iter().enumerate() {
+                s.telemetry[848 + 260 * i + wheel::SURFACE_TYPE] = surface;
+            }
+            car_of(&s).tyres_off_track
+        };
+        assert_eq!(off([0, 1, 5, 6]), 0, "dry, wet, kerb, special");
+        assert_eq!(off([2, 3, 4, 0]), 3, "grass, dirt, gravel");
+        assert_eq!(off([0, 0, 0, 2]), 1, "the rear right alone");
+    }
+
+    /// rFactor 2's axes are x left, y up, z backwards.
+    #[test]
+    fn going_forwards_is_positive_and_braking_is_negative() {
+        let mut s = Snapshot::default();
+        for (axis, value) in [-2.0, 1.0, -30.0].into_iter().enumerate() {
+            put_f64(&mut s.telemetry, vt::LOCAL_VEL + axis * 8, value);
+        }
+        // Slowing down pushes z, which points backwards, positive.
+        for (axis, g) in [0.5, 0.25, 1.5].into_iter().enumerate() {
+            put_f64(&mut s.telemetry, vt::LOCAL_ACCEL + axis * 8, g * 9.80665);
+        }
+        let car = car_of(&s);
+        assert_eq!(car.local_velocity_ms, [-2.0, 1.0, 30.0]);
+        // √(4 + 1 + 900) m/s.
+        near(car.speed_kmh, 108.2996);
+        near(car.acc_g[0], 0.5);
+        near(car.acc_g[1], 0.25);
+        near(car.acc_g[2], -1.5);
+    }
+
+    #[test]
+    fn the_cars_own_numbers_arrive_where_their_names_say() {
+        let mut s = Snapshot {
+            force_feedback: -0.625,
+            ..Snapshot::default()
+        };
+        let t = &mut s.telemetry;
+        put_i32(t, vt::GEAR, -1);
+        put_f64(t, vt::ENGINE_RPM, 7249.6);
+        put_f64(t, vt::FILTERED_THROTTLE, 0.75);
+        put_f64(t, vt::FILTERED_BRAKE, 0.5);
+        put_f64(t, vt::FILTERED_STEERING, -0.375);
+        put_f64(t, vt::FILTERED_CLUTCH, 0.125);
+        put_f64(t, vt::FRONT_RIDE_HEIGHT, 0.0625);
+        put_f64(t, vt::REAR_RIDE_HEIGHT, 0.09375);
+        put_f64(t, vt::FUEL, 41.5);
+        put_f64(t, vt::REAR_BRAKE_BIAS, 0.375);
+        put_f64(&mut s.info, info::AMBIENT_TEMP, 21.5);
+        put_f64(&mut s.info, info::TRACK_TEMP, 23.75);
+        let car = car_of(&s);
+        assert_eq!(car.gear, -1, "reverse, and no shift to make it so");
+        assert_eq!(car.rpm, 7250);
+        assert_eq!(car.throttle, 0.75);
+        assert_eq!(car.brake, 0.5);
+        assert_eq!(car.steer_angle, -0.375, "left stays negative");
+        assert_eq!(car.clutch, 0.125);
+        assert_eq!(car.ride_height_m, [0.0625, 0.09375]);
+        assert_eq!(car.fuel_litres, 41.5);
+        assert_eq!(car.brake_bias, 0.625, "the front's share, not the rear's");
+        assert_eq!(car.air_temp_c, 21.5);
+        assert_eq!(car.road_temp_c, 23.75);
+        assert_eq!(car.force_feedback, 0.625, "a magnitude");
+        assert!(!car.pit_limiter);
+        s.telemetry[vt::SPEED_LIMITER] = 1;
+        assert!(car_of(&s).pit_limiter);
+    }
+
+    #[test]
+    fn the_session_numbers_are_rfactor_2s_own() {
+        for (raw, kind) in [
+            (0, SessionKind::Practice),
+            (4, SessionKind::Practice),
+            (5, SessionKind::Qualifying),
+            (8, SessionKind::Qualifying),
+            (9, SessionKind::Practice),
+            (10, SessionKind::Race),
+            (13, SessionKind::Race),
+            (14, SessionKind::Unknown),
+            (-1, SessionKind::Unknown),
+        ] {
+            let mut s = Snapshot::default();
+            put_i32(&mut s.info, info::SESSION, raw);
+            assert_eq!(session_of(&s).kind, kind, "session {raw}");
+        }
+    }
+
+    #[test]
+    fn a_paused_game_is_paused_and_the_monitor_is_not_a_lap() {
+        let mut s = Snapshot::default();
+        s.info[info::GAME_PHASE] = 5;
+        assert_eq!(status_of(&s), Status::Off, "at the monitor");
+        s.info[info::IN_REALTIME] = 1;
+        assert_eq!(status_of(&s), Status::Live);
+        s.info[info::GAME_PHASE] = 9;
+        assert_eq!(status_of(&s), Status::Paused);
+    }
+
+    #[test]
+    fn the_clocks_are_differences_in_milliseconds() {
+        let mut s = Snapshot::default();
+        put_f64(&mut s.telemetry, vt::ELAPSED_TIME, 500.25);
+        put_f64(&mut s.telemetry, vt::LAP_START_ET, 416.794);
+        put_f64(&mut s.info, info::CURRENT_ET, 500.25);
+        put_f64(&mut s.info, info::END_ET, 1800.0);
+        let session = session_of(&s);
+        assert_eq!(session.current_lap_ms, 83_456);
+        assert_eq!(session.session_time_left_ms, 1_299_750.0);
+
+        // The flag is out: no time left, rather than a negative one.
+        put_f64(&mut s.info, info::END_ET, 480.0);
+        assert_eq!(session_of(&s).session_time_left_ms, 0.0);
+    }
+
+    /// The last sector finished is the one before the sector being driven,
+    /// and the game keeps splits from the start of the lap.
+    #[test]
+    fn the_last_sector_is_the_one_before_this_one() {
+        let mut s = Snapshot::default();
+        put_f64(&mut s.scoring, sv::CUR_SECTOR1, 39.5);
+        put_f64(&mut s.scoring, sv::CUR_SECTOR2, 82.25);
+        put_f64(&mut s.scoring, sv::LAST_SECTOR2, 80.0);
+        put_f64(&mut s.scoring, sv::LAST_LAP_TIME, 122.125);
+        let last = |s: &mut Snapshot, raw| {
+            s.scoring[sv::SECTOR] = raw;
+            session_of(s).last_sector_ms
+        };
+        assert_eq!(last(&mut s, 2), 39_500, "in the second, the first");
+        assert_eq!(last(&mut s, 0), 42_750, "in the third, the second");
+        assert_eq!(
+            last(&mut s, 1),
+            42_125,
+            "in the first, the last lap's third"
+        );
+    }
+
+    /// A split the game has not got is −1 or zero, and the difference with
+    /// one of those is a sector nobody drove.
+    #[test]
+    fn a_sector_missing_either_split_has_no_time() {
+        for missing in [-1.0, 0.0] {
+            for (raw, first, second) in [
+                (0, sv::CUR_SECTOR1, sv::CUR_SECTOR2),
+                (1, sv::LAST_SECTOR2, sv::LAST_LAP_TIME),
+            ] {
+                let mut s = Snapshot::default();
+                s.scoring[sv::SECTOR] = raw;
+                put_f64(&mut s.scoring, first, missing);
+                put_f64(&mut s.scoring, second, 50.0);
+                assert_eq!(session_of(&s).last_sector_ms, 0, "{raw}, {missing}");
+                put_f64(&mut s.scoring, first, 40.0);
+                put_f64(&mut s.scoring, second, missing);
+                assert_eq!(session_of(&s).last_sector_ms, 0, "{raw}, {missing}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_race_of_laps_says_how_many() {
+        let laps = |raw| {
+            let mut s = Snapshot::default();
+            put_i32(&mut s.info, info::MAX_LAPS, raw);
+            session_of(&s).total_laps
+        };
+        assert_eq!(laps(1), 1);
+        assert_eq!(laps(44), 44);
+        assert_eq!(laps(0), 0);
+        assert_eq!(laps(-1), 0);
+    }
+
+    #[test]
+    fn distance_is_the_laps_driven_and_this_one() {
+        let mut s = Snapshot::default();
+        put_f64(&mut s.info, info::LAP_DIST, 5800.0);
+        put_f64(&mut s.scoring, sv::LAP_DIST, 1450.0);
+        s.scoring[sv::TOTAL_LAPS..sv::TOTAL_LAPS + 2].copy_from_slice(&3i16.to_le_bytes());
+        s.scoring[sv::PLACE] = 7;
+        for (axis, value) in [-590.5, 3.25, 1200.75].into_iter().enumerate() {
+            put_f64(&mut s.telemetry, vt::POS + axis * 8, value);
+        }
+        let session = session_of(&s);
+        assert_eq!(session.completed_laps, 3);
+        assert_eq!(session.position, 7);
+        assert_eq!(session.track_position, 0.25);
+        assert_eq!(session.distance_travelled_m, 18_850.0);
+        assert_eq!(session.car_position_m, [-590.5, 3.25, 1200.75]);
+    }
+
+    /// While a track loads its length is zero, and a remainder of zero is not
+    /// a number.
+    #[test]
+    fn a_track_with_no_length_yet_has_no_position_on_it() {
+        let mut s = Snapshot::default();
+        put_f64(&mut s.scoring, sv::LAP_DIST, 120.0);
+        let session = session_of(&s);
+        assert_eq!(session.track_position, 0.0);
+        assert_eq!(session.distance_travelled_m, 120.0);
+        put_f64(&mut s.scoring, sv::LAP_DIST, -120.0);
+        assert_eq!(session_of(&s).distance_travelled_m, 0.0);
+    }
+
+    #[test]
+    fn the_wind_is_a_speed_and_a_bearing_out_of_a_vector() {
+        let wind = |x, z| {
+            let mut s = Snapshot::default();
+            put_f64(&mut s.info, info::WIND, x);
+            // Up and down is not wind anybody drives into.
+            put_f64(&mut s.info, info::WIND + 8, 9.0);
+            put_f64(&mut s.info, info::WIND + 16, z);
+            let session = session_of(&s);
+            (session.wind_speed_kmh, session.wind_direction_deg)
+        };
+        let (speed, direction) = wind(3.0, 4.0);
+        near(speed, 18.0);
+        near(direction, 36.8699);
+        // A bearing, so never negative.
+        near(wind(-3.0, 4.0).1, 323.1301);
+    }
+
+    /// Two is the only value that keeps the time: one is what a cut leaves.
+    #[test]
+    fn a_lap_whose_time_does_not_count_is_not_valid() {
+        let mut s = Snapshot::default();
+        for (flag, valid) in [(0, false), (1, false), (2, true)] {
+            s.scoring[sv::COUNT_LAP_FLAG] = flag;
+            assert_eq!(session_of(&s).lap_is_valid, valid, "flag {flag}");
+        }
+        assert!(!session_of(&s).in_pit_lane);
+        s.scoring[sv::IN_PITS] = 1;
+        assert!(session_of(&s).in_pit_lane);
+    }
+
+    #[test]
+    fn the_names_stop_where_the_game_stops_them() {
+        let mut s = Snapshot::default();
+        put_text(
+            &mut s.scoring,
+            sv::VEHICLE_NAME,
+            "Corvette C6 #4 \0left over",
+        );
+        put_text(&mut s.scoring, sv::DRIVER_NAME, "Your Name");
+        // Thirty-two characters and no room for a zero after them; the byte
+        // behind it belongs to the next field.
+        put_text(
+            &mut s.scoring,
+            sv::VEHICLE_CLASS,
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345!",
+        );
+        put_text(&mut s.info, info::TRACK_NAME, "Monza");
+        put_text(&mut s.telemetry, vt::FRONT_TIRE_COMPOUND_NAME, "Soft\0Wet");
+        put_f64(&mut s.telemetry, vt::ENGINE_MAX_RPM, 7499.7);
+        put_f64(&mut s.telemetry, vt::FUEL_CAPACITY, 90.5);
+        put_f64(&mut s.info, info::LAP_DIST, 5804.0);
+        let reading = reading_of(&s);
+        assert_eq!(reading.fixed.car_model, "Corvette C6 #4");
+        assert_eq!(reading.fixed.driver_name, "Your Name");
+        assert_eq!(reading.fixed.car_class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345");
+        assert_eq!(reading.fixed.track, "Monza");
+        assert_eq!(reading.fixed.sector_count, 3);
+        assert_eq!(reading.fixed.max_rpm, 7500);
+        assert_eq!(reading.fixed.max_fuel_litres, 90.5);
+        assert_eq!(reading.fixed.track_length_m, 5804.0);
+        assert_eq!(reading.session.compound.as_str(), "Soft");
+    }
 }

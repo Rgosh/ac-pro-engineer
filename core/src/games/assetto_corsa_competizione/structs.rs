@@ -166,19 +166,20 @@ pub const CAR_SLOTS: usize = 60;
 ///
 /// A wrapper for the same reason [`StringU16_33`] is one — an array of sixty
 /// does not implement `Default` — and it earns its keep by being the only
-/// place that knows a car id is an index into it.
+/// place that knows what a slot outside the grid means.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, TryFromBytes)]
 pub struct CarPositions([[f32; 3]; CAR_SLOTS]);
 
 impl CarPositions {
-    /// One car's position, or `None` for an id outside the grid.
+    /// The position in one slot, or `None` for a slot outside the grid.
     ///
-    /// A negative id is not car zero and an id past the end is not the last
+    /// **A slot, not a car id** — see [`AccGraphics::player_position`]. A
+    /// negative slot is not car zero and one past the end is not the last
     /// car: both mean "no car", and returning a neighbour's coordinates would
     /// put somebody else's dot on the track map.
-    pub fn of(&self, car_id: i32) -> Option<[f32; 3]> {
-        usize::try_from(car_id)
+    pub fn of(&self, slot: i32) -> Option<[f32; 3]> {
+        usize::try_from(slot)
             .ok()
             .and_then(|index| self.0.get(index))
             .copied()
@@ -217,6 +218,17 @@ pub struct CarIds([i32; CAR_SLOTS]);
 impl CarIds {
     pub fn as_slice(&self) -> &[i32] {
         &self.0
+    }
+}
+
+/// The first ids, with the slots after them left at zero.
+impl From<&[i32]> for CarIds {
+    fn from(value: &[i32]) -> Self {
+        let mut ids = [0; CAR_SLOTS];
+        for (slot, id) in ids.iter_mut().zip(value) {
+            *slot = *id;
+        }
+        Self(ids)
     }
 }
 
@@ -433,8 +445,9 @@ pub struct AccGraphics {
     /// How many cars the arrays below hold. **This field and the array after
     /// it are what AC does not have.**
     pub active_cars: i32,
-    /// Every car's world position, `[x, y, z]` in metres, the player's at
-    /// `player_car_id`. 720 bytes where AC has 12.
+    /// Every car's world position, `[x, y, z]` in metres, the player's in the
+    /// slot whose [`Self::car_id`] is `player_car_id`. 720 bytes where AC has
+    /// 12.
     pub car_coordinates: CarPositions,
     pub car_id: CarIds,
     pub player_car_id: i32,
@@ -628,5 +641,98 @@ impl crate::memory::Versioned for AccPhysics {
 impl crate::memory::Versioned for AccGraphics {
     fn packet_id(&self) -> i32 {
         self.packet_id
+    }
+}
+
+impl AccGraphics {
+    /// Where the player's own car is, or `None` when no slot carries its id.
+    ///
+    /// `player_car_id` is a value to look for in [`Self::car_id`], and the
+    /// slot it is found in is the one to read. The recording cannot tell this
+    /// from using the id as the slot — one car, id 0, slot 0 — so it is taken
+    /// from ACC's own header, which publishes the ids beside the coordinates
+    /// for exactly this lookup.
+    pub fn player_position(&self) -> Option<[f32; 3]> {
+        self.car_id
+            .as_slice()
+            .iter()
+            .position(|id| *id == self.player_car_id)
+            .and_then(|slot| self.car_coordinates.as_slice().get(slot))
+            .copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::Versioned;
+
+    /// Thirty-two characters and the zero the game ends a name with.
+    #[test]
+    fn a_name_too_long_for_its_field_is_cut_and_still_ends() {
+        let long = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let name = StringU16_33::from(long);
+        assert_eq!(name.to_string(), &long[..32]);
+        assert_eq!(name.0[32], 0);
+        assert_eq!(StringU16_33::from("Spa").to_string(), "Spa");
+        assert_eq!(StringU16_33::default().to_string(), "");
+    }
+
+    #[test]
+    fn a_name_ends_at_its_first_zero_or_at_the_field() {
+        let mut units = [u16::from(b'x'); 33];
+        assert_eq!(StringU16_33::from(units).to_string(), "x".repeat(33));
+        units[2] = 0;
+        assert_eq!(StringU16_33::from(units).to_string(), "xx");
+        assert_eq!(read_acc_string(&[]), "");
+    }
+
+    /// The counter the torn-read check compares, off both pages.
+    #[test]
+    fn the_pages_say_which_write_they_are() {
+        let physics = AccPhysics {
+            packet_id: 41,
+            ..Default::default()
+        };
+        let graphics = AccGraphics {
+            packet_id: 42,
+            ..Default::default()
+        };
+        assert_eq!(Versioned::packet_id(&physics), 41);
+        assert_eq!(Versioned::packet_id(&graphics), 42);
+    }
+
+    #[test]
+    fn a_slot_outside_the_grid_is_nobody() {
+        let mut cars = CarPositions::default();
+        cars[0] = [1.0, 2.0, 3.0];
+        cars[59] = [4.0, 5.0, 6.0];
+        assert_eq!(cars.of(0), Some([1.0, 2.0, 3.0]));
+        assert_eq!(cars.of(59), Some([4.0, 5.0, 6.0]));
+        assert_eq!(cars.of(60), None);
+        assert_eq!(cars.of(-1), None);
+        assert_eq!(cars[59], [4.0, 5.0, 6.0]);
+        assert_eq!(cars.as_slice().len(), CAR_SLOTS);
+        assert_eq!(cars.as_slice()[59], [4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn the_ids_fill_the_slots_from_the_first() {
+        let ids = CarIds::from([5, 9].as_slice());
+        assert_eq!(ids.as_slice().len(), CAR_SLOTS);
+        assert_eq!(&ids.as_slice()[..3], [5, 9, 0]);
+    }
+
+    #[test]
+    fn a_player_whose_id_is_on_no_slot_is_nowhere() {
+        let mut g = AccGraphics {
+            car_id: [5, 9].as_slice().into(),
+            player_car_id: 9,
+            ..Default::default()
+        };
+        g.car_coordinates[1] = [1.0, 2.0, 3.0];
+        assert_eq!(g.player_position(), Some([1.0, 2.0, 3.0]));
+        g.player_car_id = 1;
+        assert_eq!(g.player_position(), None);
     }
 }
