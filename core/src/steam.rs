@@ -338,7 +338,13 @@ pub fn drive_roots() -> Vec<PathBuf> {
 /// makes a game installed outside the default library findable — the previous
 /// implementation hardcoded four Windows drive letters, so a library on any
 /// other drive, or any library at all on Linux, was invisible.
+///
+/// **None in a test.** A test whose own folder was missing fell through to
+/// the real one, and left two made-up setups in the game of whoever ran it.
 pub fn libraries() -> Vec<PathBuf> {
+    if crate::under_test::running() {
+        return Vec::new();
+    }
     let mut libraries = Vec::new();
 
     for root in roots() {
@@ -470,7 +476,11 @@ fn wine_from_config_info(info: &str) -> Option<PathBuf> {
 }
 
 /// The host's own Documents folder, for a native install or a Wine-less one.
+/// None in a test, for the reason [`libraries`] gives.
 pub fn host_documents_dir() -> Option<PathBuf> {
+    if crate::under_test::running() {
+        return None;
+    }
     directories_next::UserDirs::new()
         .and_then(|dirs| dirs.document_dir().map(Path::to_path_buf))
         .filter(|p| p.exists())
@@ -482,10 +492,10 @@ mod tests {
     /// The shape Steam actually writes, taken from a real file.
     const ONE_ACCOUNT: &str = r#""users"
 {
-	"76561199148681321"
+	"76561198000000001"
 	{
-		"AccountName"		"rgoshbbb"
-		"PersonaName"		"ピークRgosh チーム"
+		"AccountName"		"a_driver"
+		"PersonaName"		"ピーク Driver チーム"
 		"RememberPassword"		"1"
 		"AutoLogin"		"1"
 	}
@@ -496,10 +506,10 @@ mod tests {
     fn the_signed_in_account_is_read_rather_than_asked_for() {
         let found = accounts_in(ONE_ACCOUNT);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].id64, "76561199148681321");
-        assert_eq!(found[0].account, "rgoshbbb");
+        assert_eq!(found[0].id64, "76561198000000001");
+        assert_eq!(found[0].account, "a_driver");
         assert_eq!(
-            found[0].persona, "ピークRgosh チーム",
+            found[0].persona, "ピーク Driver チーム",
             "a name can be in any script and must survive"
         );
     }

@@ -293,7 +293,11 @@ mod tests {
     fn a_name_that_climbs_finds_no_setups() {
         let docs = std::env::temp_dir().join(format!("acpe-setups-climb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&docs);
+        // Before it is asked about: a folder that is not there is passed over
+        // for the real one.
+        std::fs::create_dir_all(&docs).expect("a fixture");
         let root = setups_root(Some(&docs)).expect("a path");
+        assert!(root.starts_with(&docs), "{}", root.display());
         for folder in [root.join("gt3/spa"), root.join("../outside/spa")] {
             std::fs::create_dir_all(&folder).expect("a fixture");
             std::fs::write(folder.join("fast.ini"), "[FUEL]\nVALUE=20\n").expect("a fixture");

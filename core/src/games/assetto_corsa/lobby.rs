@@ -492,8 +492,8 @@ mod tests {
     fn the_list_is_asked_for_the_way_the_game_asks() {
         assert_eq!(USER_AGENT, "Assetto Corsa Launcher");
         assert_eq!(
-            list_url("93.57.10.21", Some("76561199148681321")),
-            "http://93.57.10.21/lobby.ashx/list?guid=76561199148681321"
+            list_url("93.57.10.21", Some("76561198000000001")),
+            "http://93.57.10.21/lobby.ashx/list?guid=76561198000000001"
         );
         assert_eq!(
             list_url("93.57.10.21", None),
