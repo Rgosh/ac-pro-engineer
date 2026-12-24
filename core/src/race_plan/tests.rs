@@ -1069,10 +1069,10 @@ fn every_sentence_has_its_russian() {
         Earliest::StintTime,
     ];
     for (latest_why, earliest_why) in whys.into_iter().zip(earliest) {
-        for tyres in [true, false] {
+        for (tyres, add_l) in [(true, 50.0), (false, 50.0), (true, 0.0), (false, 0.0)] {
             let stop = Stop {
                 lap: 20,
-                add_l: 50.0,
+                add_l,
                 leave_with_l: 90.0,
                 tyres,
                 seconds: 60.0,
@@ -1084,6 +1084,15 @@ fn every_sentence_has_its_russian() {
                 },
             };
             both(&|ru| stop.say(ru));
+            both(&|ru| {
+                Call::Box {
+                    lap: 20,
+                    add_l,
+                    tyres,
+                }
+                .detail(ru)
+            });
+            assert!(!stop.say(false).contains(" 0.0 L"), "{}", stop.say(false));
             both(&|ru| stop.say_window(ru));
             both(&|ru| latest_why.say(ru).to_string());
             both(&|ru| earliest_why.say(ru).to_string());

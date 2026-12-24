@@ -996,5 +996,9 @@
   "Next session here: half of your laps within {0} of the best": "Следующая сессия здесь: половина кругов в пределах {0} от лучшего",
   "Slow corners, under 100 km/h: {0} — in {1} of the {2} that cost you time, on {3} circuits, about {4} each": "Медленные повороты, до 100 км/ч: {0} — в {1} из {2} поворотов, где терялось время, трасс: {3}, около {4} в каждом",
   "Medium corners, 100 to 160 km/h: {0} — in {1} of the {2} that cost you time, on {3} circuits, about {4} each": "Средние повороты, 100–160 км/ч: {0} — в {1} из {2} поворотов, где терялось время, трасс: {3}, около {4} в каждом",
-  "Fast corners, over 160 km/h: {0} — in {1} of the {2} that cost you time, on {3} circuits, about {4} each": "Быстрые повороты, от 160 км/ч: {0} — в {1} из {2} поворотов, где терялось время, трасс: {3}, около {4} в каждом"
+  "Fast corners, over 160 km/h: {0} — in {1} of the {2} that cost you time, on {3} circuits, about {4} each": "Быстрые повороты, от 160 км/ч: {0} — в {1} из {2} поворотов, где терялось время, трасс: {3}, около {4} в каждом",
+  "Lap {0}: no fuel, new tyres, {2} s": "Круг {0}: без заправки, новые шины, {2} с",
+  "Lap {0}: through the pits, no fuel and no tyres, {2} s": "Круг {0}: проезд через боксы, без заправки и без шин, {2} с",
+  "lap {0}, no fuel, new tyres": "круг {0}, без заправки, новые шины",
+  "lap {0}, no fuel and no tyres": "круг {0}, без заправки и без шин"
 }

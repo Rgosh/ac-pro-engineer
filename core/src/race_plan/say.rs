@@ -14,6 +14,12 @@ fn litres(value: f64) -> String {
     format!("{value:.1}")
 }
 
+/// Whether the figure for the fuel to add would be more than "0.0": a stop
+/// for tyres alone is said as one, not as a hose for nothing.
+fn fuelled(add_l: f64) -> bool {
+    add_l >= 0.05
+}
+
 fn fine(value: f64) -> String {
     format!("{value:.2}")
 }
@@ -294,9 +300,11 @@ impl Stop {
     /// "Lap 24: add 61.0 L, new tyres, 55 s"
     pub fn say(&self, ru: bool) -> String {
         tr_fmt(
-            match self.tyres {
-                true => "Lap {0}: add {1} L, new tyres, {2} s",
-                false => "Lap {0}: add {1} L, keep the tyres, {2} s",
+            match (fuelled(self.add_l), self.tyres) {
+                (true, true) => "Lap {0}: add {1} L, new tyres, {2} s",
+                (true, false) => "Lap {0}: add {1} L, keep the tyres, {2} s",
+                (false, true) => "Lap {0}: no fuel, new tyres, {2} s",
+                (false, false) => "Lap {0}: through the pits, no fuel and no tyres, {2} s",
             },
             ru,
             &[
@@ -413,9 +421,11 @@ impl Call {
     pub fn detail(&self, ru: bool) -> String {
         match self {
             Call::Box { lap, add_l, tyres } => tr_fmt(
-                match tyres {
-                    true => "lap {0}, add {1} L, new tyres",
-                    false => "lap {0}, add {1} L, keep the tyres",
+                match (fuelled(*add_l), tyres) {
+                    (true, true) => "lap {0}, add {1} L, new tyres",
+                    (true, false) => "lap {0}, add {1} L, keep the tyres",
+                    (false, true) => "lap {0}, no fuel, new tyres",
+                    (false, false) => "lap {0}, no fuel and no tyres",
                 },
                 ru,
                 &[&lap.to_string(), &litres(*add_l)],
