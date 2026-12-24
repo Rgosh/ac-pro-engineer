@@ -17,6 +17,7 @@
 | **L** | Analysis | Load a lap from disk |
 | **C** | Analysis | Toggle the ghost comparison |
 | **E** | Analysis | Export the selected lap as MoTeC CSV |
+| **M** | Analysis | Export every lap of the session as one MoTeC log (`.ld` and `.ldx`) |
 | **F** | Analysis | Corners: show only the losses over a tenth |
 | **B** | Setup | Open / close the Setup Cloud browser |
 | **D** | Setup | Download the selected setup, or open the browser |

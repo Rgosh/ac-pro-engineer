@@ -93,17 +93,20 @@ fn main() {
 
         println!("── sample {sample} ─────────────────────────────────────────────");
         println!(
-            "{} — read as {} (tyres {:.0}–{:.0} °C, brakes {:.0}/{:.0} °C)",
+            "{} — read as {} ({})",
             if reading.fixed.car_model.is_empty() {
                 "no car"
             } else {
                 &reading.fixed.car_model
             },
             class.label(),
-            class.window().tyre_c.0,
-            class.window().tyre_c.1,
-            class.window().brake_front_max_c,
-            class.window().brake_rear_max_c,
+            class.window().map_or_else(
+                || "no window".to_string(),
+                |w| format!(
+                    "tyres {:.0}–{:.0} °C, brakes {:.0}/{:.0} °C",
+                    w.tyre_c.0, w.tyre_c.1, w.brake_front_max_c, w.brake_rear_max_c
+                ),
+            ),
         );
         println!(
             "speed {:6.1} km/h   gear {}   rpm {}   fuel {:.1} L   max fuel {:.0} L",

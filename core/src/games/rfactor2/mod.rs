@@ -20,8 +20,10 @@
 //! game dies at startup.
 
 pub mod layout;
+pub mod others;
 pub mod plugin;
 pub mod reading;
+pub mod setups;
 pub mod shm;
 pub mod track;
 
@@ -75,7 +77,8 @@ pub fn telemetry_is_reachable() -> bool {
 pub const CAPABILITIES: Capabilities = Capabilities {
     tyre_edge_temps: true,
     sectors: true,
-    // Setups are `.svm` files per car and track; nothing reads them yet.
+    // Read by `setups` and listed; nothing here writes one, and this flag is
+    // what an install button goes by.
     setups: false,
     tyre_wear: true,
     // rFactor 2 models rubbering-in and wetness, and publishes wetness only;
@@ -97,6 +100,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // The plugin has no delta; the front ends measure one against the best
     // lap they recorded.
     lap_delta: false,
+    windows_unproven: false,
+    // The scoring page lists every car, and the telemetry page places it.
+    other_cars: true,
+    // The force has a page of its own in the plugin.
+    wheel_slip: true,
+    steering: true,
+    force_feedback: true,
 };
 
 /// A connection to a running rFactor 2.
@@ -128,6 +138,8 @@ impl Source for RFactor2 {
         self.memory.refresh().ok()?;
         // The capabilities come filled in: one of them depends on who is
         // driving, which only the reading knows.
-        Some(reading::reading_of(self.memory.snapshot()))
+        let mut reading = reading::reading_of(self.memory.snapshot());
+        reading.around = Some(self.memory.around().clone());
+        Some(reading)
     }
 }

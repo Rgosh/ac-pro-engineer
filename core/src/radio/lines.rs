@@ -88,6 +88,14 @@ pub enum Event {
     /// The same plan needs a stop more than it has, and a saving a driver can
     /// make would spare it.
     PlanSave,
+    /// The spotter's, from [`crate::spotter::Spotted`].
+    CarLeft,
+    CarRight,
+    BothSides,
+    ClearLeft,
+    ClearRight,
+    Clear,
+    FasterClass,
 }
 
 /// One thing the engineer can say.
@@ -240,6 +248,25 @@ pub const LINES: &[Line] = &[
         Report,
         Event::PlanSave,
         "Save fuel. A little every lap, and it saves us a stop.",
+    ),
+    // ── The spotter ──────────────────────────────────────────────────────
+    // Two words, because the driver has the time for two.
+    event("spot.left", Urgent, Event::CarLeft, "Car left."),
+    event("spot.right", Urgent, Event::CarRight, "Car right."),
+    event("spot.both", Urgent, Event::BothSides, "Cars both sides."),
+    event("spot.clear", Report, Event::Clear, "Clear."),
+    event("spot.clear.left", Report, Event::ClearLeft, "Clear left."),
+    event(
+        "spot.clear.right",
+        Report,
+        Event::ClearRight,
+        "Clear right.",
+    ),
+    event(
+        "spot.faster",
+        Urgent,
+        Event::FasterClass,
+        "Faster class behind.",
     ),
     // ── Brakes ───────────────────────────────────────────────────────────
     advice(
@@ -416,14 +443,25 @@ pub const LINES: &[Line] = &[
     ),
 ];
 
-/// Lines written and not spoken yet: the packs in this build have no clip
-/// for them, so they reach the driver as a subtitle.
+/// Lines written since the voices were last made, which have no clip yet.
 ///
-/// **A list and not a silence.** `both_voices_have_every_line` still fails for
-/// any other line with no clip, and `the_unvoiced_lines_are_the_ones_with_no_clip`
-/// fails as soon as `tools/voicebank` has spoken these — which is when the
-/// list is emptied.
-pub const UNVOICED: &[&str] = &["plan.box", "plan.window", "plan.save"];
+/// They are shown and not heard: a player asked for a clip its pack has not
+/// got plays nothing, and the radio times the subtitle by the words. Take a
+/// line out of here when `tools/voicebank/build.sh --pack core/data/radio`
+/// has spoken it — a test fails while a line here has a clip, and while a
+/// line without one is not here.
+pub const NOT_RECORDED: &[&str] = &[
+    "plan.box",
+    "plan.window",
+    "plan.save",
+    "spot.left",
+    "spot.right",
+    "spot.both",
+    "spot.clear",
+    "spot.clear.left",
+    "spot.clear.right",
+    "spot.faster",
+];
 
 /// The line for a piece of advice, if there is one.
 ///

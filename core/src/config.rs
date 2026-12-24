@@ -78,6 +78,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub review_banner_hidden: bool,
 
+    /// Whether finished sessions go into the driver's journal — see
+    /// [`crate::journal`]. Off stops the writing; what is already kept stays
+    /// until the driver deletes it.
+    #[serde(default = "default_true")]
+    pub keep_journal: bool,
+
     #[serde(default)]
     pub alerts: AlertsConfig,
 
@@ -334,6 +340,12 @@ pub struct RadioConfig {
     /// The team-radio effect; off is the voice plainly.
     #[serde(default = "default_true")]
     pub effect: bool,
+    /// The spotter: a car alongside, clear, a faster class behind.
+    ///
+    /// On by default. It says nothing at all until another car is within a
+    /// length, and that is the moment a driver cannot look for one.
+    #[serde(default = "default_true")]
+    pub spotter: bool,
 }
 
 fn default_obs_port() -> u16 {
@@ -352,6 +364,7 @@ impl Default for RadioConfig {
             voice: crate::radio::pack::Voice::default(),
             volume: default_radio_volume(),
             effect: true,
+            spotter: true,
         }
     }
 }
@@ -588,6 +601,9 @@ pub struct KeyBindings {
     pub analysis_compare: String,
     #[serde(default = "key_analysis_export")]
     pub analysis_export: String,
+    /// Every lap of the session as one MoTeC log.
+    #[serde(default = "key_analysis_motec")]
+    pub analysis_motec: String,
     /// Show only the corners that cost real time, on the Corners sub-tab.
     #[serde(default = "key_analysis_filter")]
     pub analysis_filter: String,
@@ -712,6 +728,9 @@ fn key_analysis_compare() -> String {
 fn key_analysis_export() -> String {
     "e".to_string()
 }
+fn key_analysis_motec() -> String {
+    "m".to_string()
+}
 fn key_analysis_filter() -> String {
     "f".to_string()
 }
@@ -752,6 +771,7 @@ impl Default for KeyBindings {
             analysis_load: key_analysis_load(),
             analysis_compare: key_analysis_compare(),
             analysis_export: key_analysis_export(),
+            analysis_motec: key_analysis_motec(),
             analysis_filter: key_analysis_filter(),
             analysis_report: key_analysis_report(),
             lan_share: key_lan_share(),
@@ -1026,6 +1046,7 @@ impl Default for AppConfig {
             show_ghost_delta: true,
 
             review_banner_hidden: false,
+            keep_journal: true,
 
             alerts: AlertsConfig::default(),
             keys: KeyBindings::default(),
@@ -1403,6 +1424,23 @@ mod tests {
         assert_eq!(config.language, Language::English);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Settings from before there was a journal keep one: it is on until it is
+    /// switched off, and off survives being saved.
+    #[test]
+    fn an_older_config_keeps_the_journal_on() {
+        let mut saved = serde_json::to_value(AppConfig::default()).expect("written");
+        saved
+            .as_object_mut()
+            .and_then(|fields| fields.remove("keep_journal"))
+            .expect("it is saved");
+        let mut config: AppConfig = serde_json::from_value(saved).expect("read");
+        assert!(config.keep_journal);
+        config.keep_journal = false;
+        let text = serde_json::to_string(&config).expect("written");
+        let config: AppConfig = serde_json::from_str(&text).expect("read");
+        assert!(!config.keep_journal);
     }
 
     #[test]
@@ -1800,5 +1838,24 @@ mod theme_tests {
         let theme: Theme =
             serde_json::from_str(older).expect("a config with no `good` still reads");
         assert_eq!(theme, Theme::default());
+    }
+
+    /// The spotter is on for a driver whose file was written before there was
+    /// one, and stays off for one who turned it off.
+    #[test]
+    fn a_config_from_before_the_spotter_has_it_on() {
+        let older: RadioConfig =
+            serde_json::from_str(r#"{"voice_on": false}"#).expect("an older file reads");
+        assert!(older.spotter);
+        assert!(!older.voice_on);
+        let off = RadioConfig {
+            spotter: false,
+            ..RadioConfig::default()
+        };
+        let text = serde_json::to_string(&off).expect("it writes");
+        assert_eq!(
+            serde_json::from_str::<RadioConfig>(&text).expect("it reads"),
+            off
+        );
     }
 }

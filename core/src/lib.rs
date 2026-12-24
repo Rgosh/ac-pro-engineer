@@ -39,6 +39,9 @@ pub mod grip;
 pub mod guide;
 pub mod i18n;
 pub mod incidents;
+/// The driver's journal: sessions that outlive the program, what the weeks of
+/// them say, and the training plan drawn from it.
+pub mod journal;
 /// Where a saved lap lives. One folder, found the same way from any
 /// working directory, because two front ends looking in `./saved_laps`
 /// are two front ends that cannot see each other's laps.
@@ -48,6 +51,8 @@ pub mod library;
 /// The racing line against the reference, in metres across the road.
 pub mod line;
 pub mod memory;
+/// A session as a MoTeC log i2 opens, beside the CSV of one lap.
+pub mod motec;
 pub mod net;
 pub mod overlay;
 pub mod plain_name;
@@ -60,11 +65,16 @@ pub mod records;
 pub mod rejoin;
 pub mod repeatability;
 pub mod ring_buffer;
+/// The gaps to the cars around, and whether they are closing.
+pub mod rivals;
 pub mod session_info;
 pub mod session_report;
 pub mod setup_manager;
+pub mod setup_words;
 pub mod shifts;
 pub mod slips;
+/// Who is alongside, and on which side.
+pub mod spotter;
 pub mod steady;
 pub mod steam;
 pub mod steam_profile;
@@ -72,6 +82,8 @@ pub mod stint;
 /// Speed runs through traffic, scored the way those servers score them.
 pub mod street;
 pub mod track;
+/// Whether this process is a test, which must not speak or be seen.
+pub mod under_test;
 pub mod updater;
 
 pub use ring_buffer::RingBuffer;

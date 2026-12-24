@@ -31,8 +31,31 @@ pub fn telemetry_is_reachable() -> bool {
 pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     lap_delta: true,
+    // Its tyres are its own, whichever class the car is in.
+    windows_unproven: true,
+    // rFactor 2's comes from its plugin's own page, and there is none here.
+    force_feedback: false,
     ..super::rfactor2::CAPABILITIES
 };
+
+/// The folder Steam installs it into.
+pub const INSTALL_DIR: &str = "Le Mans Ultimate";
+
+/// Its setups are rFactor 2's files, in a folder of its own. Read, never
+/// written; see `rfactor2::setups`.
+pub fn setups_root(_configured_docs: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    super::rfactor2::setups::root_of(INSTALL_DIR)
+}
+
+pub fn scan_setups(
+    car: &str,
+    track: &str,
+    _configured_docs: &std::path::Path,
+) -> Vec<crate::setup_manager::CarSetup> {
+    setups_root(None)
+        .map(|root| super::rfactor2::setups::scan(&root, car, track))
+        .unwrap_or_default()
+}
 
 pub struct LeMansUltimate {
     page: Page<{ layout::PAGE.1 }>,
@@ -40,8 +63,12 @@ pub struct LeMansUltimate {
 
 impl LeMansUltimate {
     pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on(layout::PAGE.0)
+    }
+
+    fn on(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            page: Page::connect(layout::PAGE.0)?,
+            page: Page::connect(name)?,
         })
     }
 }
@@ -57,5 +84,31 @@ impl Source for LeMansUltimate {
 
     fn poll(&mut self) -> Option<Reading> {
         reading::reading_of(self.page.live()?)
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::games::drafts::testing::{TempPage, on_this_machine};
+
+    #[test]
+    fn it_is_reachable_while_its_page_is_there() {
+        assert_eq!(telemetry_is_reachable(), on_this_machine("LMU_Data"));
+    }
+
+    #[test]
+    fn the_page_is_read_as_the_game_writes_it() {
+        let bytes = reading::tests::a_page();
+        let page = TempPage::new("lmu", &bytes);
+        let mut game = LeMansUltimate::on(page.name()).expect("the page maps");
+        assert_eq!((game.id(), game.capabilities()), (GAME_ID, CAPABILITIES));
+        let reading = game.poll();
+        assert!(reading.is_some());
+        assert_eq!(reading, reading::reading_of(&bytes));
+
+        page.write(layout::PLAYER_HAS_VEHICLE, &[0]);
+        assert_eq!(game.poll(), None, "back at the monitor");
     }
 }

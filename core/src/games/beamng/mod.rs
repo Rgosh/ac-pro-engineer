@@ -40,6 +40,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // One light each for "working" and "switched off", which is no level.
     aids: false,
     lap_delta: false,
+    windows_unproven: true,
+    // One car a packet, and it is the driver's.
+    other_cars: false,
+    // Not in what it publishes; the reading leaves them at zero.
+    wheel_slip: false,
+    steering: false,
+    force_feedback: false,
 };
 
 pub struct BeamNg {

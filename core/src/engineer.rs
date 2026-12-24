@@ -369,19 +369,100 @@ impl DrivingStyle {
 /// a front-left green at 102 °C — inside the raw 70–105 alert range — directly
 /// beside the engineer's own line calling the same tyre overheating, because
 /// a GT3's window closes at 100. One rule, one place.
+///
+/// **A band to draw with, and always an answer** — a class without numbers of
+/// its own gets the driver's. Whether that answer may be *said* is
+/// [`judged_tyre_window`].
 pub fn tyre_window(alerts: &crate::config::AlertsConfig, class: CarClass) -> (f32, f32) {
-    let defaults = crate::config::AlertsConfig::default();
-    let untouched = (alerts.tyre_temp_min - defaults.tyre_temp_min).abs() < 0.01
-        && (alerts.tyre_temp_max - defaults.tyre_temp_max).abs() < 0.01;
-
-    if class.is_known() && untouched {
-        class.window().tyre_c
+    if class.is_known()
+        && tyre_window_untouched(alerts)
+        && let Some(window) = class.window()
+    {
+        window.tyre_c
     } else {
         (
             alerts.tyre_temp_min.min(alerts.tyre_temp_max),
             alerts.tyre_temp_min.max(alerts.tyre_temp_max),
         )
     }
+}
+
+fn tyre_window_untouched(alerts: &crate::config::AlertsConfig) -> bool {
+    let defaults = crate::config::AlertsConfig::default();
+    (alerts.tyre_temp_min - defaults.tyre_temp_min).abs() < 0.01
+        && (alerts.tyre_temp_max - defaults.tyre_temp_max).abs() < 0.01
+}
+
+fn brake_ceiling_untouched(alerts: &crate::config::AlertsConfig) -> bool {
+    let defaults = crate::config::AlertsConfig::default();
+    (alerts.brake_temp_max - defaults.brake_temp_max).abs() < 0.01
+}
+
+fn pressure_band_untouched(alerts: &crate::config::AlertsConfig) -> bool {
+    let defaults = crate::config::AlertsConfig::default();
+    (alerts.tyre_pressure_min - defaults.tyre_pressure_min).abs() < 0.01
+        && (alerts.tyre_pressure_max - defaults.tyre_pressure_max).abs() < 0.01
+}
+
+/// Whether anybody's numbers can be held against this car in this game.
+///
+/// Not in a game the table was never checked against, and not for a class the
+/// table has no numbers for. A class nobody recognised is the third case and
+/// an older rule: it is judged by the driver's own settings.
+fn table_answers(class: CarClass, unproven: bool) -> bool {
+    !unproven && class.window().is_some()
+}
+
+/// [`tyre_window`], where it is fit to be said out loud: `None` where the only
+/// numbers there are would be another class's or another game's.
+///
+/// `unproven` is [`Capabilities::windows_unproven`]. A band the driver typed
+/// is always fit.
+pub fn judged_tyre_window(
+    alerts: &crate::config::AlertsConfig,
+    class: CarClass,
+    unproven: bool,
+) -> Option<(f32, f32)> {
+    (!tyre_window_untouched(alerts) || table_answers(class, unproven))
+        .then(|| tyre_window(alerts, class))
+}
+
+/// [`brake_ceiling`], by the rule of [`judged_tyre_window`].
+pub fn judged_brake_ceiling(
+    alerts: &crate::config::AlertsConfig,
+    class: CarClass,
+    unproven: bool,
+    wheel: usize,
+) -> Option<f32> {
+    (!brake_ceiling_untouched(alerts) || table_answers(class, unproven))
+        .then(|| brake_ceiling(alerts, class, wheel))
+}
+
+/// [`hot_pressure`], by the rule of [`judged_tyre_window`]. The car's own
+/// figure is as fit as one the driver typed.
+pub fn judged_hot_pressure(
+    config: &AppConfig,
+    class: CarClass,
+    own: Option<(f32, f32)>,
+    unproven: bool,
+    wheel: usize,
+) -> Option<f32> {
+    let defaults = AppConfig::default();
+    let (mine, its_default) = if wheel < 2 {
+        (
+            config.target_hot_pressure_front,
+            defaults.target_hot_pressure_front,
+        )
+    } else {
+        (
+            config.target_hot_pressure_rear,
+            defaults.target_hot_pressure_rear,
+        )
+    };
+    let typed = (mine - its_default).abs() >= 0.01
+        || (config.target_tyre_pressure - defaults.target_tyre_pressure).abs() >= 0.01;
+    (typed || own.is_some() || table_answers(class, unproven))
+        .then(|| hot_pressure(config, class, own, wheel))
 }
 
 /// The brake ceiling for one corner, front or rear.
@@ -392,11 +473,10 @@ pub fn tyre_window(alerts: &crate::config::AlertsConfig, class: CarClass) -> (f3
 /// rears. Same rule about the driver's own setting as [`tyre_window`], and
 /// public for the same reason.
 pub fn brake_ceiling(alerts: &crate::config::AlertsConfig, class: CarClass, wheel: usize) -> f32 {
-    let defaults = crate::config::AlertsConfig::default();
-    let untouched = (alerts.brake_temp_max - defaults.brake_temp_max).abs() < 0.01;
-
-    if class.is_known() && untouched {
-        let window = class.window();
+    if class.is_known()
+        && brake_ceiling_untouched(alerts)
+        && let Some(window) = class.window()
+    {
         if wheel < 2 {
             window.brake_front_max_c
         } else {
@@ -468,8 +548,10 @@ pub fn hot_pressure(
     if let Some((front, rear)) = own {
         return if wheel < 2 { front } else { rear };
     }
-    if class.is_known() {
-        return class.window().hot_pressure_psi;
+    if class.is_known()
+        && let Some(window) = class.window()
+    {
+        return window.hot_pressure_psi;
     }
     mine
 }
@@ -494,13 +576,11 @@ pub fn pressure_window(
     let low = alerts.tyre_pressure_min.min(alerts.tyre_pressure_max);
     let high = alerts.tyre_pressure_min.max(alerts.tyre_pressure_max);
 
-    let defaults = crate::config::AlertsConfig::default();
-    let untouched = (alerts.tyre_pressure_min - defaults.tyre_pressure_min).abs() < 0.01
-        && (alerts.tyre_pressure_max - defaults.tyre_pressure_max).abs() < 0.01;
-    if !untouched {
+    if !pressure_band_untouched(alerts) {
         return (low, high);
     }
 
+    let defaults = crate::config::AlertsConfig::default();
     let half = (defaults.tyre_pressure_max - defaults.tyre_pressure_min) / 2.0;
     let target = hot_pressure(config, class, own, wheel);
     (target - half, target + half)
@@ -708,8 +788,16 @@ impl Engineer {
     /// pins Competizione to shows 520 °C at the front against 257 °C at the
     /// rear, and one number for all four is either too low for the fronts or
     /// blind to the rears. Same rule about the driver's own setting as above.
-    fn brake_ceiling(&self, wheel: usize) -> f32 {
-        brake_ceiling(&self.config.alerts, self.car_class, wheel)
+    ///
+    /// `None` where there is no ceiling to judge by — see
+    /// [`judged_brake_ceiling`].
+    fn brake_ceiling(&self, wheel: usize) -> Option<f32> {
+        judged_brake_ceiling(
+            &self.config.alerts,
+            self.car_class,
+            self.capabilities.windows_unproven,
+            wheel,
+        )
     }
 
     /// What the engineer is currently willing to speak about.
@@ -965,8 +1053,12 @@ impl Engineer {
         let brake_smoothness = (100.0 - (brake_diff * 1000.0)).clamp(0.0, 100.0);
         let steer_smoothness = (100.0 - (steer_diff * 500.0)).clamp(0.0, 100.0);
 
-        self.driving_style.smoothness = 0.95 * self.driving_style.smoothness
-            + 0.05 * (throttle_smoothness + brake_smoothness + steer_smoothness) / 3.0;
+        // A wheel nobody publishes never moves, which is not smooth steering.
+        let smoothness = match self.capabilities.steering {
+            true => (throttle_smoothness + brake_smoothness + steer_smoothness) / 3.0,
+            false => (throttle_smoothness + brake_smoothness) / 2.0,
+        };
+        self.driving_style.smoothness = 0.95 * self.driving_style.smoothness + 0.05 * smoothness;
 
         self.driving_style.prev_gas = car.throttle;
         self.driving_style.prev_brake = car.brake;
@@ -1321,6 +1413,7 @@ impl Engineer {
         advice
     }
 
+    /// Whether the driver reads this in Russian.
     pub(crate) fn is_ru(&self) -> bool {
         self.config.language == Language::Russian
     }
@@ -1328,6 +1421,13 @@ impl Engineer {
     pub fn compare_setups_advice(&self, target: &CarSetup, reference: &CarSetup) -> Vec<String> {
         let mut advice = Vec::new();
         let ru = self.is_ru();
+
+        // In words there is no wing to subtract: it says how many differ, and
+        // the table beside it which.
+        if let (Some(mine), Some(theirs)) = (&target.words, &reference.words) {
+            let count = mine.differences(theirs).len().to_string();
+            return vec![tr_fmt("Settings that differ: {0}", ru, &[&count])];
+        }
 
         let aero_diff =
             (target.wing_1 + target.wing_2) as i32 - (reference.wing_1 + reference.wing_2) as i32;
@@ -1526,7 +1626,23 @@ impl Engineer {
         // whose driver has typed a front number of their own has nothing to do
         // with what the rear should be at. The grip allowance is the same at
         // all four: it is a property of the track, not of the axle.
+        //
+        // **No target, no advice.** A band the driver typed is one to be
+        // outside of whatever the class is; without it and without a figure
+        // for this car there is nothing to be over or under.
+        let unproven = self.capabilities.windows_unproven;
+        let nobody_said = (0..4).any(|i| {
+            judged_hot_pressure(&self.config, self.car_class, self.car_tyres, unproven, i).is_none()
+        });
+        let typed_band = !pressure_band_untouched(&self.config.alerts);
+        if nobody_said && !typed_band {
+            return;
+        }
         let target: [f32; 4] = std::array::from_fn(|i| {
+            if nobody_said {
+                let alerts = &self.config.alerts;
+                return (alerts.tyre_pressure_min + alerts.tyre_pressure_max) / 2.0;
+            }
             hot_pressure(&self.config, self.car_class, self.car_tyres, i) + grip_compensation
         });
 
@@ -2009,7 +2125,13 @@ impl Engineer {
         // The window this class of car actually works in — see
         // `Engineer::tyre_window`, which falls back to the driver's own
         // numbers the moment they set any.
-        let (min_temp, max_temp) = self.tyre_window();
+        let Some((min_temp, max_temp)) = judged_tyre_window(
+            &self.config.alerts,
+            self.car_class,
+            self.capabilities.windows_unproven,
+        ) else {
+            return;
+        };
         let ru = self.is_ru();
 
         if car.speed_kmh <= 100.0 {
@@ -2147,25 +2269,22 @@ impl Engineer {
 
     fn analyze_brakes(&mut self, car: &Car, recs: &mut Vec<Recommendation>) {
         let ru = self.is_ru();
+        let ceilings: [Option<f32>; 4] = std::array::from_fn(|i| self.brake_ceiling(i));
+        let over = |i: usize| ceilings[i].is_some_and(|ceiling| car.brake_temp_c[i] > ceiling);
         // Reported against whichever axle's ceiling was actually exceeded, so
         // the sentence names a number that applies to the corner it is about.
         let max_temp = (0..4)
-            .filter(|i| car.brake_temp_c[*i] > self.brake_ceiling(*i))
-            .map(|i| self.brake_ceiling(i))
+            .filter(|i| over(*i))
+            .filter_map(|i| ceilings[i])
             .fold(f32::MAX, f32::min);
-        let max_temp = if max_temp.is_finite() {
-            max_temp
-        } else {
-            self.brake_ceiling(0)
-        };
 
         let mut cooking: Vec<usize> = Vec::new();
-        for (i, &temp) in car.brake_temp_c.iter().enumerate().take(4) {
+        for i in 0..4 {
             // Gated the way the pressure and wear alerts already are. Without
             // it this pushed a fresh recommendation on every single frame the
             // brake was over temperature — dozens a second, burying every
             // other message in the list.
-            let too_hot = temp > self.brake_ceiling(i);
+            let too_hot = over(i);
             if self.check_hysteresis(&format!("brake_temp_{}", i), too_hot) && too_hot {
                 cooking.push(i);
             }
@@ -3549,6 +3668,72 @@ mod tests {
                 formula.iter().any(|v| v == "Tyres/Temperature"),
                 "78 C is under a Formula tyre's window: {formula:?}"
             );
+        }
+
+        /// **No numbers for this car, no verdict from another's.**
+        ///
+        /// Two ways of having none: a class the table leaves empty, and a game
+        /// the table was never held against. Everything here is far outside
+        /// every window there is, so one borrowed band and this speaks.
+        #[test]
+        fn a_car_with_no_window_is_told_nothing_about_its_tyres() {
+            let car = Car {
+                speed_kmh: 180.0,
+                tyre_pressure_psi: [15.0, 15.0, 40.0, 40.0],
+                tyre_core_temp_c: [20.0, 20.0, 160.0, 160.0],
+                brake_temp_c: [1_200.0; 4],
+                ..Default::default()
+            };
+            let about = |config: &AppConfig, class: CarClass, unproven: bool| {
+                let mut engineer = Engineer::new(config);
+                engineer.update_capabilities(Capabilities {
+                    tyre_edge_temps: false,
+                    tyre_wear: false,
+                    windows_unproven: unproven,
+                    ..Capabilities::all()
+                });
+                engineer.update_car_class(class);
+                age_the_alerts(&mut engineer);
+                drive(&mut engineer, &car, 120);
+                age_the_alerts(&mut engineer);
+                let mut said: Vec<String> = engineer
+                    .analyze_live(&car, &Session::default(), None)
+                    .into_iter()
+                    .map(|rec| rec.category)
+                    .filter(|c| ["Pressure", "Temperature", "Overheat"].contains(&c.as_str()))
+                    .collect();
+                said.sort();
+                said.dedup();
+                said
+            };
+            let all = ["Overheat", "Pressure", "Temperature"];
+            let untouched = AppConfig::default();
+
+            for class in [CarClass::Kart, CarClass::StockCar, CarClass::OffRoad] {
+                assert!(about(&untouched, class, false).is_empty(), "{class:?}");
+            }
+            for class in [CarClass::Gt3, CarClass::Prototype, CarClass::Unknown] {
+                assert!(about(&untouched, class, true).is_empty(), "{class:?}");
+                assert_eq!(
+                    about(&untouched, class, false),
+                    all,
+                    "{class:?}: the control"
+                );
+            }
+
+            // A driver who typed their own is judged by them, in any car.
+            let mut mine = AppConfig::default();
+            mine.alerts.tyre_temp_max = 101.0;
+            mine.alerts.brake_temp_max = 777.0;
+            mine.alerts.tyre_pressure_min = 22.0;
+            assert_eq!(about(&mine, CarClass::Kart, false), all);
+            assert_eq!(about(&mine, CarClass::Gt3, true), all);
+            let target = AppConfig {
+                target_hot_pressure_front: 24.0,
+                target_hot_pressure_rear: 24.0,
+                ..AppConfig::default()
+            };
+            assert_eq!(about(&target, CarClass::Gt3, true), ["Pressure"]);
         }
 
         /// A car nobody recognised keeps the driver's own numbers.

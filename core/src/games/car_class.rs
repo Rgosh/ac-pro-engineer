@@ -42,7 +42,31 @@
 //! * **Road and vintage** — the application's original 70–105 °C, which was
 //!   chosen against Assetto Corsa's street cars and is right for them.
 //!
-//! Sources are listed in `docs/plan-0.4.0-car-classes.md` beside the table, so
+//! * **Karts, stock cars and dirt** — recognised, and **no window at all**.
+//!   Nothing published was found that a number could be taken from, and the
+//!   nearest class's numbers are about another tyre. [`CarClass::window`] is
+//!   `None` there and the advice built on it keeps quiet.
+//!
+//! A window belongs to the games it was checked against as well as to its
+//! class: Le Mans Ultimate's GT3 is not on Competizione's Pirelli. That half is
+//! [`Capabilities::windows_unproven`](super::Capabilities::windows_unproven).
+//!
+//! # The names each game uses
+//!
+//! Collected from other programs' public tables on 23 December 2026 and not
+//! from the games, so **unconfirmed until a recording says them**:
+//!
+//! * **Le Mans Ultimate** — `Hyper`, `Hypercar`, `LMP2`, `LMP2_ELMS`, `LMP3`,
+//!   `GTE`, `GT3` (TinyPedal's table of classes); the class is sold as LMGT3.
+//! * **Automobilista 2** — `GT3_Gen2`, `P1Gen2`, `F-Ultimate_Gen2`, and about
+//!   a hundred more (mauserrifle/simresults and SpeedHQ/RaceIQ, both copied
+//!   from the dedicated server's own list).
+//! * **iRacing** — the short name of a class, which for a class of one car is
+//!   that car's name (SpeedHQ/RaceIQ's copy of iRacing's own data).
+//! * **Assetto Corsa EVO** — publishes no class; the names are the published
+//!   list of cars (coachdaveacademy.com/tutorials/assetto-corsa-evo-car-list).
+//!
+//! Sources of the windows are listed in `docs/plan-0.4.0-car-classes.md` beside the table, so
 //! a number can be argued with rather than merely disbelieved.
 
 /// The kind of car, as far as an engineer's numbers are concerned.
@@ -72,6 +96,13 @@ pub enum CarClass {
     Road,
     /// Anything old enough that its tyres and brakes are of another era.
     Vintage,
+    /// Karts, with gearbox and without. No window.
+    Kart,
+    /// NASCAR's kind and Brazil's: heavy saloons built for ovals or shaped
+    /// like it. No window.
+    StockCar,
+    /// Dirt ovals, rallycross, stadium trucks. No window.
+    OffRoad,
     /// Not recognised — a mod, a name nobody has seen, or nothing loaded yet.
     ///
     /// The default, and it means "keep the driver's own settings". Guessing a
@@ -101,9 +132,11 @@ pub struct ClassWindow {
 }
 
 impl CarClass {
-    /// What this class calls normal.
-    pub const fn window(self) -> ClassWindow {
-        match self {
+    /// What this class calls normal, or `None` where nobody has published
+    /// numbers this program could stand behind.
+    pub const fn window(self) -> Option<ClassWindow> {
+        Some(match self {
+            CarClass::Kart | CarClass::StockCar | CarClass::OffRoad => return None,
             // Slicks in the 80–110 band; carbon brakes that live above what a
             // GT3 would call cooked.
             CarClass::Formula => ClassWindow {
@@ -160,7 +193,7 @@ impl CarClass {
                 brake_rear_max_c: 350.0,
                 hot_pressure_psi: 26.0,
             },
-        }
+        })
     }
 
     /// How it is said on a screen.
@@ -174,6 +207,9 @@ impl CarClass {
             CarClass::TouringCar => "Touring",
             CarClass::Road => "Road",
             CarClass::Vintage => "Vintage",
+            CarClass::Kart => "Kart",
+            CarClass::StockCar => "Stock car",
+            CarClass::OffRoad => "Off-road",
             CarClass::Unknown => "Unknown",
         }
     }
@@ -201,7 +237,10 @@ impl CarClass {
     /// about a wing that is not there is a line to ignore, and silence about
     /// one that is there is a change nobody makes.
     pub const fn has_adjustable_aero(self) -> bool {
-        !matches!(self, CarClass::Road | CarClass::Vintage)
+        !matches!(
+            self,
+            CarClass::Road | CarClass::Vintage | CarClass::Kart | CarClass::StockCar
+        )
     }
 
     /// Work out the class from the car's id and, where a game supplies them,
@@ -211,7 +250,20 @@ impl CarClass {
     /// string. Assetto Corsa ships them in `ui_car.json` (`gt3`, `#GT4`,
     /// `singleseater`, `vintage`); Competizione has none, and does not need
     /// them — every one of its car ids says what it is.
+    ///
+    /// **The games' class names as whole words first** — see [`in_words`] —
+    /// because the ladder below looks for pieces of a word: `NASCAR Cup` is
+    /// not a one-make cup and AMS2's `Hypercars` are road cars.
     pub fn identify(car_id: &str, tags: &[String]) -> Self {
+        // A tag with a `#` is Assetto Corsa's, whose words mean other things.
+        let named = tags.iter().filter(|tag| !tag.trim_start().starts_with('#'));
+        if let Some(class) = named.clone().find_map(|tag| in_words(tag)) {
+            return class;
+        }
+        // iRacing's old Cup car is in a class called just that.
+        if named.clone().any(|tag| tag == "Cup") && in_words(car_id) == Some(CarClass::StockCar) {
+            return CarClass::StockCar;
+        }
         let tagged: Vec<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
         let has = |needle: &str| tagged.iter().any(|tag| tag.contains(needle));
 
@@ -228,7 +280,11 @@ impl CarClass {
         // that has tags at all. A Cup car judged against GT3 windows is judged
         // on half the downforce and softer rubber than the numbers were taken
         // from.
-        if has("cup") || Self::is_one_make(car_id) {
+        // A Cupra is not a cup car.
+        let cup = tagged
+            .iter()
+            .any(|tag| tag.replace("cupra", "").contains("cup"));
+        if cup || Self::is_one_make(car_id) {
             return CarClass::Gt4;
         }
         // `Hypercar` is how rFactor 2 and Le Mans Ultimate name the top class.
@@ -270,7 +326,16 @@ impl CarClass {
     /// exhaustively so — `lamborghini_huracan_gt3_evo2`,
     /// `mercedes_amg_gt4`, `porsche_992_gt3_cup`, `bmw_m2_cs_racing`. This is
     /// the whole classifier for that game and the fallback for the other.
+    ///
+    /// A name with a space in it is one a game shows its driver — iRacing's
+    /// `Dallara P217` — and is read by its words before this looks for pieces.
+    /// Assetto Corsa's and Competizione's ids have none and go straight on.
     pub fn from_id(car_id: &str) -> Self {
+        if car_id.contains(' ')
+            && let Some(class) = in_words(car_id)
+        {
+            return class;
+        }
         let id = car_id.to_lowercase();
 
         // Cup and one-make racers first: their ids carry the base class too,
@@ -313,6 +378,169 @@ impl CarClass {
 
         CarClass::Unknown
     }
+}
+
+/// The words of a name: lower case, split at everything that is not a letter
+/// or a digit. `F-Ultimate_Gen2` is `f`, `ultimate`, `gen2`.
+fn words_of(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The class a name states in whole words, and `None` where it states none —
+/// which includes every word Assetto Corsa's own files use for a class
+/// (`street`, `race`), so its cars are still decided where they always were.
+///
+/// Names only, never a guess from a maker: a name this does not know is left
+/// to the older rules, and to `Unknown` after them.
+fn in_words(name: &str) -> Option<CarClass> {
+    use CarClass::*;
+
+    let words = words_of(name);
+    let has = |word: &str| words.iter().any(|w| w == word);
+    let starts = |prefix: &str| words.first().is_some_and(|w| w.starts_with(prefix));
+    // The words in a row, anywhere in the name.
+    let says = |phrase: &str| {
+        let phrase: Vec<&str> = phrase.split(' ').collect();
+        words.windows(phrase.len()).any(|run| run == phrase)
+    };
+    let any = |phrases: &[&str]| phrases.iter().any(|phrase| says(phrase));
+
+    // A whole name that means one thing in one game.
+    let whole = match words.join(" ").as_str() {
+        // Le Mans Ultimate, and the prototypes of AMS2 and iRacing.
+        "hyper" | "hypercar" | "lmp1" | "lmp2" | "lmp2 elms" | "lmp3" | "lmdh" | "lmh" | "gtp"
+        | "dpi" | "p1" | "p1gen2" | "p2" | "p3" | "p4" | "group c" => Some(Prototype),
+        // AMS2's plural is the Valkyrie and the Revuelto, on the road.
+        "hypercars" | "supercars" => Some(Road),
+        "gt1" | "gt1 05" | "gt2 05" | "gtr 04" | "gte" => Some(GrandTouringPro),
+        "lmgt3" | "gt3 gen2" | "gt3n" | "gtd class" => Some(Gt3),
+        "gt4n" => Some(Gt4),
+        // One make each, and a road car's shape under all of them.
+        "tsicup" | "lancercup" | "minichallenge" | "copauno" | "copafusca" | "montana"
+        | "group a" | "touring car" | "roartouringcar" => Some(TouringCar),
+        "gtcupn" | "g40cup" | "g55supercup" | "super trofeo" => Some(Gt4),
+        "tc60s" | "tc60s2" | "tc70s" | "lotus 49" => Some(Vintage),
+        "oldstock" | "truck" | "srx" => Some(StockCar),
+        "rx" | "stt" | "kartcross" | "kart cross" | "f dirt" => Some(OffRoad),
+        "f5" | "fe g1" | "sbrs" => Some(Formula),
+        _ => None,
+    };
+    if whole.is_some() {
+        return whole;
+    }
+
+    // Dirt before the ovals: `Dirt Street Stock` is a stock car on neither.
+    if starts("dirt")
+        || ["dlm", "dsc", "dms", "rallycross", "wrc", "grc"]
+            .iter()
+            .any(|w| has(w))
+        || any(&["cross car", "pro 2", "pro 4", "usac sprint", "sprint car"])
+    {
+        return Some(OffRoad);
+    }
+    // iRacing's `NASCAR Cup` is not a one-make cup, and AMS2's American stock
+    // cars are `Stock_USA_Gen3`.
+    if has("nascar")
+        || has("arca")
+        || starts("stockcar")
+        || any(&[
+            "stock usa",
+            "stock car",
+            "stock cars",
+            "street stock",
+            "street stocks",
+            "mini stock",
+            "late model",
+            "whelen modified",
+            "sk modified",
+        ])
+    {
+        return Some(StockCar);
+    }
+    if starts("kart") || has("superkart") {
+        return Some(Kart);
+    }
+    // AMS2's formulas are an `F-` and a kind: the ones of the sixties are on
+    // the tyres of the sixties.
+    if words.first().is_some_and(|w| w == "f")
+        && let Some(kind) = words.get(1)
+    {
+        match kind.as_str() {
+            "vintage" => return Some(Vintage),
+            "ultimate" | "classic" | "retro" | "hitech" | "reiza" | "usa" | "v8" | "v10"
+            | "v12" | "inter" | "junior" | "trainer" | "vee" | "3" => return Some(Formula),
+            _ => {}
+        }
+    }
+    // `Cup` before the class it is built from, as the older ladder has it —
+    // which knows an id's `gt3_cup` and not a name's `GT3 Cup`.
+    if any(&["gt3 cup", "carrera cup", "911 cup"]) {
+        return Some(Gt4);
+    }
+    if has("tcr")
+        || has("v8supercars")
+        || has("superv8")
+        || any(&["supercars gen", "supercars 2019", "v8 supercar"])
+    {
+        return Some(TouringCar);
+    }
+    // The road cars a racing class is named after. The Clubsport is the one
+    // of them that races.
+    if any(&["gt3 rs", "gt3 touring", "gt4 rs", "gt2 rs"]) && !has("clubsport") {
+        return Some(Road);
+    }
+    // A 996 GT3 RSR raced in GT2.
+    if any(&["gt3 rsr", "911 rsr"]) {
+        return Some(GrandTouringPro);
+    }
+    // iRacing's cars that name no class, and would otherwise be read by their
+    // maker: Dallara builds both kinds.
+    if has("gtp")
+        || has("lmp1")
+        || any(&[
+            "daytona prototype",
+            "dallara p217",
+            "ligier js p320",
+            "arx 01c",
+            "arx 06",
+            "bmw m hybrid",
+            "ferrari 499p",
+            "porsche 919",
+            "audi r18",
+        ])
+    {
+        return Some(Prototype);
+    }
+    if any(&[
+        "ferrari sf 25",
+        "mclaren mp4 30",
+        "williams fw31",
+        "williams toyota fw31",
+        "lotus 79",
+        "indy pro 2000",
+        "pro mazda",
+        "usf 2000",
+        "fia f4",
+        "ray ff1600",
+        "w12 e",
+        "w13 e",
+        "mercedes amg w13",
+        "sf lights",
+        "super sf23",
+        "super sf23h",
+        "super sf23t",
+        "renault 2 0",
+        "renault 3 5",
+        "pro 2000",
+    ]) || ["fvee", "dw12"].iter().any(|w| has(w))
+    {
+        return Some(Formula);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -433,7 +661,7 @@ mod tests {
             CarClass::Vintage,
             CarClass::Unknown,
         ] {
-            let window = class.window();
+            let window = class.window().expect("this class has numbers");
             assert!(
                 window.tyre_c.0 < window.tyre_c.1,
                 "{}: {:?}",
@@ -462,7 +690,7 @@ mod tests {
     /// window that cries wolf for a whole stint.
     #[test]
     fn the_recorded_gt3_session_sits_inside_the_gt3_window() {
-        let window = CarClass::Gt3.window();
+        let window = CarClass::Gt3.window().expect("GT3 has numbers");
         for core in [85.3, 87.1, 87.9, 92.5, 98.0] {
             assert!(
                 core > window.tyre_c.0 && core < window.tyre_c.1,
@@ -488,6 +716,8 @@ mod tests {
             CarClass::Gt3,
             CarClass::Gt4,
             CarClass::TouringCar,
+            // Rallycross has none and a dirt sprint car is mostly wing.
+            CarClass::OffRoad,
             // A mod nobody recognised is far more often a race car than a
             // road one, and silence about a wing that is there costs more
             // than a line to ignore about one that is not.
@@ -499,13 +729,225 @@ mod tests {
                 class.label()
             );
         }
-        for class in [CarClass::Road, CarClass::Vintage] {
+        for class in [
+            CarClass::Road,
+            CarClass::Vintage,
+            CarClass::Kart,
+            CarClass::StockCar,
+        ] {
             assert!(
                 !class.has_adjustable_aero(),
                 "{} has no wing, and advice about one is what the review \
                  reported",
                 class.label()
             );
+        }
+    }
+
+    fn classed(class: &str, car: &str) -> CarClass {
+        CarClass::identify(car, &[class.to_string()])
+    }
+
+    /// Every car that was in a test or a table before the four new games'
+    /// names came, with the class it had then.
+    #[test]
+    fn no_car_that_had_a_class_has_another() {
+        use CarClass::*;
+        for (id, tag, expected) in [
+            ("abarth500", "street", Unknown),
+            ("abarth500_s1", "street", Unknown),
+            ("alpine_a110_gt4", "", Gt4),
+            ("bmw_m2_cs_racing", "", TouringCar),
+            ("bmw_m3_gt2", "race", GrandTouringPro),
+            ("bmw_z4_gt3", "race", Gt3),
+            ("ferrari_296_gt2", "", GrandTouringPro),
+            ("ferrari_296_gt3", "", Gt3),
+            ("ferrari_458", "street", Unknown),
+            ("ferrari_458_gt2", "race", GrandTouringPro),
+            ("ferrari_488_gt3_evo", "", Gt3),
+            ("ferrari_488_challenge_evo", "", Unknown),
+            ("ferrari_laferrari", "street", Unknown),
+            ("ks_audi_r18_etron_quattro", "race", Unknown),
+            ("ks_ferrari_488_gt3", "race", Gt3),
+            ("ks_ferrari_sf15t", "race", Formula),
+            ("ks_ferrari_sf70h", "race", Formula),
+            ("ks_mazda_787b", "race", Unknown),
+            ("ks_mazda_mx5_cup", "race", Gt4),
+            ("ks_mclaren_p1", "street", Prototype),
+            ("ks_porsche_911_gt3_cup_2017", "race", Gt4),
+            ("ks_porsche_911_gt3_r", "race", Gt3),
+            ("ks_porsche_911_gt3_rs", "street", Gt3),
+            ("lamborghini_huracan_gt3_evo", "", Gt3),
+            ("lamborghini_huracan_st_evo2", "", TouringCar),
+            ("lotus_2_eleven_gt4", "race", Gt4),
+            ("lotus_98t", "race", Formula),
+            ("lotus_evora_gte", "race", GrandTouringPro),
+            ("lotus_evora_gte_carbon", "street", GrandTouringPro),
+            ("lotus_exige_v6_cup", "street", Gt4),
+            ("lotus_exos_125", "race", Formula),
+            ("lotus_exos_125_s1", "race", Formula),
+            ("mclaren_mp412c_gt3", "race", Gt3),
+            ("mercedes_amg_gt3_evo", "", Gt3),
+            ("mercedes_amg_gt4", "", Gt4),
+            ("mercedes_sls_gt3", "race", Gt3),
+            ("porsche_991ii_gt3_cup", "", Gt4),
+            ("porsche_991ii_gt3_r", "", Gt3),
+            ("porsche_992_gt3_cup", "", Gt4),
+            ("rss_formula_hybrid_2021", "race", Formula),
+            ("tatuusfa1", "race", Formula),
+            ("vrc_lmp", "race", Prototype),
+            // rFactor 2's, by the class its cars publish.
+            ("Callaway C7", "GT3", Gt3),
+            ("Toyota GR010", "Hypercar", Prototype),
+            ("Corvette C6 #4", "Corvette C6 Pace Car", Unknown),
+            ("Corvette C6 #4", "", Unknown),
+        ] {
+            assert_eq!(classed(tag, id), expected, "{id} in {tag:?}");
+        }
+        // Assetto Corsa's own tags, which mean what they meant.
+        assert_eq!(classed("#Supercars", "ferrari_458"), Unknown);
+        assert_eq!(classed("#Hypercars", "ferrari_laferrari"), Prototype);
+        assert_eq!(classed("#Vintage GT", "ks_mazda_787b"), Vintage);
+    }
+
+    /// The class each new game names, whatever the car is called.
+    #[test]
+    fn the_new_games_classes_are_known() {
+        use CarClass::*;
+        for (class, expected) in [
+            // Le Mans Ultimate.
+            ("Hyper", Prototype),
+            ("Hypercar", Prototype),
+            ("LMP2", Prototype),
+            ("LMP2_ELMS", Prototype),
+            ("LMP3", Prototype),
+            ("LMGT3", Gt3),
+            ("GT3", Gt3),
+            ("GTE", GrandTouringPro),
+            // Automobilista 2.
+            ("GT3_Gen2", Gt3),
+            ("GT4", Gt4),
+            ("GTE_LD", GrandTouringPro),
+            ("GT1_05", GrandTouringPro),
+            ("GT2_05", GrandTouringPro),
+            ("P1Gen2", Prototype),
+            ("P4", Prototype),
+            ("LMDh", Prototype),
+            ("LMP1_05", Prototype),
+            ("DPI", Prototype),
+            ("Group C", Prototype),
+            ("F-Ultimate_Gen2", Formula),
+            ("F-USA_Gen1", Formula),
+            ("F-3", Formula),
+            ("F-Vintage_Gen1", Vintage),
+            ("F-Dirt", OffRoad),
+            ("RX", OffRoad),
+            ("Kartcross", OffRoad),
+            ("KartGX390", Kart),
+            ("SuperKart", Kart),
+            ("StockCarV8_2024", StockCar),
+            ("Stock_USA_Gen3", StockCar),
+            ("SuperV8", TouringCar),
+            ("TSICup", TouringCar),
+            ("Carrera Cup", Gt4),
+            ("Hypercars", Road),
+            ("Supercars", Road),
+            // Named, and not a class this program has: a Puma and a P4 of
+            // the Ligier cup are nobody's GT3.
+            ("GT5", Unknown),
+            ("LES_2025", Unknown),
+            ("Street", Unknown),
+            // iRacing.
+            ("GT3 Class", Gt3),
+            ("GT3 2025", Gt3),
+            ("NECGT323", Gt3),
+            ("NECGT424", Gt4),
+            ("GTE Class 2", GrandTouringPro),
+            ("GTP", Prototype),
+            ("NASCAR Cup", StockCar),
+            ("NASCAR Trucks", StockCar),
+            ("Street Stocks", StockCar),
+            ("Dirt StreetStock", OffRoad),
+            ("Supercars Gen 3", TouringCar),
+            ("NEC PCup 2026", Gt4),
+            ("Super SF23", Formula),
+        ] {
+            assert_eq!(classed(class, "Some Car"), expected, "{class}");
+        }
+    }
+
+    /// Where the class says nothing, the name a driver is shown does.
+    #[test]
+    fn a_name_is_read_second() {
+        use CarClass::*;
+        for (car, expected) in [
+            ("Dallara P217", Prototype),
+            ("Dallara F3", Formula),
+            ("Cadillac V-Series.R GTP", Prototype),
+            ("Ferrari 499P", Prototype),
+            ("Porsche 911 GT3 R (992)", Gt3),
+            ("Porsche 911 GT3 Cup (992)", Gt4),
+            ("Porsche 718 Cayman GT4 Clubsport", Gt4),
+            ("Audi R8 LMS GT2", GrandTouringPro),
+            ("Porsche 911 GT2 RS Clubsport Evo (991II)", GrandTouringPro),
+            ("NASCAR Cup Series Next Gen Ford Mustang", StockCar),
+            ("Dirt Sprint Car - 410", OffRoad),
+            ("Audi RS3 LMS Gen2 TCR", TouringCar),
+            ("Ferrari SF-25", Formula),
+        ] {
+            assert_eq!(classed("", car), expected, "{car}");
+        }
+        assert_eq!(
+            classed("GT3 Class", "Dallara P217"),
+            Gt3,
+            "the class is asked first"
+        );
+        assert_eq!(
+            classed("Cup", "NASCAR Cup Chevrolet Impala COT"),
+            StockCar,
+            "a series called Cup is not a one-make cup"
+        );
+    }
+
+    /// Letters that look like a class inside something else.
+    #[test]
+    fn a_piece_of_a_word_is_not_a_class() {
+        use CarClass::*;
+        // On the road, named after the class they were built to enter.
+        for car in [
+            "Porsche 911 GT3 RS (992)",
+            "Porsche 911 GT3 Touring",
+            "Porsche 718 Cayman GT4 RS",
+            "Porsche 911 GT2 RS",
+        ] {
+            assert_eq!(classed("", car), Road, "{car}");
+        }
+        // Raced in GT2 under a GT3's name.
+        assert_eq!(classed("", "Porsche 996 GT3 RSR"), GrandTouringPro);
+        // A year is not a class, whichever digits it ends in.
+        assert_eq!(classed("GT3 2024", "GT4 lookalike"), Gt3);
+        assert_eq!(classed("LMP2 2023", ""), Prototype);
+        assert_eq!(classed("Season 2 2023", "Some Car"), Unknown);
+        // The digit decides nothing on its own, and one is not the other.
+        assert_eq!(in_words("LMP2"), Some(Prototype));
+        assert_eq!(in_words("LMP3"), Some(Prototype));
+        assert_eq!(in_words("LMP22"), None);
+        assert_eq!(in_words("XLMP2X"), None);
+        // `Pro 2` is a truck and `Pro 2000` is not.
+        assert_eq!(classed("", "Lucas Oil Off Road Pro 2 Truck"), OffRoad);
+        assert_eq!(classed("", "Indy Pro 2000 PM-18"), Formula);
+        // A Cupra is not a cup car.
+        assert_eq!(classed("Cupra TCR", "Leon"), TouringCar);
+        assert_eq!(classed("Cupra", "Leon"), Unknown);
+        for nothing in ["", " ", "---", "\u{0}", "#"] {
+            assert_eq!(classed(nothing, nothing), Unknown, "{nothing:?}");
+        }
+    }
+
+    #[test]
+    fn a_class_without_published_numbers_has_none() {
+        for class in [CarClass::Kart, CarClass::StockCar, CarClass::OffRoad] {
+            assert!(class.is_known() && class.window().is_none(), "{class:?}");
         }
     }
 }

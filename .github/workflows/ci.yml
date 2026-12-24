@@ -106,6 +106,13 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # A dependency added without its text is a release that breaks the terms
+      # it was given on. `tools/licences.py ac_tui THIRD-PARTY-LICENSES.txt
+      # --extra assets/licences` writes the file again.
+      - name: Licence texts are up to date
+        if: matrix.name == 'linux'
+        run: python3 tools/licences.py ac_tui THIRD-PARTY-LICENSES.txt --extra assets/licences --check
+
   # The release profile enables LTO and is only otherwise exercised when a tag
   # is pushed. Prove it links before release day. Kept off pull requests so
   # review turnaround stays fast.

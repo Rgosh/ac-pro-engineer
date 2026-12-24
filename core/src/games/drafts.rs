@@ -13,7 +13,7 @@
 //! **A draft leaves this file for a `Support::Playable` entry** once
 //! `tests_suite` holds its recording.
 
-use super::registry::{Backend, Connect};
+use super::registry::{Backend, Connect, SetupStore};
 use super::{
     Source, assetto_corsa_evo, automobilista2, beamng, dirt_rally, forza_horizon, iracing,
     le_mans_ultimate,
@@ -68,13 +68,24 @@ static DRAFTS: [(super::GameId, Backend); 8] = [
     ),
     (
         le_mans_ultimate::GAME_ID,
-        draft(
-            le_mans_ultimate::CAPABILITIES,
-            le_mans_ultimate::PROCESS_NAMES,
-            le_mans_ultimate::APP_ID,
-            le_mans_ultimate::telemetry_is_reachable,
-            || Ok(Box::new(le_mans_ultimate::LeMansUltimate::connect()?) as Box<dyn Source + Send>),
-        ),
+        Backend {
+            // rFactor 2's files, listed and never written.
+            setups: Some(SetupStore {
+                scan: le_mans_ultimate::scan_setups,
+                root: le_mans_ultimate::setups_root,
+                write: None,
+            }),
+            ..draft(
+                le_mans_ultimate::CAPABILITIES,
+                le_mans_ultimate::PROCESS_NAMES,
+                le_mans_ultimate::APP_ID,
+                le_mans_ultimate::telemetry_is_reachable,
+                || {
+                    Ok(Box::new(le_mans_ultimate::LeMansUltimate::connect()?)
+                        as Box<dyn Source + Send>)
+                },
+            )
+        },
     ),
     (
         iracing::GAME_ID,
@@ -203,6 +214,58 @@ pub mod testing {
         }
         unreachable!("no such reading arrived");
     }
+
+    /// A mapping under a name of this test's own, gone when the test is.
+    ///
+    /// **Never under a game's**: `/dev/shm` is shared with whatever else is
+    /// running, and a page there is a game to every reader that looks.
+    #[cfg(not(target_os = "windows"))]
+    pub struct TempPage {
+        name: String,
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    impl TempPage {
+        pub fn new(label: &str, bytes: &[u8]) -> Self {
+            let page = Self {
+                name: format!("acpe-test-{}-{label}", std::process::id()),
+            };
+            std::fs::write(page.path(), bytes).expect("a page of this test's own");
+            page
+        }
+
+        pub fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            std::path::Path::new(crate::games::page::SHM_MEM_DIR).join(&self.name)
+        }
+
+        /// In place, as a game writes: whoever has it mapped sees it.
+        pub fn write(&self, at: usize, bytes: &[u8]) {
+            use std::os::unix::fs::FileExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(self.path())
+                .and_then(|file| file.write_all_at(bytes, at as u64))
+                .expect("written in place");
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    impl Drop for TempPage {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.path());
+        }
+    }
+
+    /// Whether anything is mapped under a game's own name, asked without the
+    /// reader.
+    #[cfg(not(target_os = "windows"))]
+    pub fn on_this_machine(name: &str) -> bool {
+        std::path::Path::new("/dev/shm").join(name).exists()
+    }
 }
 
 #[cfg(test)]
@@ -226,6 +289,83 @@ mod tests {
                 "{id} publishes pages or packets, and not both"
             );
             assert!(!backend.capabilities.in_game_panel, "{id} has no CSP");
+        }
+    }
+
+    #[test]
+    fn a_draft_is_found_by_its_own_name() {
+        for (id, app_id) in [
+            ("assetto_corsa_evo", 3_058_630),
+            ("le_mans_ultimate", 2_399_420),
+            ("iracing", 266_410),
+            ("automobilista_2", 1_066_890),
+            ("beamng_drive", 284_160),
+            ("forza_horizon_5", 1_551_360),
+            ("forza_horizon_4", 1_293_830),
+            ("dirt_rally", 310_560),
+        ] {
+            assert_eq!(of(id).map(|draft| draft.app_id), Some(app_id), "{id}");
+        }
+        assert!(of("assetto_corsa").is_none(), "playable, and no draft");
+    }
+
+    /// By the names and sizes the games open: a section of another size is one
+    /// they do not.
+    #[test]
+    fn a_bridge_is_told_the_pages_the_game_opens() {
+        assert_eq!(
+            pages_of(3_058_630),
+            [
+                ("acevo_pmf_physics", 800),
+                ("acevo_pmf_graphics", 4900),
+                ("acevo_pmf_static", 208)
+            ]
+        );
+        assert_eq!(pages_of(2_399_420), [("LMU_Data", 324_820)]);
+        assert_eq!(pages_of(266_410), [("IRSDKMemMapFileName", 1_191_936)]);
+        assert_eq!(pages_of(1_066_890), [("$pcars2$", 20_700)]);
+        assert_eq!(pages_of(244_210), [], "not a draft's to say");
+    }
+
+    /// Nothing has to be started for these and none can be asked, so none may
+    /// be reported as unreachable.
+    #[test]
+    fn a_game_that_sends_is_always_reachable() {
+        let senders: Vec<_> = DRAFTS
+            .iter()
+            .filter(|(_, draft)| by_network(draft.app_id))
+            .collect();
+        assert_eq!(senders.len(), 4);
+        for (id, draft) in senders {
+            assert!((draft.telemetry_is_reachable)(), "{id}");
+        }
+    }
+
+    /// The answer is kept for the whole run, so each value is asked of a run
+    /// of its own: this test, started again.
+    #[test]
+    fn only_a_one_switches_the_drafts_on() {
+        const EXPECTED: &str = "ACPE_TEST_DRAFTS_EXPECTED";
+        if let Ok(expected) = std::env::var(EXPECTED) {
+            assert_eq!(enabled().to_string(), expected);
+            return;
+        }
+        for (value, expected) in [(Some("1"), "true"), (Some("0"), "false"), (None, "false")] {
+            let mut run =
+                std::process::Command::new(std::env::current_exe().expect("this test binary"));
+            run.args([
+                "--exact",
+                "games::drafts::tests::only_a_one_switches_the_drafts_on",
+            ])
+            .env(EXPECTED, expected)
+            .env_remove(SWITCH);
+            if let Some(value) = value {
+                run.env(SWITCH, value);
+            }
+            let output = run.output().expect("it runs");
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{SWITCH}={value:?}: {said}");
+            assert!(said.contains("1 passed"), "the test was found: {said}");
         }
     }
 }

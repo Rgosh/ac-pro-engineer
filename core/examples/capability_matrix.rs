@@ -33,10 +33,15 @@ const ROWS: &[Row] = &[
     ("track grip", |c| c.track_grip),
     ("track limits", |c| c.lap_validity),
     ("sector times", |c| c.sectors),
-    ("setups on disk", |c| c.setups),
+    ("setups, read and written", |c| c.setups),
     ("damage", |c| c.damage),
     ("TC, ABS and engine map", |c| c.aids),
     ("live delta", |c| c.lap_delta),
+    ("tyre and brake windows", |c| !c.windows_unproven),
+    ("the other cars", |c| c.other_cars),
+    ("wheel slip", |c| c.wheel_slip),
+    ("steering", |c| c.steering),
+    ("force feedback", |c| c.force_feedback),
     ("in-game panel", |c| c.in_game_panel),
 ];
 

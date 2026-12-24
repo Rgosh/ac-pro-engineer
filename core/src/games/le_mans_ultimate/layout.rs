@@ -14,6 +14,9 @@ pub const SCORING_INFO: usize = 1_632;
 pub const SCORING_VEHICLES: usize = SCORING_INFO + 560;
 
 pub const TELEMETRY: usize = 128_464;
+/// How many of [`TELEMETRY_VEHICLES`] are in use, a byte: the header's
+/// `activeVehicles`, ahead of the player's index.
+pub const ACTIVE_VEHICLES: usize = TELEMETRY;
 /// The player's place in [`TELEMETRY_VEHICLES`], a byte.
 pub const PLAYER_INDEX: usize = TELEMETRY + 1;
 pub const PLAYER_HAS_VEHICLE: usize = TELEMETRY + 2;

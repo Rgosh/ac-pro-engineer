@@ -120,6 +120,7 @@ fn create_populated_app_state() -> AppState {
         // it. A harness that left this at the default would photograph an
         // engineer with nothing to say about tyres.
         capabilities: Capabilities::all(),
+        around: None,
         fixed: Fixed {
             max_rpm: 12500,
             max_fuel_litres: 110.0,
@@ -194,6 +195,9 @@ fn create_populated_app_state() -> AppState {
     let mock_lap = LapData {
         lap_number: 4,
         lap_time_ms: 81452,
+        windows_unproven: false,
+        no_wheel_slip: false,
+        no_steering: false,
         sectors: [24120, 28350, 28982],
         valid: true,
         car_model: "Ferrari SF70H".to_string(),

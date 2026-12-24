@@ -134,6 +134,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     // The performance meter's delta, on the physics page.
     lap_delta: true,
+    windows_unproven: false,
+    // The graphics page has one set of coordinates, and they are the
+    // driver's. `position` counts the others and says nothing else of them.
+    other_cars: false,
+    wheel_slip: true,
+    steering: true,
+    force_feedback: true,
 };
 
 /// A connection to a running Assetto Corsa.

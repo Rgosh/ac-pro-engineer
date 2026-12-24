@@ -45,6 +45,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     damage: false,
     aids: true,
     lap_delta: true,
+    windows_unproven: true,
+    // Where they are, as Competizione does, and nothing more.
+    other_cars: true,
+    // Not in what it publishes; the reading leaves them at zero.
+    wheel_slip: true,
+    steering: true,
+    force_feedback: false,
 };
 
 pub struct AssettoCorsaEvo {
@@ -55,10 +62,14 @@ pub struct AssettoCorsaEvo {
 
 impl AssettoCorsaEvo {
     pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on([layout::PHYSICS.0, layout::GRAPHICS.0, layout::STATIC.0])
+    }
+
+    fn on([physics, graphics, fixed]: [&str; 3]) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            physics: Page::connect(layout::PHYSICS.0)?,
-            graphics: Page::connect(layout::GRAPHICS.0)?,
-            fixed: Page::connect(layout::STATIC.0)?,
+            physics: Page::connect(physics)?,
+            graphics: Page::connect(graphics)?,
+            fixed: Page::connect(fixed)?,
         })
     }
 }
@@ -78,5 +89,43 @@ impl Source for AssettoCorsaEvo {
         let physics = settled(self.physics.live()?, packet);
         let graphics = settled(self.graphics.live()?, packet);
         reading::reading_of(&physics, &graphics, self.fixed.live()?)
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::games::drafts::testing::{TempPage, on_this_machine};
+
+    #[test]
+    fn it_is_reachable_while_its_page_is_there() {
+        assert_eq!(
+            telemetry_is_reachable(),
+            on_this_machine("acevo_pmf_physics")
+        );
+    }
+
+    #[test]
+    fn the_three_pages_are_one_reading() {
+        let (p, g, s) = reading::tests::pages();
+        let physics = TempPage::new("evo-physics", &p);
+        let graphics = TempPage::new("evo-graphics", &g);
+        let fixed = TempPage::new("evo-static", &s);
+        let names = [physics.name(), graphics.name(), fixed.name()];
+
+        let mut game = AssettoCorsaEvo::on(names).expect("the pages map");
+        assert_eq!((game.id(), game.capabilities()), (GAME_ID, CAPABILITIES));
+        assert_eq!(game.poll(), reading::reading_of(&p, &g, &s));
+        // The next packet, and not the one it connected on.
+        physics.write(0, &10i32.to_le_bytes());
+        physics.write(layout::physics::SPEED_KMH, &99f32.to_le_bytes());
+        assert_eq!(game.poll().expect("a packet").car.speed_kmh, 99.0);
+        // The bridge's pages before the game has written any.
+        physics.write(0, &[0; 4]);
+        graphics.write(0, &[0; 4]);
+        assert_eq!(game.poll(), None);
+
+        assert!(AssettoCorsaEvo::on(["acpe-test-none"; 3]).is_err());
     }
 }

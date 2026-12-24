@@ -28,18 +28,26 @@ pub type ScanCars = fn(Option<&Path>) -> Vec<CarSpecs>;
 /// documents path.
 pub type ScanSetups = fn(&str, &str, &Path) -> Vec<CarSetup>;
 
-/// Reading and writing one game's setup files.
+/// Reading one game's setup files, and writing them where that is possible.
 ///
-/// All four together or none: a build that can find a game's setups but not
-/// write one back can offer a download button that does nothing, which is
-/// worse than not offering it. `None` on a [`Backend`] is the honest state for
-/// a game whose setups this program cannot read — iRacing keeps them in a
-/// format of its own — and it is the same answer
-/// [`Capabilities::setups`](super::Capabilities::setups) gives the screens.
+/// `None` on a [`Backend`] is the honest state for a game whose setups this
+/// program cannot read — iRacing keeps them in a format of its own.
+///
+/// **Reading is not writing.** A build that can find a game's setups but not
+/// write one back must not offer a download button that does nothing, so
+/// [`write`](Self::write) is a half of its own, and
+/// [`Capabilities::setups`](super::Capabilities::setups) — what an install
+/// button goes by — is set only where both are there.
 pub struct SetupStore {
     pub scan: ScanSetups,
     /// The folder the game keeps setups in, honouring a configured override.
     pub root: fn(Option<&Path>) -> Option<std::path::PathBuf>,
+    /// `None` where the files are only read: rFactor 2's.
+    pub write: Option<SetupWriter>,
+}
+
+/// Putting a setup into a game's folder.
+pub struct SetupWriter {
     /// What a downloaded setup is called on disk. Both halves arrive
     /// sanitised: this decides the shape, not the safety.
     pub file_name: fn(&str, &str) -> String,
@@ -149,8 +157,10 @@ pub static GAMES: &[Game] = &[
             setups: Some(SetupStore {
                 scan: super::assetto_corsa::setups::scan_folders,
                 root: super::assetto_corsa::setups::setups_root,
-                file_name: super::assetto_corsa::setups::file_name,
-                serialise: super::assetto_corsa::setups::generate_ini_content,
+                write: Some(SetupWriter {
+                    file_name: super::assetto_corsa::setups::file_name,
+                    serialise: super::assetto_corsa::setups::generate_ini_content,
+                }),
             }),
         }),
     },
@@ -194,7 +204,11 @@ pub static GAMES: &[Game] = &[
             },
             // Cars are packed in `.mas` archives; nothing reads them yet.
             scan_cars: |_| Vec::new(),
-            setups: None,
+            setups: Some(SetupStore {
+                scan: super::rfactor2::setups::scan_folders,
+                root: super::rfactor2::setups::setups_root,
+                write: None,
+            }),
         }),
     },
     Game {
@@ -486,13 +500,39 @@ mod tests {
                     // finds nothing, or hides them while they are right there.
                     assert_eq!(
                         backend.capabilities.setups,
-                        backend.setups.is_some(),
+                        backend
+                            .setups
+                            .as_ref()
+                            .is_some_and(|store| store.write.is_some()),
                         "{}: the setups capability and the setup store disagree",
                         game.name
                     );
                 }
             }
         }
+    }
+
+    /// rFactor 2's setups and Le Mans Ultimate's are listed and never written,
+    /// and only Assetto Corsa's can be both.
+    #[test]
+    fn only_a_game_that_can_write_a_setup_says_so() {
+        let halves = |backend: &Backend| {
+            (
+                backend.setups.is_some(),
+                backend
+                    .setups
+                    .as_ref()
+                    .is_some_and(|store| store.write.is_some()),
+                backend.capabilities.setups,
+            )
+        };
+        let of = |id| by_id(id).and_then(Game::backend).map(halves);
+        assert_eq!(of("assetto_corsa"), Some((true, true, true)));
+        assert_eq!(of("rfactor2"), Some((true, false, false)));
+        assert_eq!(
+            super::super::drafts::of("le_mans_ultimate").map(halves),
+            Some((true, false, false))
+        );
     }
 
     /// Assetto Corsa is playable, and its facts come from its own folder

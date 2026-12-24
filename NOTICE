@@ -33,15 +33,14 @@ of the licence itself.
 
 THIRD-PARTY COMPONENTS
 
-  shm-bridge/
-      A fork of shm-bridge by Damir Jelić <poljar@termina.org.uk>,
-      <https://github.com/poljar/shm-bridge>, under the MIT licence, with
-      later work by Maksym Vasylchuk and Rgosh. It remains MIT-licensed;
-      its licence sits in that folder and must travel with it.
+  The engineer's voices
+      Made with the Kokoro-82M model by hexgrad, Apache License 2.0; the
+      text is in assets/licences/voices.txt.
 
   Rust dependencies
-      Each carries its own licence, listed in Cargo.toml and reproduced in
-      full by `cargo license` or `cargo about`.
+      Each carries its own licence. All of them are reproduced in full in
+      THIRD-PARTY-LICENSES.txt, which `ac_tui --licences` prints and
+      tools/licences.py writes.
 
   Assetto Corsa, Custom Shaders Patch and Content Manager
       Not included, not modified and not affiliated with this project.

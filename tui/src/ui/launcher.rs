@@ -1054,7 +1054,7 @@ fn game_panel(app: &AppState) -> Vec<Line<'static>> {
         lines.push(measured(backend.capabilities.track_grip, "Track grip"));
         lines.push(measured(backend.capabilities.lap_validity, "Track limits"));
         lines.push(measured(backend.capabilities.sectors, "Sector times"));
-        lines.push(measured(backend.capabilities.setups, "Setups on disk"));
+        lines.push(measured(backend.setups.is_some(), "Setups on disk"));
         lines.push(Line::from(""));
     }
 

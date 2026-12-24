@@ -20,6 +20,7 @@
 //! camber and the track length. None of them is zero; all of them are unknown.
 
 use super::structs::{AccGraphics, AccPhysics, AccStatic};
+use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status};
 
 /// ACC's `AC_STATUS`, which is Assetto Corsa's unchanged.
@@ -197,6 +198,40 @@ impl From<&AccStatic> for Fixed {
     }
 }
 
+/// The other cars: an id and a place in space, which is all these pages say.
+///
+/// **Which side is left comes off the driver's own four tyres.** The contact
+/// patches are published in world metres, so the front left minus the front
+/// right *is* left. Nothing about the axes has to be assumed, and assuming
+/// would go wrong: rFactor 2's world is this one in a mirror.
+fn around_of(p: &AccPhysics, g: &AccGraphics) -> Around {
+    let slots = usize::try_from(g.active_cars).unwrap_or_default();
+    let cars = g
+        .car_id
+        .as_slice()
+        .iter()
+        .zip(g.car_coordinates.as_slice())
+        .take(slots)
+        // Exactly the origin is a slot nobody has filled.
+        .filter(|(id, at)| **id != g.player_car_id && **at != [0.0; 3])
+        .filter(|(_, at)| at.iter().all(|metres| metres.is_finite()))
+        .map(|(id, at)| OtherCar {
+            id: *id,
+            position_m: Some(*at),
+            ..OtherCar::default()
+        })
+        .collect();
+    let [fl, fr, rl, rr] = p.tyre_contact_point;
+    let across = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+        std::array::from_fn(|axis| a[axis] + b[axis] - c[axis] - d[axis])
+    };
+    Around {
+        cars,
+        facing: Facing::new(across(fl, fr, rl, rr), across(fl, rl, fr, rr)),
+        beside: None,
+    }
+}
+
 /// The three pages as one reading.
 ///
 /// The capabilities are left at their default — nothing measured — and filled
@@ -208,6 +243,7 @@ pub fn reading_of(physics: &AccPhysics, graphics: &AccGraphics, stat: &AccStatic
         session: graphics.into(),
         fixed: stat.into(),
         capabilities: Default::default(),
+        around: Some(around_of(physics, graphics)),
     }
 }
 

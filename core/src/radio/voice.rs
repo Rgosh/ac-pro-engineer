@@ -245,7 +245,7 @@ impl Player {
     /// `target/<profile>/deps/`, which is what is checked: no environment
     /// variable to forget, and no effect on a build run any other way.
     pub fn start(sound: Sound) -> Result<Player> {
-        if running_as_a_test() {
+        if crate::under_test::running() {
             anyhow::bail!("the radio is silent under the test harness");
         }
         let (orders, inbox) = channel();
@@ -265,14 +265,6 @@ impl Player {
     pub fn set(&self, sound: Sound) {
         let _ = self.orders.send(Order::Sound(sound));
     }
-}
-
-/// Whether this process is a test binary: Cargo builds those into `deps`.
-fn running_as_a_test() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent()?.file_name().map(|dir| dir == "deps"))
-        .unwrap_or(false)
 }
 
 /// **One voice on the machine.** The terminal and RG Pro Engineer each hold a
@@ -413,7 +405,7 @@ mod tests {
     /// start — which is the whole point: nothing here may reach a speaker.
     #[test]
     fn a_test_never_reaches_the_speakers() {
-        assert!(super::running_as_a_test());
+        assert!(crate::under_test::running());
         assert!(super::Player::start(super::Sound::default()).is_err());
     }
 

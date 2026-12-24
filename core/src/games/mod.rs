@@ -20,6 +20,7 @@
 //! * a second game is a new folder beside `assetto_corsa/` rather than a set of
 //!   `if` statements through the middle of the engineer.
 
+pub mod around;
 pub mod assetto_corsa;
 pub mod assetto_corsa_competizione;
 pub mod assetto_corsa_evo;
@@ -38,6 +39,7 @@ pub mod reading;
 pub mod registry;
 pub mod rfactor2;
 
+pub use around::{Around, Beside, Facing, OtherCar};
 pub use car_class::{CarClass, ClassWindow};
 pub use catalogue::CarSpecs;
 pub use reading::{Car, Fixed, Reading, Session, SessionKind, Status};
@@ -71,7 +73,10 @@ pub struct Capabilities {
     pub tyre_edge_temps: bool,
     /// Per-sector timing.
     pub sectors: bool,
-    /// The car's setup can be read from disk.
+    /// The car's setup can be read from disk **and one can be written back** —
+    /// what a front end offers an install button for. rFactor 2's are only
+    /// read, so this is `false` there; its
+    /// [`Backend::setups`](registry::Backend::setups) is what lists them.
     pub setups: bool,
     /// Tyre wear is published.
     pub tyre_wear: bool,
@@ -142,6 +147,45 @@ pub struct Capabilities {
     /// shows none.
     #[serde(default)]
     pub lap_delta: bool,
+    /// Nobody has checked the tyre and brake windows of
+    /// [`CarClass`] against this game.
+    ///
+    /// They were taken from Assetto Corsa, Competizione and what is published
+    /// about them; a GT3 on another simulator's tyre has another pressure to
+    /// aim for. Where this is set the engineer names no target and raises no
+    /// tyre or brake temperature — unless the driver typed numbers of their
+    /// own, which outrank any table. It is cleared when a stint recorded in
+    /// the game has been held against the table.
+    ///
+    /// The other way round from its neighbours, so that a reading from a
+    /// build that did not send it is judged as it always was.
+    #[serde(default)]
+    pub windows_unproven: bool,
+    /// The other cars are published — see [`around`]. How much is said about
+    /// each differs by game, and is on each car.
+    ///
+    /// Assetto Corsa publishes the driver's car alone, so there the gaps and
+    /// the spotter say so and nothing else.
+    #[serde(default)]
+    pub other_cars: bool,
+
+    /// How much each tyre is slipping. Without it a lap with no lock-up counted
+    /// is a lap nobody looked at.
+    ///
+    /// These three are `true` in a reading that does not say: the builds before
+    /// them read only games that publish all of it.
+    #[serde(default = "published")]
+    pub wheel_slip: bool,
+
+    /// Where the wheel is. Without it steering that never moves reads as
+    /// perfectly smooth, and trail braking as never done.
+    #[serde(default = "published")]
+    pub steering: bool,
+
+    /// The force sent to the wheel. Without it the screen that catches
+    /// clipping would say "not clipping" for the whole session.
+    #[serde(default = "published")]
+    pub force_feedback: bool,
 }
 
 impl Capabilities {
@@ -166,8 +210,17 @@ impl Capabilities {
             damage: true,
             aids: true,
             lap_delta: true,
+            windows_unproven: false,
+            other_cars: true,
+            wheel_slip: true,
+            steering: true,
+            force_feedback: true,
         }
     }
+}
+
+fn published() -> bool {
+    true
 }
 
 /// A running simulator, as far as the rest of the program is concerned.
@@ -193,4 +246,37 @@ pub trait Source {
     /// the game is not running, or has not published yet — which is a normal
     /// state and not an error.
     fn poll(&mut self) -> Option<Reading>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Capabilities;
+
+    /// A reading from a build that had not heard of the flag is judged by the
+    /// windows, as it was in that build.
+    #[test]
+    fn an_older_reading_has_its_windows() {
+        let mut sent = serde_json::to_value(Capabilities::all()).expect("json");
+        assert!(
+            sent.as_object_mut()
+                .expect("an object")
+                .remove("windows_unproven")
+                .is_some()
+        );
+        let read: Capabilities = serde_json::from_value(sent).expect("still read");
+        assert!(!read.windows_unproven);
+    }
+
+    /// The same for the three that are true until a game says otherwise.
+    #[test]
+    fn an_older_reading_published_its_wheel() {
+        let mut sent = serde_json::to_value(Capabilities::default()).expect("json");
+        for flag in ["wheel_slip", "steering", "force_feedback"] {
+            let fields = sent.as_object_mut().expect("an object");
+            assert_eq!(fields.remove(flag), Some(false.into()), "{flag}");
+        }
+        let read: Capabilities = serde_json::from_value(sent).expect("still read");
+        assert!(read.wheel_slip && read.steering && read.force_feedback);
+        assert!(!read.sectors, "and nothing else is assumed");
+    }
 }

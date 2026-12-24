@@ -212,10 +212,19 @@ fn render_stats(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         .percent(style.aggression.clamp(0.0, 100.0) as u16);
     f.render_widget(aggr_gauge, layout[1]);
 
+    // Zero from a game that does not publish the thing is not a clean lap.
+    let game = app.capabilities();
+    let steering = game.is_none_or(|game| game.steering);
+    let slip = game.is_none_or(|game| game.wheel_slip);
+
     let trail_gauge = Gauge::default()
         .block(Block::default().title("Trail Braking".tr(is_ru)))
         .gauge_style(Style::default().fg(Color::Magenta).bg(Color::DarkGray))
-        .percent(style.trail_braking.clamp(0.0, 100.0) as u16);
+        .percent(style.trail_braking.clamp(0.0, 100.0) as u16)
+        .label(match steering {
+            true => format!("{:.0}%", style.trail_braking.clamp(0.0, 100.0)),
+            false => "—".to_string(),
+        });
     f.render_widget(trail_gauge, layout[2]);
 
     let total_lockups = stats.lockup_frames_front + stats.lockup_frames_rear;
@@ -226,9 +235,14 @@ fn render_stats(f: &mut Frame<'_>, area: Rect, app: &AppState) {
             Style::default().fg(Color::Gray),
         ),
         Span::styled(
-            total_lockups.to_string(),
+            match slip {
+                true => total_lockups.to_string(),
+                false => "—".to_string(),
+            },
             Style::default()
-                .fg(if total_lockups > 0 {
+                .fg(if !slip {
+                    Color::DarkGray
+                } else if total_lockups > 0 {
                     Color::Red
                 } else {
                     Color::Green
@@ -244,9 +258,14 @@ fn render_stats(f: &mut Frame<'_>, area: Rect, app: &AppState) {
             Style::default().fg(Color::Gray),
         ),
         Span::styled(
-            stats.wheel_spin_frames.to_string(),
+            match slip {
+                true => stats.wheel_spin_frames.to_string(),
+                false => "—".to_string(),
+            },
             Style::default()
-                .fg(if stats.wheel_spin_frames > 0 {
+                .fg(if !slip {
+                    Color::DarkGray
+                } else if stats.wheel_spin_frames > 0 {
                     Color::Red
                 } else {
                     Color::Green
@@ -986,16 +1005,22 @@ fn render_pressures(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     lines.push(Line::from(""));
 
     let (class, own) = (app.car_class(), app.car_tyres());
-    for (label, target) in [
-        (
-            "Front".tr(is_ru),
-            ac_core::engineer::hot_pressure(&app.config, class, own, 0),
-        ),
-        (
-            "Rear".tr(is_ru),
-            ac_core::engineer::hot_pressure(&app.config, class, own, 2),
-        ),
-    ] {
+    let unproven = app
+        .capabilities()
+        .is_some_and(|capabilities| capabilities.windows_unproven);
+    let target_of =
+        |wheel| ac_core::engineer::judged_hot_pressure(&app.config, class, own, unproven, wheel);
+    let (Some(front), Some(rear)) = (target_of(0), target_of(2)) else {
+        // Another class's target would come out as a cold pressure to set.
+        lines.push(Line::from(
+            "No target pressure is known for this car in this game. \
+             Set your own in the settings to have it worked out."
+                .tr(is_ru),
+        ));
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+        return;
+    };
+    for (label, target) in [("Front".tr(is_ru), front), ("Rear".tr(is_ru), rear)] {
         let estimate = ColdPressureCalculator::calculate(target, ambient, grip);
         lines.push(Line::from(vec![
             Span::styled(

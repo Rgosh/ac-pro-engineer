@@ -210,8 +210,13 @@ pub fn render(
             .clamp(0.0, 100.0);
     let aggression_score = (lap.full_throttle_percent as f64).clamp(0.0, 100.0);
     let grip_score = (lap.grip_usage_percent as f64).clamp(0.0, 100.0);
-    let overall_score =
-        (stability_score * 0.4 + aggression_score * 0.3 + grip_score * 0.3).clamp(0.0, 100.0);
+    // With no slip published nothing was counted against the car, and a
+    // hundred for it would lift the whole score.
+    let overall_score = match lap.no_wheel_slip {
+        true => (aggression_score + grip_score) / 2.0,
+        false => stability_score * 0.4 + aggression_score * 0.3 + grip_score * 0.3,
+    }
+    .clamp(0.0, 100.0);
 
     let make_gauge = |label: &str, val: f64, color: Color| {
         Gauge::default()
@@ -438,10 +443,13 @@ pub fn render(
         ]),
         Row::new(vec![
             Cell::from("Scrubbing (Errors)".tr(is_ru)),
-            Cell::from(format!(
-                "{}x (Max {:.0}°)",
-                lap.scrubbing_incidents, lap.max_steering_over_rotation
-            )),
+            Cell::from(match lap.no_wheel_slip || lap.no_steering {
+                true => "—".to_string(),
+                false => format!(
+                    "{}x (Max {:.0}°)",
+                    lap.scrubbing_incidents, lap.max_steering_over_rotation
+                ),
+            }),
         ]),
     ];
     f.render_widget(

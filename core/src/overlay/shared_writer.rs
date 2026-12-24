@@ -45,7 +45,14 @@ pub struct OverlayWriter {
 
 impl OverlayWriter {
     /// Open — creating if necessary — the shared block the overlay reads.
+    ///
+    /// **Refused in a test.** The block is the one the panel inside a running
+    /// game reads, and a test's made-up car was there to be drawn for whoever
+    /// was driving meanwhile. A test wants [`Self::open_named`].
     pub fn open() -> io::Result<Self> {
+        if crate::under_test::running() {
+            return Err(io::Error::other("a test does not write to the real panel"));
+        }
         Self::open_named(OVERLAY_MMF_NAME)
     }
 

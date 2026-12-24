@@ -1,4 +1,5 @@
-use crate::games::registry::SetupStore;
+use crate::games::registry::{SetupStore, SetupWriter};
+use crate::setup_words::SetupWords;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -80,6 +81,9 @@ fn safe_join_under(root: &std::path::Path, filename: &str) -> Option<PathBuf> {
 /// changes on a scale of minutes. This only has to be fast enough that a
 /// setup saved mid-session shows up without a restart.
 const RESCAN_INTERVAL: Duration = Duration::from_secs(10);
+
+/// What an install answers in a game whose setups are only read.
+pub const ONLY_READ: &str = "Err: this game's setups are only read here, never written";
 
 const GITHUB_USER_REPO: &str = "Rgosh/ac-setups";
 const GITHUB_BRANCH: &str = "main";
@@ -187,6 +191,18 @@ pub struct CarSetup {
     pub final_ratio: u32,
     #[serde(default)]
     pub gears: Vec<u32>,
+
+    /// Everything the file says, in the game's own words, for a game that saves
+    /// them. **Where this is, the numbers above are not the setup**: only the
+    /// few in [`Self::figures`] were filled in and the rest are zeros nobody
+    /// set. Never off the network, so never in the JSON.
+    #[serde(skip)]
+    pub words: Option<Arc<SetupWords>>,
+    /// The settings out of [`Self::words`] whose meaning is certain, by the
+    /// name [`Self::generate_diff`] gives them. One that is missing here is
+    /// one the file did not state.
+    #[serde(skip)]
+    pub figures: Vec<(&'static str, f32)>,
 }
 
 impl CarSetup {
@@ -209,6 +225,11 @@ impl CarSetup {
         current_bias: f32,
         current_pressures: &[f32; 4],
     ) -> u32 {
+        // A file that names its car in words nothing published can be checked
+        // against is never claimed to be the one that is loaded.
+        if self.words.is_some() {
+            return 0;
+        }
         let mut score = 0;
         if (self.fuel as f32 - current_fuel).abs() < 2.0 {
             score += 30;
@@ -239,6 +260,17 @@ impl CarSetup {
                 });
             }
         };
+
+        // Only what both files state. Nothing is compared with a zero that
+        // means "not said"; the whole of it is `SetupWords::differences`.
+        if self.words.is_some() || reference.words.is_some() {
+            for (name, mine) in &self.figures {
+                if let Some((_, theirs)) = reference.figures.iter().find(|(n, _)| n == name) {
+                    check(name, *mine, *theirs);
+                }
+            }
+            return diffs;
+        }
 
         check("Front Wing", self.wing_1 as f32, reference.wing_1 as f32);
         check("Rear Wing", self.wing_2 as f32, reference.wing_2 as f32);
@@ -442,6 +474,10 @@ impl SetupManager {
 
             let mut manifest_retry = ManifestRetry::default();
 
+            // The server keeps Assetto Corsa's files. A game that only reads its
+            // own has no use for one and nowhere to put it.
+            let only_reads = store.is_some_and(|store| store.write.is_none());
+
             loop {
                 if shutdown_loop.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
@@ -501,6 +537,9 @@ impl SetupManager {
                     let current_state = fetch_state_clone.safe_lock().clone();
 
                     match current_state {
+                        _ if only_reads => {
+                            *fetch_state_clone.safe_lock() = FetchState::Ready;
+                        }
                         FetchState::Idle => {
                             *fetch_state_clone.safe_lock() = FetchState::Loading;
                             match fetch_server_setups(&car) {
@@ -601,6 +640,16 @@ impl SetupManager {
         (self.store?.root)((!configured.as_os_str().is_empty()).then_some(configured.as_path()))
     }
 
+    fn writer(&self) -> Option<&'static SetupWriter> {
+        self.store?.write.as_ref()
+    }
+
+    /// Whether this game's setups can be listed and none can be put there. A
+    /// screen lists them and offers no install.
+    pub fn only_reads(&self) -> bool {
+        self.store.is_some_and(|store| store.write.is_none())
+    }
+
     /// Point the manager at a specific AC Documents folder. Empty resumes
     /// auto-detection.
     pub fn set_documents_override(&self, path: &std::path::Path) {
@@ -622,10 +671,10 @@ impl SetupManager {
         if let Some(root) = self.setups_root() {
             let safe_name = sanitize_filename_component(&setup.name);
             let safe_author = sanitize_filename_component(&setup.author);
-            let Some(store) = self.store else {
+            let Some(write) = self.writer() else {
                 return false;
             };
-            let file_name = (store.file_name)(&safe_author, &safe_name);
+            let file_name = (write.file_name)(&safe_author, &safe_name);
             let target_dir = root
                 .join(sanitize_filename_component(target_car))
                 .join("downloaded");
@@ -729,7 +778,9 @@ impl SetupManager {
     pub fn get_best_match_index(&self) -> Option<usize> {
         let setups = self.setups.safe_lock();
         let track_name = self.current_track.safe_lock();
-        if setups.is_empty() {
+        // Which of rFactor 2's files suits the car is not known, so none is
+        // recommended; `reference_for` is what they are compared with.
+        if setups.first().is_none_or(|setup| setup.words.is_some()) {
             return None;
         }
         if let Some(idx) = setups
@@ -739,6 +790,22 @@ impl SetupManager {
             return Some(idx);
         }
         Some(0)
+    }
+
+    /// What the setup at `index` is compared with: the recommended one, and in
+    /// a game that saves its setups in words the first other one of the same
+    /// car, which the list has nearest the circuit being driven.
+    pub fn reference_for(&self, index: usize) -> Option<usize> {
+        let best = self.get_best_match_index();
+        let setups = self.setups.safe_lock();
+        let Some(words) = setups.get(index)?.words.as_ref() else {
+            return best.filter(|best| *best != index);
+        };
+        setups.iter().enumerate().position(|(at, other)| {
+            at != index
+                && !words.car.is_empty()
+                && other.words.as_ref().is_some_and(|o| o.car == words.car)
+        })
     }
 
     pub fn get_setup_by_index(&self, index: usize) -> Option<CarSetup> {
@@ -759,8 +826,11 @@ impl SetupManager {
         }
 
         {
-            let Some(store) = self.store else {
-                *status_lock = "Err: this game keeps no setups this program can write".to_string();
+            let Some(write) = self.writer() else {
+                *status_lock = match self.only_reads() {
+                    true => ONLY_READ.to_string(),
+                    false => "Err: this game keeps no setups this program can write".to_string(),
+                };
                 return false;
             };
             let root = match self.setups_root() {
@@ -781,7 +851,7 @@ impl SetupManager {
 
             let safe_name = sanitize_filename_component(&setup.name);
             let safe_author = sanitize_filename_component(&setup.author);
-            let file_name = (store.file_name)(&safe_author, &safe_name);
+            let file_name = (write.file_name)(&safe_author, &safe_name);
             let file_path = match safe_join_under(&target_dir, &file_name) {
                 Some(p) => p,
                 None => {
@@ -789,7 +859,7 @@ impl SetupManager {
                     return false;
                 }
             };
-            let content = (store.serialise)(setup);
+            let content = (write.serialise)(setup);
 
             // **Atomic, because this writes into the game's own setup folder.**
             // A plain write that is interrupted — a crash, a power cut, the
@@ -1182,5 +1252,60 @@ mod tests {
         for name in crate::plain_name::tests::WAYS_OUT {
             assert_eq!(setups_url(name), None, "{name:?}");
         }
+    }
+
+    static READS: SetupStore = SetupStore {
+        scan: |_, _, _| Vec::new(),
+        root: |_| Some(std::env::temp_dir()),
+        write: None,
+    };
+
+    /// A game whose files are only read refuses an install and says why, and
+    /// nothing reaches its folder.
+    #[test]
+    fn nothing_is_installed_where_setups_are_only_read() {
+        let manager = SetupManager::new(Some(&READS));
+        assert!(manager.only_reads());
+        let car = format!("acpe-only-read-{}", std::process::id());
+        let setup = CarSetup {
+            name: "fast".to_string(),
+            is_remote: true,
+            ..CarSetup::default()
+        };
+        assert!(!manager.download_setup(&setup, &car));
+        assert_eq!(manager.get_status_message(), ONLY_READ);
+        assert!(!manager.is_installed(&setup, &car));
+        assert!(!std::env::temp_dir().join(&car).exists());
+
+        assert!(!SetupManager::new(None).only_reads(), "nor read at all");
+    }
+
+    /// A setup in words is compared with another of its own car and with no
+    /// other, and none of them is called the best.
+    #[test]
+    fn a_setup_in_words_is_compared_within_its_car() {
+        let manager = SetupManager::new(Some(&READS));
+        *manager.setups.safe_lock() = ["Oreca", "C6", "Oreca", ""]
+            .map(|car| CarSetup {
+                words: Some(Arc::new(SetupWords {
+                    car: car.to_string(),
+                    ..SetupWords::default()
+                })),
+                ..CarSetup::default()
+            })
+            .to_vec();
+        assert_eq!(manager.get_best_match_index(), None);
+        let references: Vec<_> = (0..5).map(|index| manager.reference_for(index)).collect();
+        assert_eq!(references, [Some(2), None, Some(0), None, None]);
+    }
+
+    /// The setup cloud's files have never held words, and still load.
+    #[test]
+    fn a_setup_from_the_cloud_still_loads() {
+        let setup: CarSetup =
+            serde_json::from_str(r#"{"name":"a","source":"b","fuel":30}"#).expect("loads");
+        assert!(setup.words.is_none() && setup.fuel == 30);
+        let sent = serde_json::to_string(&setup).expect("written");
+        assert!(!sent.contains("words") && !sent.contains("figures"));
     }
 }

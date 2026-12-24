@@ -109,4 +109,7 @@ yanked = "allow"
 #
 # **This is a list to shrink.** An entry here is a decision to look at again,
 # not a way to make a check quiet.
-ignore = ["RUSTSEC-2024-0436"]
+#
+# `chrono`, for the same reason: no longer maintained, no known fault and no
+# version to move to. It writes the date on a lap and a record.
+ignore = ["RUSTSEC-2024-0436", "RUSTSEC-2026-0543"]

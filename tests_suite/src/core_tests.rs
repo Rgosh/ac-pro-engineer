@@ -370,6 +370,9 @@ fn test_24_theoretical_best_lap_calculation() {
     let mut analyzer = TelemetryAnalyzer::new();
 
     let lap1 = LapData {
+        windows_unproven: false,
+        no_wheel_slip: false,
+        no_steering: false,
         lap_number: 1,
         lap_time_ms: 85000,
         sectors: [25000, 30000, 30000],

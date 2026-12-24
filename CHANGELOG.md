@@ -14,6 +14,28 @@ All notable changes to this project will be documented in this file.
 - **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**
   These send their telemetry over the network themselves, so on Linux they
   need no bridge. Tested on made-up packets only, and planned like the others.
+- **The licences of everything built in** come with the archive and are printed
+  by `--licences`. The libraries always asked for that and it was missing.
+- **rFactor 2's setups are listed and compared**, in the words the game's own
+  garage uses, with the circuit being driven first. They are only read:
+  nothing is written into the game's folders.
+- Cars of Le Mans Ultimate, Automobilista 2, iRacing and AC EVO are recognised
+  by class, and so are karts, stock cars and dirt cars.
+- **A whole session as a MoTeC log**, `.ld` and `.ldx`, split into laps: `M`
+  on the ANALYSIS tab. Not yet opened in i2 by anybody here.
+- **`--import-ibt FILE`** reads the laps out of an iRacing recording without
+  the game, and says which were left out and why. Tested on made-up
+  recordings only.
+- **The cars around you**: the gap to each ahead and behind and whether it is
+  closing, in rFactor 2 and Competizione. Assetto Corsa publishes only your
+  own car, and is said to.
+- **A spotter on the team radio**: a car left, right or on both sides, clear,
+  and a faster class behind. In subtitles; the recorded voice does not have
+  these lines yet. It can be switched off in the settings.
+- **A driver's journal.** Each session leaves a short page on this computer:
+  lap times, and what the corners cost and why. PROGRESS, on the ANALYSIS tab,
+  says whether you are really quicker, which corners keep costing time and what
+  to work on next. Nothing in it is sent anywhere, and it can be switched off.
 
 ### Fixed
 
@@ -38,6 +60,13 @@ All notable changes to this project will be documented in this file.
 - Setting up no longer reinstalls or downgrades a bridge that is new enough.
 - The OBS page answers only requests addressed to this computer, and one slow
   client no longer holds up the rest.
+- **A game that does not publish slip, steering or force feedback is not read
+  as one where they are zero.** The FFB tab would have called a missing force a
+  weak one and advised more gain.
+- **No verdict on tyres or brakes without a window to judge by.** A car whose
+  class has no trustworthy numbers was judged by a GT3's.
+- The libraries that read files and web addresses are updated past four
+  published vulnerabilities.
 - A game that publishes no tyre pressure is no longer told its four tyres are
   flat.
 - **A name from somewhere else can no longer leave the folder it belongs in.**
