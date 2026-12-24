@@ -27,18 +27,22 @@ pub fn cars_of(
     track_length_m: f64,
 ) -> Vec<OtherCar> {
     let count = |said: i32| said.clamp(0, MAX_VEHICLES as i32) as usize;
-    let placed: Vec<&[u8]> = telemetry
-        .chunks_exact(vt::SIZE)
+    let placed: Vec<&[u8; vt::SIZE]> = telemetry
+        .as_chunks::<{ vt::SIZE }>()
+        .0
+        .iter()
         .take(count(timed))
         .collect();
     scoring
-        .chunks_exact(sv::SIZE)
+        .as_chunks::<{ sv::SIZE }>()
+        .0
+        .iter()
         .take(count(scored))
-        .filter(|car| i32_at(car, sv::ID) != player && u8_at(car, sv::IS_PLAYER) == 0)
+        .filter(|car| i32_at(*car, sv::ID) != player && u8_at(*car, sv::IS_PLAYER) == 0)
         .map(|car| {
             let id = i32_at(car, sv::ID);
-            let moving = placed.iter().find(|t| i32_at(t, vt::ID) == id);
-            car_of(car, moving.copied(), track_length_m)
+            let moving = placed.iter().find(|t| i32_at(**t, vt::ID) == id);
+            car_of(car, moving.map(|t| t.as_slice()), track_length_m)
         })
         .collect()
 }

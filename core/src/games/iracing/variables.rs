@@ -60,7 +60,9 @@ impl Table {
     /// page and a recording on disk have in common.
     pub fn from_entries(entries: &[u8]) -> Self {
         let vars = entries
-            .chunks_exact(var::SIZE)
+            .as_chunks::<{ var::SIZE }>()
+            .0
+            .iter()
             .take(MOST_VARS)
             .map(|entry| {
                 (
