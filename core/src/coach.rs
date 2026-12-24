@@ -87,7 +87,7 @@ impl Focus {
     /// What happened to the last one, as a sentence, when there is anything
     /// to say.
     pub fn progress_line(&self, ru: bool) -> Option<String> {
-        let seconds = |ms: i32| format!("{:.2} s", ms as f32 / 1000.0);
+        let seconds = |ms: i32| seconds(ms, ru);
         match &self.progress {
             Progress::New => None,
             Progress::Again { last_ms, laps } => Some(tr_fmt(
@@ -443,7 +443,7 @@ impl Change {
     /// The instruction: "Brake 12 m later into T5". `against` is whose lap it
     /// was measured against, already in the reader's language.
     pub fn said(&self, corner: &str, against: &str, ru: bool) -> String {
-        let seconds = |s: f32| format!("{s:.2} s");
+        let seconds = |s: f32| seconds((s * 1000.0).round() as i32, ru);
         match self {
             Change::BrakeLater(Some(metres)) => tr_fmt(
                 "Brake {0} m later into {1}",
@@ -499,6 +499,11 @@ impl Change {
     }
 }
 
+/// "0.31 s", with the unit in the language of the sentence it goes into.
+pub(crate) fn seconds(ms: i32, ru: bool) -> String {
+    tr_fmt("{0} s", ru, &[&format!("{:.2}", ms as f32 / 1000.0)])
+}
+
 /// The sentence for one corner.
 fn describe(
     section: &CornerComparison,
@@ -511,7 +516,7 @@ fn describe(
 ) -> Focus {
     let number = section.corner.number;
     let corner = format!("T{number}");
-    let seconds = |ms: i32| format!("{:.2} s", ms as f32 / 1000.0);
+    let seconds = |ms: i32| seconds(ms, ru);
 
     let worst_part = part_of(section, split, lap, reference);
     let phase = worst_part.map(|(part, _)| Phase::named(part));
