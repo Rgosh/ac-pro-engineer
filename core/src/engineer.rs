@@ -1834,7 +1834,12 @@ impl Engineer {
                 component: "Tyres".tr(ru).to_string(),
                 category: "Wear".tr(ru).to_string(),
                 severity,
-                message: format!("{where_} {what}: {lowest:.1}%"),
+                // The number is what is left, and said so: "high wear: 85%"
+                // reads as 85 % worn.
+                message: format!(
+                    "{where_}: {what}, {}",
+                    tr_fmt("{0}% left", ru, &[&format!("{lowest:.0}")])
+                ),
                 action: "Box / Careful".tr(ru)
                 .to_string(),
                 // **No parameters, because tyre life is not a setting.**
@@ -2251,7 +2256,7 @@ impl Engineer {
                         formatter.format_temp(max_temp)
                     ),
                     confirm: tr_fmt(
-                        "the temperature on {0} a lap after the change: the window ends at {1}",
+                        "{0} a lap after the change: it should be under {1}",
                         ru,
                         &[
                             &Self::corner_phrase_mid(&hot, ru),
