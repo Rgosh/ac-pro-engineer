@@ -860,5 +860,8 @@
   "{0} L a lap less": "на {0} л на круг меньше",
   "Box this lap, box this lap.": "В боксы на этом круге, в боксы.",
   "The pit window is open.": "Окно пит-стопа открыто.",
-  "Save fuel. A little every lap, and it saves us a stop.": "Берегите топливо. Понемногу каждый круг, и обойдёмся без лишнего пит-стопа."
+  "Save fuel. A little every lap, and it saves us a stop.": "Берегите топливо. Понемногу каждый круг, и обойдёмся без лишнего пит-стопа.",
+  "This cannot be right, so it is not used.": "Такого не бывает, число не используется.",
+  "In use": "Используется",
+  "Not kept for the next start:": "Не сохранено до следующего запуска:"
 }
