@@ -51,7 +51,7 @@ words! {
     EXPORT_CSV = "SAVE AS CSV";
     SAVED_TO = "Saved to {0}";
     COULD_NOT_SAVE = "Could not save it: {0}";
-    DAMAGED = "{0} files in the journal could not be read. They were left where they are.";
+    DAMAGED = "Journal files that could not be read: {0}. They were left where they are.";
     NEWER = "{0} sessions were written by a newer version of this program and are not shown.";
     DROPPED = "The newest {0} sessions are kept; the oldest is dropped first.";
     SETTING = "Driver's journal";

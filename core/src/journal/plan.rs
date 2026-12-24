@@ -20,9 +20,10 @@
 //! them is something the journal itself will answer: the numbers in it are the
 //! ones [`super::progress`] uses to call a corner fixed.
 
-use super::progress::{self, ENOUGH_CORNERS, ENOUGH_LAPS, Habit, Progress, Speed, Weak, seconds};
+use super::progress::{self, ENOUGH_CORNERS, ENOUGH_LAPS, Habit, Progress, Speed, Weak};
 use super::store::Journal;
 use super::{Cause, What};
+use crate::coach::seconds;
 use crate::consistency;
 use crate::i18n::{Translate, tr_fmt};
 
@@ -139,7 +140,7 @@ fn for_corner(corner: &Weak, habits: &[Habit], ru: bool) -> Task {
         check: tr_fmt(
             "Two sessions here with {0} costing under {1} a lap on average, and this page calls it fixed",
             ru,
-            &[&label, &seconds((corner.lost_ms / 2).max(50))],
+            &[&label, &seconds((corner.lost_ms / 2).max(50), ru)],
         ),
     }
 }
@@ -173,13 +174,13 @@ fn for_laps(progress: &Progress, ru: bool) -> Option<Task> {
         why: tr_fmt(
             "Over the last sessions a typical lap was {0} off that session's best",
             ru,
-            &[&seconds(off)],
+            &[&seconds(off, ru)],
         ),
         worth_ms: off,
         check: tr_fmt(
             "Next session here: half of your laps within {0} of the best",
             ru,
-            &[&seconds(window)],
+            &[&seconds(window, ru)],
         ),
     })
 }

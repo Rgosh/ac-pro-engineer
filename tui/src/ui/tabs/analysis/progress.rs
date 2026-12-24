@@ -185,7 +185,12 @@ fn lines(view: &ProgressView, wanted: bool, ru: bool, colours: Colours) -> Vec<L
         _ => text,
     };
     out.push(Line::styled(shown.progress.pace.pace(ru), pace));
-    out.push(Line::styled(shown.progress.steadiness.steadiness(ru), text));
+    out.extend(
+        shown
+            .progress
+            .steadiness_line(ru)
+            .map(|line| Line::styled(line, text)),
+    );
     for mended in shown.progress.put_right(ru) {
         out.push(Line::styled(mended, Style::default().fg(Color::Green)));
     }

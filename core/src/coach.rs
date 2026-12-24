@@ -500,7 +500,7 @@ impl Change {
 }
 
 /// "0.31 s", with the unit in the language of the sentence it goes into.
-pub(crate) fn seconds(ms: i32, ru: bool) -> String {
+pub fn seconds(ms: i32, ru: bool) -> String {
     tr_fmt("{0} s", ru, &[&format!("{:.2}", ms as f32 / 1000.0)])
 }
 

@@ -5,9 +5,10 @@
 //! fixed and in English, and a missing figure is an empty cell and never a
 //! nought.
 
-use super::progress::{Speed, seconds};
+use super::progress::Speed;
 use super::store::Journal;
 use super::{Place, plan, words};
+use crate::coach::seconds;
 use crate::consistency::lap_time;
 use crate::i18n::{Translate, tr_fmt};
 use std::path::{Path, PathBuf};
@@ -44,7 +45,7 @@ pub fn markdown(journal: &Journal, place: &Place, ru: bool) -> String {
             words::WHY.tr(ru),
             task.why,
             words::WORTH.tr(ru),
-            tr_fmt(words::A_LAP, ru, &[&seconds(task.worth_ms)]),
+            tr_fmt(words::A_LAP, ru, &[&seconds(task.worth_ms, ru)]),
             words::CHECK.tr(ru),
             task.check,
         ));
@@ -55,9 +56,11 @@ pub fn markdown(journal: &Journal, place: &Place, ru: bool) -> String {
 
     heading(&mut out, words::TREND);
     out.push_str(&format!(
-        "- {}\n- {}\n\n{}\n",
+        "- {}\n{}\n{}\n",
         progress.pace.pace(ru),
-        progress.steadiness.steadiness(ru),
+        progress
+            .steadiness_line(ru)
+            .map_or(String::new(), |line| format!("- {line}\n")),
         words::CAVEAT.tr(ru)
     ));
 
@@ -104,7 +107,9 @@ pub fn markdown(journal: &Journal, place: &Place, ru: bool) -> String {
             session.laps,
             time(session.best_ms),
             time(session.typical_ms),
-            session.spread_ms.map_or("—".to_string(), seconds),
+            session
+                .spread_ms
+                .map_or("—".to_string(), |ms| seconds(ms, ru)),
         ));
     }
     out.push_str(&format!("\n{}\n", words::LOCAL_ONLY.tr(ru)));

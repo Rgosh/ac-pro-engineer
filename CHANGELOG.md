@@ -40,6 +40,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Russian advice gives seconds as «с» and not as a Latin "s".
+- Russian brake findings read as a sentence: «Передние тормоза перегреты».
 - **rFactor 2 no longer crashes at startup after SET UP.** 0.6.0 wrote the
   game's plugin settings with Unix line endings, and the game stops on such a
   file. It is now written exactly as the game writes it, and the set-up button

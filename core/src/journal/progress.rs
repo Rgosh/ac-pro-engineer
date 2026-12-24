@@ -27,7 +27,7 @@
 
 use super::store::Journal;
 use super::{Cause, CornerPage, Kind, Place, Session, What, apart, median, median_f32, nearest};
-use crate::coach::WORTH_MS;
+use crate::coach::{WORTH_MS, seconds};
 use crate::corners::Direction;
 use crate::i18n::{Translate, tr_fmt};
 use std::collections::BTreeMap;
@@ -536,9 +536,12 @@ pub fn habits(journal: &Journal) -> Vec<Habit> {
 
 // ---- The words.
 
-/// A time as every screen here writes a small one: "0.12 s".
-pub(super) fn seconds(ms: i32) -> String {
-    format!("{:.2} s", ms as f32 / 1000.0)
+impl Progress {
+    /// Whether the laps are closer together, unless that would only repeat
+    /// what [`Trend::pace`] has just said about there being too few of them.
+    pub fn steadiness_line(&self, ru: bool) -> Option<String> {
+        Some(self.steadiness.steadiness(ru)).filter(|line| *line != self.pace.pace(ru))
+    }
 }
 
 impl Trend {
@@ -551,17 +554,17 @@ impl Trend {
             } => tr_fmt(
                 "No change can be shown yet: over {0} sessions the typical lap would have to move by more than {1} to stand out from how much they differ anyway",
                 ru,
-                &[&over.to_string(), &seconds(spread_ms)],
+                &[&over.to_string(), &seconds(spread_ms, ru)],
             ),
             Trend::Better { by_ms, over } => tr_fmt(
                 "Quicker: the typical lap came down by about {0} over {1} sessions, more than their spread explains",
                 ru,
-                &[&seconds(by_ms), &over.to_string()],
+                &[&seconds(by_ms, ru), &over.to_string()],
             ),
             Trend::Worse { by_ms, over } => tr_fmt(
                 "Slower: the typical lap went up by about {0} over {1} sessions, more than their spread explains",
                 ru,
-                &[&seconds(by_ms), &over.to_string()],
+                &[&seconds(by_ms, ru), &over.to_string()],
             ),
         }
     }
@@ -576,12 +579,12 @@ impl Trend {
             Trend::Better { by_ms, .. } => tr_fmt(
                 "Steadier: the lap-to-lap spread came down by about {0}",
                 ru,
-                &[&seconds(by_ms)],
+                &[&seconds(by_ms, ru)],
             ),
             Trend::Worse { by_ms, .. } => tr_fmt(
                 "Less steady: the lap-to-lap spread went up by about {0}",
                 ru,
-                &[&seconds(by_ms)],
+                &[&seconds(by_ms, ru)],
             ),
         }
     }
@@ -648,7 +651,7 @@ impl Weak {
             &[
                 &self.in_sessions.to_string(),
                 &self.of_sessions.to_string(),
-                &seconds(self.lost_ms),
+                &seconds(self.lost_ms, ru),
             ],
         )
     }
@@ -661,8 +664,8 @@ impl Fixed {
             ru,
             &[
                 &self.number.to_string(),
-                &seconds(self.from_ms),
-                &seconds(self.to_ms),
+                &seconds(self.from_ms, ru),
+                &seconds(self.to_ms, ru),
             ],
         )
     }
@@ -689,7 +692,7 @@ impl Habit {
                 &self.corners.to_string(),
                 &self.of.to_string(),
                 &self.circuits.to_string(),
-                &seconds(self.lost_ms),
+                &seconds(self.lost_ms, ru),
             ],
         )
     }
