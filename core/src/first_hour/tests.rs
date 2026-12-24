@@ -418,11 +418,11 @@ fn all_laps_name_the_corner_that_varies() {
 #[test]
 fn every_state_is_told_apart_and_says_the_next_step() {
     let base = Facts {
-        game: Some("Assetto Corsa"),
+        game: Some("A Game"),
         running: true,
         ..Facts::default()
     };
-    let game = || "Assetto Corsa".to_string();
+    let game = || "A Game".to_string();
     let cases = [
         (
             Facts {
