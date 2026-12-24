@@ -684,7 +684,7 @@ fn windows(model: &Model, at: &Situation, limits: &Limits, drawn: &Timed) -> Vec
                 }
                 worn = worn.saturating_add(end.saturating_sub(from));
                 from = end;
-                if stint < count && drawn.stints[stint].1 {
+                if stint < count && drawn.stints.get(stint).is_some_and(|next| next.1) {
                     tyres = from.saturating_add(limits.tyres_new);
                     worn = 0;
                 }
