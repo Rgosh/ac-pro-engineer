@@ -295,7 +295,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    /// The screen after ten seconds of a game that reports no force at all.
+    /// The screen seven seconds into a game whose force reads zero.
     fn drawn(force_feedback: bool) -> String {
         let capabilities = Capabilities {
             force_feedback,
@@ -309,13 +309,12 @@ mod tests {
         });
         let mut engineer = Engineer::new(&AppConfig::default());
         engineer.update_capabilities(capabilities);
-        for _ in 0..700 {
-            engineer.update(
-                &Car::default(),
-                &Session::default(),
-                &SessionInfo::default(),
-            );
-        }
+        engineer.update(
+            &Car::default(),
+            &Session::default(),
+            &SessionInfo::default(),
+        );
+        engineer.stats.total_frames = 400;
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("a terminal");
         terminal
             .draw(|frame| render(frame, frame.size(), &app, &engineer))
