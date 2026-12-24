@@ -71,6 +71,7 @@ pub mod ring_buffer;
 pub mod rivals;
 pub mod session_info;
 pub mod session_report;
+pub mod setup_compare;
 pub mod setup_manager;
 pub mod setup_words;
 pub mod shifts;

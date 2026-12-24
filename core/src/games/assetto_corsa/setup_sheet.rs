@@ -10,12 +10,20 @@
 //! a click counted from the bottom of the range: a spring rate of `12` on a
 //! sheet whose range is 80 000 to 180 000.
 //!
-//! **Which one a value is, is read, never assumed.** A value inside the
-//! sheet's range is a value; one inside `0..=clicks` and outside the range is
-//! a click. Writing back always uses the form that was read, and an adjustment
-//! the file never mentioned is never written — so nothing this module saves can
-//! give the game a number in the wrong units, which would load as a car set to
-//! the end of its travel and look like it worked.
+//! **Which one a value is, the sheet says, and it is never guessed where it
+//! does.** `SHOW_CLICKS` is not only about the screen: with `0` the file holds
+//! the value, with `1` the value divided by the step, with `2` the clicks
+//! counted from the bottom. This used to go by what fitted — in range, so a
+//! value — and a ride height of 16 clicks fits a range of −100 to 300 mm: it
+//! was read as 16 mm, and would have been written back as millimetres into a
+//! file the game reads as clicks. Checked against every setup and car on a
+//! real disk. Camber is a law to itself: the sheet speaks degrees and the file
+//! tenths of one.
+//!
+//! Writing back always uses the form that was read, and an adjustment the file
+//! never mentioned is never written — so nothing this module saves can give
+//! the game a number in the wrong units, which would load as a car set to the
+//! end of its travel and look like it worked.
 //!
 //! Everything in a setup file that is not an adjustment — the `[CAR]` model,
 //! CSP's `[__EXT_PATCH]`, whatever a newer game version adds — is kept exactly
@@ -39,6 +47,8 @@ pub struct Adjustment {
     pub min: f64,
     pub max: f64,
     pub step: f64,
+    /// How a setup file writes it, where the sheet says.
+    pub form: Option<Form>,
 }
 
 /// The form a value in a setup file is written in.
@@ -46,8 +56,12 @@ pub struct Adjustment {
 pub enum Form {
     /// In the sheet's own units, between `min` and `max`.
     Value,
+    /// The value divided by the step: 38 for 5434 in steps of 143.
+    Steps,
     /// A click counted from `min`, between 0 and [`Adjustment::clicks`].
     Click,
+    /// Ten times the value: a camber of −2.7° is written −27.
+    Tenths,
 }
 
 impl Adjustment {
@@ -59,10 +73,26 @@ impl Adjustment {
         ((self.max - self.min) / self.step).round().max(0.0) as u32
     }
 
+    /// One press of the game's own button, in the sheet's units.
+    pub fn fine_step(&self) -> f64 {
+        match self.form {
+            Some(Form::Tenths) => self.step / 10.0,
+            _ => self.step,
+        }
+    }
+
     /// Which form `value`, read from a setup file, is in — or `None` when it
     /// fits neither, and must be left alone.
     pub fn form_of(&self, value: f64) -> Option<Form> {
         let eps = self.step.abs().max(1e-6) * 1e-3;
+        if let Some(form) = self.form {
+            let stands_for = self.as_value(value, form);
+            let whole = form == Form::Value || value.fract().abs() < 1e-6;
+            // Half a step of grace: the game's own files round to it.
+            let slack = self.fine_step().abs() / 2.0 + eps;
+            return (whole && stands_for >= self.min - slack && stands_for <= self.max + slack)
+                .then_some(form);
+        }
         if value >= self.min - eps && value <= self.max + eps {
             return Some(Form::Value);
         }
@@ -76,7 +106,9 @@ impl Adjustment {
     pub fn as_value(&self, read: f64, form: Form) -> f64 {
         match form {
             Form::Value => read,
+            Form::Steps => read * self.step,
             Form::Click => self.min + read * self.step,
+            Form::Tenths => read / 10.0,
         }
     }
 
@@ -86,6 +118,9 @@ impl Adjustment {
         let snapped = self.snap(value);
         match form {
             Form::Value => snapped,
+            Form::Steps if self.step > 0.0 => (value / self.step).round(),
+            Form::Steps => 0.0,
+            Form::Tenths => (snapped * 10.0).round(),
             Form::Click if self.step > 0.0 => ((snapped - self.min) / self.step).round(),
             Form::Click => 0.0,
         }
@@ -94,10 +129,16 @@ impl Adjustment {
     /// Held to the range, on a step.
     pub fn snap(&self, value: f64) -> f64 {
         let clamped = value.clamp(self.min.min(self.max), self.max.max(self.min));
-        if self.step <= 0.0 {
+        let step = self.fine_step();
+        if step <= 0.0 {
             return clamped;
         }
-        let snapped = self.min + ((clamped - self.min) / self.step).round() * self.step;
+        // Steps are multiples of the step itself, not counted from the bottom.
+        let from = match self.form {
+            Some(Form::Steps) => 0.0,
+            _ => self.min,
+        };
+        let snapped = from + ((clamped - from) / step).round() * step;
         // Rounding noise off: 0.1 steps should read as 26.5, not 26.499999.
         (snapped * 1e6).round() / 1e6
     }
@@ -125,7 +166,18 @@ pub fn read_sheet(text: &str) -> Vec<Adjustment> {
                 .map(|t| t.trim().to_uppercase())
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| "GENERIC".to_string());
+            let form = match fields.get("SHOW_CLICKS").map(|v| v.trim()) {
+                // Past any real camber the range is in tenths already.
+                _ if key.starts_with("CAMBER") && min.abs().max(max.abs()) <= 15.0 => {
+                    Some(Form::Tenths)
+                }
+                Some("0") => Some(Form::Value),
+                Some("1") => Some(Form::Steps),
+                Some("2") => Some(Form::Click),
+                _ => None,
+            };
             Some(Adjustment {
+                form,
                 key,
                 name,
                 tab,
@@ -177,7 +229,13 @@ pub fn with_values(original: &str, sheet: &[Adjustment], values: &BTreeMap<Strin
             .and_then(|_| {
                 let adjustment = by_key.get(section.as_str())?;
                 let wanted = values.get(&section)?;
-                let form = adjustment.form_of(*read.get(&section)?)?;
+                let present = *read.get(&section)?;
+                let form = adjustment.form_of(present)?;
+                // A value nobody moved stays as it was written, on the car's
+                // grid or not: the game itself saves a few that are off it.
+                if (adjustment.as_value(present, form) - wanted).abs() < 1e-6 {
+                    return None;
+                }
                 let written = adjustment.as_written(*wanted, form);
                 let ending = if line.ends_with("\r\n") {
                     "\r\n"
@@ -517,6 +575,37 @@ VERSION=0.2.11
         wanted.insert("SPRING_RATE_LF".to_string(), 100000.0);
         let original = "[SPRING_RATE_LF]\nVALUE=55\n";
         assert_eq!(with_values(original, &sheet, &wanted), original);
+    }
+
+    /// Three real rows of a BMW Z4 GT3 and what the game saved for them. The
+    /// height is 16 clicks from -100, and in range as 16 mm.
+    #[test]
+    fn the_sheet_says_what_form_a_value_is_in() {
+        let sheet = read_sheet(
+            "[ROD_LENGTH_LF]\nSHOW_CLICKS=2\nMIN=-100\nMAX=300\nSTEP=10\n\
+             [DAMP_FAST_REBOUND_LF]\nSHOW_CLICKS=1\nMIN=4484\nMAX=6200\nSTEP=143\n\
+             [CAMBER_LF]\nSHOW_CLICKS=0\nMIN=-5\nMAX=-0.5\nSTEP=1\n",
+        );
+        for (at, read, form, value) in [
+            (0, 16.0, Form::Click, 60.0),
+            (1, 38.0, Form::Steps, 5434.0),
+            (2, -27.0, Form::Tenths, -2.7),
+        ] {
+            let a = &sheet[at];
+            assert_eq!(a.form_of(read), Some(form), "{}", a.key);
+            assert!((a.as_value(read, form) - value).abs() < 1e-9, "{}", a.key);
+            assert_eq!(a.as_written(value, form), read, "{}", a.key);
+        }
+        assert_eq!(sheet[0].form_of(41.0), None, "past the end of the travel");
+        assert!((sheet[2].snap(-3.33) + 3.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_value_nobody_moved_stays_off_the_grid() {
+        let sheet = read_sheet("[DIFF_COAST]\nSHOW_CLICKS=0\nMIN=15\nMAX=85\nSTEP=10\n");
+        let saved = "[DIFF_COAST]\nVALUE=50\n";
+        let same = BTreeMap::from([("DIFF_COAST".to_string(), 50.0)]);
+        assert_eq!(with_values(saved, &sheet, &same), saved);
     }
 
     #[test]

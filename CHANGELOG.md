@@ -32,6 +32,11 @@ All notable changes to this project will be documented in this file.
 - **A spotter on the team radio**: a car left, right or on both sides, clear,
   and a faster class behind. In subtitles; the recorded voice does not have
   these lines yet. It can be switched off in the settings.
+- **Two setups side by side**, in the garage's own numbers and in plain words:
+  only what differs, an axle that agrees as one line, and what each setting
+  does. The engineer's change, or one setting out of somebody else's setup, can
+  be saved as a new setup; the one it came from is never touched. In the core;
+  the window's SETUP tab is being built on it.
 - **A driver's journal.** Each session leaves a short page on this computer:
   lap times, and what the corners cost and why. PROGRESS, on the ANALYSIS tab,
   says whether you are really quicker, which corners keep costing time and what
@@ -44,6 +49,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A setup's numbers are read in the form the car's sheet gives.** A ride
+  height of 16 clicks was taken for 16 mm, and some damper settings and every
+  camber of the cars Assetto Corsa ships were not understood at all.
 - Russian advice gives seconds as «с» and not as a Latin "s".
 - Russian brake findings read as a sentence: «Передние тормоза перегреты».
 - **rFactor 2 no longer crashes at startup after SET UP.** 0.6.0 wrote the
