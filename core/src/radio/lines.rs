@@ -81,6 +81,13 @@ pub enum Event {
     LastMinute,
     /// The driver's place in a race, once it has changed and held.
     Position,
+    /// The race plan the driver follows: come in at the end of this lap.
+    PlanBox,
+    /// The same plan: the stop can be made from this lap on.
+    PlanWindow,
+    /// The same plan needs a stop more than it has, and a saving a driver can
+    /// make would spare it.
+    PlanSave,
     /// The spotter's, from [`crate::spotter::Spotted`].
     CarLeft,
     CarRight,
@@ -223,6 +230,25 @@ pub const LINES: &[Line] = &[
         said: "You've got fuel for {n} more laps.",
         values: Some((2, 40)),
     },
+    // ── The race plan ────────────────────────────────────────────────────
+    event(
+        "plan.box",
+        Urgent,
+        Event::PlanBox,
+        "Box this lap, box this lap.",
+    ),
+    event(
+        "plan.window",
+        Report,
+        Event::PlanWindow,
+        "The pit window is open.",
+    ),
+    event(
+        "plan.save",
+        Report,
+        Event::PlanSave,
+        "Save fuel. A little every lap, and it saves us a stop.",
+    ),
     // ── The spotter ──────────────────────────────────────────────────────
     // Two words, because the driver has the time for two.
     event("spot.left", Urgent, Event::CarLeft, "Car left."),
@@ -425,6 +451,9 @@ pub const LINES: &[Line] = &[
 /// has spoken it — a test fails while a line here has a clip, and while a
 /// line without one is not here.
 pub const NOT_RECORDED: &[&str] = &[
+    "plan.box",
+    "plan.window",
+    "plan.save",
     "spot.left",
     "spot.right",
     "spot.both",

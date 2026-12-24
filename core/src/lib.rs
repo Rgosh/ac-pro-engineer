@@ -59,6 +59,8 @@ pub mod net;
 pub mod overlay;
 pub mod plain_name;
 pub mod process;
+/// The whole race: stops, fuel, pit windows, and whether the plan still holds.
+pub mod race_plan;
 pub mod radio;
 pub mod readiness;
 pub mod records;

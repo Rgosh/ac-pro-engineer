@@ -11,7 +11,8 @@
 //!    [`lines::LINES`], or an event: the radio check, a personal best (of
 //!    the session, or of every session kept), how far a lap was off the best,
 //!    three steady laps, fuel every few laps, the start of a drift — and in a
-//!    race, the laps or minutes left and a place gained or lost. One line
+//!    race, the laps or minutes left, a place gained or lost, and the calls
+//!    of the race plan the driver chose to follow. One line
 //!    about pace a lap, the best news of them. A finding is said once and then
 //!    not again for [`REPEAT_AFTER`], unless it gets worse.
 //! 2. **What first.** Urgent before anything (a locking rear, fuel gone),
@@ -110,6 +111,9 @@ pub struct Moment<'a> {
     pub fuel_laps: Option<f32>,
     /// The engineer reads the driving as a drift (see [`crate::drift`]).
     pub drifting: bool,
+    /// What the race plan has to say, while there is something — see
+    /// [`crate::race_plan::live`]. Held from tick to tick; said once.
+    pub plan: Option<crate::race_plan::live::Call>,
     /// What the spotter has to say this tick.
     pub spotted: Option<Spotted>,
     /// Somebody is alongside.
@@ -189,6 +193,9 @@ pub struct Radio {
     place_called: Option<u64>,
     lap_seen: i32,
     was_drifting: bool,
+    /// The last call of the race plan passed on.
+    planned: Option<crate::race_plan::live::Call>,
+    russian: bool,
     /// How long each clip lasts, from the voice pack, for when the subtitle
     /// comes down. Without a pack a line is timed by its words.
     lengths: HashMap<String, f32>,
@@ -212,7 +219,9 @@ impl Radio {
             self.spotting = None;
             return None;
         }
+        self.russian = m.russian;
         self.notice_events(m);
+        self.notice_the_plan(m);
         self.notice_advice(m);
 
         let calm = m.brake < 0.05 && m.lateral_g.abs() < 0.6;
@@ -355,6 +364,26 @@ impl Radio {
         self.was_drifting = m.drifting;
     }
 
+    /// A call of the race plan's, once each. The plan decides that there is
+    /// one; here only whether it has been passed on already.
+    fn notice_the_plan(&mut self, m: &Moment<'_>) {
+        use crate::race_plan::live::Call as Plan;
+        let Some(call) = m.plan else {
+            // Not forgotten: the same call a moment later is not a new one.
+            return;
+        };
+        if self.planned.is_some_and(|last| last.same_as(&call)) {
+            return;
+        }
+        self.planned = Some(call);
+        let event = match call {
+            Plan::Box { .. } => Event::PlanBox,
+            Plan::WindowOpen { .. } => Event::PlanWindow,
+            Plan::SaveFuel { .. } => Event::PlanSave,
+        };
+        self.event(event, None, m.now_ms, call.detail(m.russian));
+    }
+
     /// Minutes left in a race to a clock, and a place that has changed.
     fn notice_the_race(&mut self, m: &Moment<'_>) {
         if !m.race {
@@ -464,7 +493,10 @@ impl Radio {
         // by the cooldown; one that is news once is. **A best is news every
         // time**: two bests three minutes apart are two things worth hearing,
         // and the cooldown silenced the second.
-        let news = matches!(event, Event::PersonalBest | Event::BestEver);
+        let news = matches!(
+            event,
+            Event::PersonalBest | Event::BestEver | Event::PlanBox
+        );
         if value.is_none() && !news && self.recently(line, now, 0) {
             return;
         }
@@ -526,7 +558,12 @@ impl Radio {
             over_another: false,
             said: lines::spoken(line, value),
             subtitle: Subtitle {
-                text: lines::spoken(line, value),
+                // A line with a number in it is not in the dictionary, and
+                // falls back to what is said.
+                text: match value {
+                    None => crate::i18n::translate(line.said, self.russian).to_string(),
+                    Some(_) => lines::spoken(line, value),
+                },
                 detail,
                 style: Some(line.style),
                 critical: critical || urgent,
@@ -600,6 +637,7 @@ pub struct Station {
     /// Where the car is — car, circuit, layout — and this driver's own best
     /// there, read from the records once each time the place changes.
     here: Option<([String; 3], i32)>,
+    plan: Option<crate::race_plan::live::Call>,
     /// See [`Self::hold_clock`].
     held_ms: Option<u64>,
     rivals: Rivals,
@@ -625,11 +663,19 @@ impl Station {
             sound: None,
             started: std::time::Instant::now(),
             here: None,
+            plan: None,
             held_ms: None,
             rivals: Rivals::default(),
             spotter: Spotter::default(),
             spotted: None,
         }
+    }
+
+    /// What the race plan calls for now, from
+    /// [`Planner::call`](crate::race_plan::live::Planner::call). Set before
+    /// [`Station::tick`], every tick or when it changes.
+    pub fn set_plan(&mut self, call: Option<crate::race_plan::live::Call>) {
+        self.plan = call;
     }
 
     /// Look at the cars around, before [`Self::tick`] on the same reading.
@@ -726,6 +772,7 @@ impl Station {
             position: session.position,
             fuel_laps: (fuel > 0.0).then_some(fuel),
             drifting: engineer.drifting(session),
+            plan: self.plan,
             spotted: spotted.filter(|_| config.spotter),
             alongside: config.spotter && (beside.left || beside.right),
             russian: engineer.is_ru(),
@@ -1030,6 +1077,46 @@ mod tests {
             said.extend(radio.tick(&m));
         }
         assert!(keys(&said).is_empty(), "{said:?}");
+    }
+
+    /// The plan holds its call for as long as it is true, and the radio says
+    /// it once — in the screen's language, with the litres under it. A second
+    /// stop is news; the window moving by a lap is not.
+    #[test]
+    fn a_call_of_the_race_plan_is_said_once() {
+        use crate::race_plan::live::Call as Plan;
+        let mut radio = Radio::new();
+        let mut said = Vec::new();
+        let boxed = |lap| Plan::Box {
+            lap,
+            add_l: 61.0,
+            tyres: true,
+        };
+        let open = |latest| Plan::WindowOpen { lap: 20, latest };
+        let calls = [
+            (0, None),
+            (20_000, Some(open(24))),
+            (60_000, Some(open(23))),
+            (100_000, None),
+            (110_000, Some(boxed(20))),
+            (180_000, None),
+            (200_000, Some(boxed(31))),
+        ];
+        for t in (0..260_000).step_by(50) {
+            let mut m = moment(t, &[]);
+            m.russian = true;
+            m.plan = calls.iter().rev().find(|(from, _)| t >= *from).unwrap().1;
+            said.extend(radio.tick(&m));
+        }
+        assert_eq!(
+            keys(&said),
+            ["plan.window", "plan.box", "plan.box"],
+            "{said:?}"
+        );
+        let call = said.iter().rfind(|call| call.key == "plan.box").unwrap();
+        assert_eq!(call.style, Style::Urgent);
+        assert!(call.subtitle.detail.contains("61.0"), "{:?}", call.subtitle);
+        assert_ne!(call.subtitle.text, call.said, "the subtitle is translated");
     }
 
     #[test]

@@ -337,6 +337,14 @@ pub struct AppState {
     /// The engineer on the radio: what to say, said, and its subtitle. See
     /// `ac_core::radio::Station`.
     pub radio: ac_core::radio::Station,
+    /// The whole race: its plans, and how the one followed is holding. See
+    /// `ac_core::race_plan`.
+    pub race_plan: ac_core::race_plan::live::Planner,
+    /// What the driver typed about the race, and the file it is typed into.
+    /// `None` reads nothing off this machine, which is what a test wants.
+    pub race_typed: ac_core::race_plan::Typed,
+    pub race_file: Option<ac_core::race_plan::store::Store>,
+    race_file_looked: Option<Instant>,
     /// The port the stream overlay is being served on, as last applied.
     obs_applied: Option<u16>,
     /// What the engineer said last session in this car at this track, so it
@@ -632,6 +640,10 @@ impl AppState {
             track_sector_count: DEFAULT_SECTOR_COUNT,
             recommendations: Vec::new(),
             radio: ac_core::radio::Station::new(),
+            race_plan: ac_core::race_plan::live::Planner::new(),
+            race_typed: ac_core::race_plan::Typed::default(),
+            race_file: (!cfg!(test)).then(ac_core::race_plan::store::Store::new),
+            race_file_looked: None,
             obs_applied: None,
             last_time: None,
             followup: ac_core::followup::store::Store::new(),
@@ -1440,6 +1452,43 @@ impl AppState {
         let reading = self.reading.get_or_insert_with(Reading::default);
         reading.car = car;
         reading.session = session;
+        self.plan_the_race();
+    }
+
+    /// Keep the race plan level with the driving, and tell the radio.
+    ///
+    /// The planner answers at once unless something it rests on changed. What
+    /// was typed is looked for every couple of seconds rather than every tick:
+    /// the window writes that file, and this is how it reaches here without a
+    /// restart.
+    pub fn plan_the_race(&mut self) {
+        const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+        if self
+            .race_file_looked
+            .is_none_or(|when| when.elapsed() >= LOOK_EVERY)
+        {
+            self.race_file_looked = Some(Instant::now());
+            if let Some(typed) = self.race_file.as_mut().and_then(|file| file.changed()) {
+                self.race_typed = typed;
+            }
+        }
+        let settings = ac_core::race_plan::facts::Settings::of(&self.config);
+        // The demo's laps carry names a person can read, and its reading the
+        // game's own: the same car under two names.
+        let demo = self.is_demo_mode.then(|| {
+            self.reading.clone().map(|mut reading| {
+                reading.fixed.car_model = self.session_info.car_name.clone();
+                reading.fixed.track = self.session_info.track_name.clone();
+                reading
+            })
+        });
+        let reading = match &demo {
+            Some(posed) => posed.as_ref(),
+            None => self.reading.as_ref(),
+        };
+        self.race_plan
+            .observe(reading, &self.analyzer.laps, &self.race_typed, &settings);
+        self.radio.set_plan(self.race_plan.call());
     }
 
     pub fn car(&self) -> Option<&Car> {
@@ -1576,6 +1625,7 @@ impl AppState {
             self.engineer.stats.current_delta = delta;
         }
 
+        self.plan_the_race();
         // Put away above; borrowed back from there, a field apart from the
         // radio's own.
         if let Some(reading) = &self.reading {

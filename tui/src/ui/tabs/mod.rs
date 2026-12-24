@@ -4,6 +4,7 @@ pub mod engineer;
 pub mod ffb;
 pub mod guide;
 pub mod lan;
+pub(crate) mod race_plan;
 pub mod settings;
 pub mod setup;
 pub mod strategy;

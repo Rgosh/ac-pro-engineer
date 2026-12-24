@@ -35,9 +35,19 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     let gfx = *gfx_ref;
     let phys = *phys_ref;
 
+    // The plan beside the pace that made it, and above it where there is no
+    // room for two.
+    let narrow = area.width < 110;
     let v_layout = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .constraints(match narrow {
+            true => vec![
+                Constraint::Percentage(40),
+                Constraint::Percentage(40),
+                Constraint::Percentage(20),
+            ],
+            false => vec![Constraint::Percentage(45), Constraint::Percentage(55)],
+        })
         .split(area);
 
     let top_layout = Layout::default()
@@ -55,7 +65,20 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     render_tyres_strategy(f, top_right_layout[0], app, &phys);
     render_environment(f, top_right_layout[1], app, &gfx, &phys);
 
-    render_pace_history(f, v_layout[1], app);
+    match v_layout.get(2) {
+        Some(below) => {
+            super::race_plan::render(f, v_layout[1], app);
+            render_pace_history(f, *below, app);
+        }
+        None => {
+            let beside = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+                .split(v_layout[1]);
+            super::race_plan::render(f, beside[0], app);
+            render_pace_history(f, beside[1], app);
+        }
+    }
 }
 
 fn render_pace_history(f: &mut Frame<'_>, area: Rect, app: &AppState) {
