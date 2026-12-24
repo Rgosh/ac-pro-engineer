@@ -36,6 +36,11 @@ All notable changes to this project will be documented in this file.
   lap times, and what the corners cost and why. PROGRESS, on the ANALYSIS tab,
   says whether you are really quicker, which corners keep costing time and what
   to work on next. Nothing in it is sent anywhere, and it can be switched off.
+- **A race plan.** The fastest race, the one with the fewest stops and the
+  safest are worked out with their pit windows, and the one you follow is held
+  against the race as it goes. The radio says when the window opens and when to
+  box, in subtitles for now. Pit loss, refuelling and tyre times are
+  assumptions until you type your own, and are marked as such.
 
 ### Fixed
 
