@@ -239,3 +239,26 @@ Check, because the headers do not say or are known to be wrong elsewhere:
 - The iRacing month timed so that the recordings happen inside it.
 - A yes before any of this is announced: the site's `/games/` table and the
   listings say "planned" until a game is done by the rule above.
+
+#### What 25 December established about Assetto Corsa EVO
+
+Version 0.10.2, shared memory "1.0", under Proton, driven through a practice, a
+qualifying and the start of a race with nine of the computer's cars. **It is
+playable since then**; the pages are in `tests_suite/src/assetto_corsa_evo_pages`.
+
+- The published header's offsets hold. Its comments do not everywhere: the
+  place counts from nought, `padLife` is metres of pad and `discLife` repeats it,
+  the longitudinal g is the third of the three and not the second.
+- The static page is written once for an event. Its session is number 0,
+  "Practice", in the qualifying and in the race after it. A race has
+  `total_lap` above nought and `lights_on` at −1.
+- Published and always nought: tyre wear, the number of tyres off the track, the
+  gaps ahead and behind, and the tread's temperatures on the physics page. The
+  graphics page has those, as the left edge and the right one of every tyre and
+  not as the inner and the outer: over 100 seconds the first warmed on all four
+  in right-handers and cooled on all four in left-handers.
+- `carDamage` counts something on a car nobody has touched: not read.
+- The clock of the first race lap began again at 73 seconds, on the game's own
+  screen too; the lap was still given its whole time.
+- **Not seen yet:** a race against the clock, another car's class, rain, a pit
+  stop with work done, more than one player.

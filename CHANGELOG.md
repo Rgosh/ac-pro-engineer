@@ -11,9 +11,14 @@ All notable changes to this project will be documented in this file.
   everybody around you. The game has to be told to share its data: Options,
   System, Shared Memory, "Project CARS 2". It publishes no wheel slip, and its
   setups are not read.
-- **Drafted readers for Assetto Corsa EVO, Le Mans Ultimate and iRacing**,
-  from their published headers. None has been run against its game, so all
-  three are still listed as planned; `ACPE_DRAFT_GAMES=1`
+- **Assetto Corsa EVO**, driven through a race weekend at Paul Ricard and
+  compared with the game's own screen: the car, the lap and whether it counts,
+  tyre pressures and temperatures across the tread, brakes and pads, fuel, the
+  pits and everybody around you. There is nothing to switch on in the game. It
+  publishes no tyre wear and no sectors, and its setups are not read. The game is in early access and may change what it publishes.
+- **Drafted readers for Le Mans Ultimate and iRacing**,
+  from their published headers. Neither has been run against its game, so both
+  are still listed as planned; `ACPE_DRAFT_GAMES=1`
   makes them selectable for a first drive, and the `game_probe` example prints
   what they read. What each still needs is in `docs/plan-more-sims.md`.
 - **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**

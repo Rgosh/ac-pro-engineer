@@ -1,7 +1,7 @@
 //! Assetto Corsa EVO's numbers, in the program's units and conventions.
 
 use super::layout::{fixed as fx, graphics as gx, physics as ph};
-use crate::games::around::{Around, OtherCar};
+use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::page::{f32_at, f32s_at, i32_at, text_at, u8_at, u32_at};
 use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status};
 
@@ -17,8 +17,19 @@ fn status_of(raw: i32) -> Status {
     }
 }
 
-fn session_kind_of(raw: i32) -> SessionKind {
-    match raw {
+/// **A race is told by its laps, or its start lights.** The page with the session's number and name
+/// is written when the event is loaded and never again: all through a race
+/// weekend it says number 0, "Practice". So a qualifying session after a
+/// practice reads as practice, which asks the engineer for the same things.
+fn session_kind_of(g: &[u8], s: &[u8]) -> SessionKind {
+    if i32_at(g, gx::TOTAL_LAPS) > 0 || i32_at(g, gx::START_LIGHTS) != 0 {
+        return SessionKind::Race;
+    }
+    let name = text_at(s, fx::SESSION_NAME, NAME).to_ascii_lowercase();
+    let is = |word: &str| name.contains(word);
+    match i32_at(s, fx::SESSION) {
+        _ if is("practice") || is("warm") => SessionKind::Practice,
+        _ if is("quali") => SessionKind::Qualifying,
         0 => SessionKind::TimeAttack,
         1 => SessionKind::Race,
         2 => SessionKind::HotStint,
@@ -41,6 +52,14 @@ fn car_of(p: &[u8], g: &[u8]) -> Car {
     let on = |at: usize| if i32_at(p, at) != 0 { 1.0 } else { 0.0 };
     // A signed byte; negative is a car without the system.
     let level = |at: usize| (u8_at(g, at) as i8).max(0) as i32;
+    // Front left, front right, rear left, rear right: the inner edge is the
+    // right one on the left of the car.
+    let tread = |edge: fn(bool) -> usize| {
+        std::array::from_fn(|wheel| {
+            let at = gx::TREAD + wheel * gx::TYRE_SIZE;
+            f32_at(g, at + edge(wheel % 2 == 0) * 4)
+        })
+    };
     Car {
         speed_kmh: f32_at(p, ph::SPEED_KMH),
         rpm: i32_at(p, ph::RPM),
@@ -55,10 +74,11 @@ fn car_of(p: &[u8], g: &[u8]) -> Car {
         wheel_load: f32s_at(p, ph::WHEEL_LOAD),
         tyre_pressure_psi: f32s_at(p, ph::TYRE_PRESSURE),
         tyre_core_temp_c: f32s_at(p, ph::TYRE_CORE_TEMP),
-        tyre_temp_inner_c: f32s_at(p, ph::TREAD_INNER),
-        tyre_temp_middle_c: f32s_at(p, ph::TREAD_MIDDLE),
-        tyre_temp_outer_c: f32s_at(p, ph::TREAD_OUTER),
+        tyre_temp_inner_c: tread(|left| if left { 2 } else { 0 }),
+        tyre_temp_middle_c: tread(|_| 1),
+        tyre_temp_outer_c: tread(|left| if left { 0 } else { 2 }),
         brake_temp_c: f32s_at(p, ph::BRAKE_TEMP),
+        brake_pad_mm: f32s_at::<4>(p, ph::PAD).map(|metres| metres * 1000.0),
         camber_rad: f32s_at(p, ph::CAMBER),
         suspension_travel: f32s_at(p, ph::SUSPENSION_TRAVEL),
         ride_height_m: f32s_at(p, ph::RIDE_HEIGHT),
@@ -75,17 +95,21 @@ fn car_of(p: &[u8], g: &[u8]) -> Car {
         local_velocity_ms: f32s_at(p, ph::LOCAL_VELOCITY),
         reference_delta_s: i32_at(g, gx::DELTA_MS) as f32 / 1000.0,
         pit_limiter: i32_at(p, ph::PIT_LIMITER) != 0,
-        // Tyre wear, pad life and damage wait for a recording to say which way
-        // they count. So does the force feedback: said to be newton metres
-        // here and a fraction in the games before it, and newton metres read
-        // as a fraction is a wheel clipping on every frame.
+        // Tyre wear stays at zero for as long as anybody has driven, and the
+        // damage counts something on a car nobody has touched. The force
+        // feedback is said to be newton metres here and a fraction in the
+        // games before it, and newton metres read as a fraction is a wheel
+        // clipping on every frame.
         ..Car::default()
     }
 }
 
-/// The other cars: two halves of an id and a point in space. Which way the
-/// driver's car points is not read, so the spotter has no side to call.
-fn others_of(g: &[u8]) -> Around {
+/// The other cars: two halves of an id and a point in space.
+///
+/// Which side is left comes off the driver's own four tyres, as it does in
+/// Competizione: the front left minus the front right *is* left. The game's
+/// world is the program's own, east, up and south.
+fn around_of(p: &[u8], g: &[u8]) -> Around {
     let me = u128_at(g, gx::PLAYER_ID);
     let cars = (0..gx::MAX_CARS)
         .map(|n| (u128_at(g, gx::CAR_IDS + n * 16), n))
@@ -94,14 +118,29 @@ fn others_of(g: &[u8]) -> Around {
         .filter(|(_, at)| *at != [0.0; 3])
         .map(|(id, at)| OtherCar {
             // Folded down: it has to tell sixty cars apart and no more.
-            id: (id ^ (id >> 32) ^ (id >> 64) ^ (id >> 96)) as u32 as i32,
+            // Below nought, because nobody would know the car by it. Nor by
+            // its place in this list, which is not the number on its door.
+            id: (id ^ (id >> 32) ^ (id >> 64) ^ (id >> 96)) as i32 | i32::MIN,
             position_m: Some(at),
             ..OtherCar::default()
         })
         .collect();
+    let [fl, fr, rl, rr] = std::array::from_fn(|wheel| f32s_at::<3>(p, ph::CONTACT + wheel * 12));
+    let across = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+        std::array::from_fn(|axis| a[axis] + b[axis] - c[axis] - d[axis])
+    };
     Around {
         cars,
-        ..Around::default()
+        facing: Facing::new(across(fl, fr, rl, rr), across(fl, rl, fr, rr)),
+        beside: None,
+    }
+}
+
+/// From one; nobody has a place in a session with no cars in it.
+fn place_of(g: &[u8]) -> i32 {
+    match i32_at(g, gx::CARS) {
+        cars if cars > 0 => i32_at(g, gx::PLACE).max(0) + 1,
+        _ => 0,
     }
 }
 
@@ -127,18 +166,19 @@ pub fn reading_of(p: &[u8], g: &[u8], s: &[u8]) -> Option<Reading> {
     capabilities.tyre_edge_temps =
         measured(&car.tyre_temp_inner_c) && measured(&car.tyre_temp_outer_c);
     capabilities.ride_height = measured(&car.ride_height_m);
+    capabilities.brake_wear = measured(&car.brake_pad_mm);
 
     Some(Reading {
         session: Session {
             status: status_of(i32_at(g, gx::STATUS)),
-            kind: session_kind_of(i32_at(s, fx::SESSION)),
+            kind: session_kind_of(g, s),
             completed_laps,
             total_laps: i32_at(g, gx::TOTAL_LAPS).max(0),
-            position: i32_at(g, gx::PLACE),
+            position: place_of(g),
             current_lap_ms: i32_at(g, gx::CURRENT_LAP_MS).max(0),
             last_lap_ms: lap_ms(i32_at(g, gx::LAST_LAP_MS)),
             best_lap_ms: lap_ms(i32_at(g, gx::BEST_LAP_MS)),
-            session_time_left_ms: i32_at(g, gx::TIME_LEFT_MS).max(0) as f32,
+            session_time_left_ms: time_left_of(g),
             track_position,
             distance_travelled_m: (completed_laps.max(0) as f32 + track_position) * length,
             car_position_m: position_of(g),
@@ -164,8 +204,17 @@ pub fn reading_of(p: &[u8], g: &[u8], s: &[u8]) -> Option<Reading> {
         },
         car,
         capabilities,
-        around: Some(others_of(g)),
+        around: Some(around_of(p, g)),
     })
+}
+
+/// **A race of laps has no time left to it.** The page counts one down all the
+/// same, half an hour for ten laps, and the game's own screen shows the laps.
+fn time_left_of(g: &[u8]) -> f32 {
+    match i32_at(g, gx::TOTAL_LAPS) {
+        laps if laps > 0 => 0.0,
+        _ => i32_at(g, gx::TIME_LEFT_MS).max(0) as f32,
+    }
 }
 
 /// No lap yet is zero here; Kunos's own games say `i32::MAX`.
@@ -239,13 +288,12 @@ pub mod tests {
     /// Competizione has these fields and never fills them.
     #[test]
     fn a_field_nobody_fills_is_not_measured() {
-        let (mut p, g, s) = pages();
+        let (mut p, mut g, s) = pages();
         let r = reading_of(&p, &g, &s).expect("a packet");
         assert!(!r.capabilities.tyre_edge_temps && !r.capabilities.ride_height);
 
-        for at in [ph::TREAD_INNER, ph::TREAD_OUTER, ph::RIDE_HEIGHT] {
-            put(&mut p, at, 0.09f32.to_le_bytes());
-        }
+        put(&mut p, ph::RIDE_HEIGHT, 0.09f32.to_le_bytes());
+        floats(&mut g, gx::TREAD, &[60.0, 61.0, 62.0]);
         let r = reading_of(&p, &g, &s).expect("a packet");
         assert!(r.capabilities.tyre_edge_temps && r.capabilities.ride_height);
     }
@@ -287,6 +335,7 @@ pub mod tests {
         floats(&mut p, 44, &[1.5, 1.0, -2.0]);
         floats(&mut p, 268, &[0.05, 0.06]);
         floats(&mut p, 568, &[0.5, 0.25, 55.0]);
+        floats(&mut p, 740, &[0.03, 0.029, 0.028, 0.027]);
         for (at, first) in [
             (56, 1.0),
             (72, 11.0),
@@ -295,9 +344,6 @@ pub mod tests {
             (168, 41.0),
             (184, 51.0),
             (348, 61.0),
-            (368, 71.0),
-            (384, 81.0),
-            (400, 91.0),
         ] {
             floats(&mut p, at, &[first, first + 1.0, first + 2.0, first + 3.0]);
         }
@@ -305,6 +351,9 @@ pub mod tests {
             put(&mut p, at, i32::to_le_bytes(value));
         }
         put(&mut g, 184, (-250i32).to_le_bytes());
+        for (wheel, left) in [71.0, 74.0, 77.0, 80.0].into_iter().enumerate() {
+            floats(&mut g, 244 + wheel * 256, &[left, left + 1.0, left + 2.0]);
+        }
         g[1872] = 3;
         g[1874] = 4;
 
@@ -328,9 +377,10 @@ pub mod tests {
                 camber_rad: wheels(41.0),
                 suspension_travel: wheels(51.0),
                 brake_temp_c: wheels(61.0),
-                tyre_temp_inner_c: wheels(71.0),
-                tyre_temp_middle_c: wheels(81.0),
-                tyre_temp_outer_c: wheels(91.0),
+                brake_pad_mm: [0.03f32, 0.029, 0.028, 0.027].map(|metres| metres * 1000.0),
+                tyre_temp_inner_c: [73.0, 74.0, 79.0, 80.0],
+                tyre_temp_middle_c: [72.0, 75.0, 78.0, 81.0],
+                tyre_temp_outer_c: [71.0, 76.0, 77.0, 82.0],
                 ride_height_m: [0.05, 0.06],
                 brake_bias: 0.5625,
                 air_temp_c: 21.0,
@@ -359,7 +409,8 @@ pub mod tests {
         let mut p = p;
         for (at, value) in [
             (188, 45_000),
-            (2388, 6),
+            (2388, 5),
+            (2392, 20),
             (2396, 101_000),
             (2400, 99_000),
             (2524, 600_000),
@@ -395,7 +446,7 @@ pub mod tests {
                 current_lap_ms: 45_000,
                 last_lap_ms: 101_000,
                 best_lap_ms: 99_000,
-                session_time_left_ms: 600_000.0,
+                session_time_left_ms: 0.0,
                 track_position: 0.5,
                 distance_travelled_m: 12_500.0,
                 car_position_m: [123.0, 0.0, 0.0],
@@ -422,10 +473,12 @@ pub mod tests {
             }
         );
 
+        put(&mut g, 2544, 0i32.to_le_bytes());
         g[gx::VALID_LAP] = 0;
         g[3120] = 0;
         let r = reading_of(&p, &g, &s).expect("a packet");
         assert!(!r.session.lap_is_valid && !r.session.in_pit_lane);
+        assert_eq!(r.session.session_time_left_ms, 600_000.0);
     }
 
     #[test]
@@ -440,8 +493,16 @@ pub mod tests {
                 Status::Off
             ]
         );
+        assert_eq!([-1, 0, 1, i32::MAX].map(lap_ms), [0, 0, 1, 0]);
+        let mut g = vec![0u8; layout::GRAPHICS.1];
+        let session = |g: &[u8], number: i32, name: &str| {
+            let mut s = vec![0u8; layout::STATIC.1];
+            put(&mut s, fx::SESSION, number.to_le_bytes());
+            s[fx::SESSION_NAME..][..name.len()].copy_from_slice(name.as_bytes());
+            session_kind_of(g, &s)
+        };
         assert_eq!(
-            [-1, 0, 1, 2, 3].map(session_kind_of),
+            [-1, 0, 1, 2, 3].map(|number| session(&g, number, "")),
             [
                 SessionKind::Unknown,
                 SessionKind::TimeAttack,
@@ -450,7 +511,19 @@ pub mod tests {
                 SessionKind::Practice
             ]
         );
-        assert_eq!([-1, 0, 1, i32::MAX].map(lap_ms), [0, 0, 1, 0]);
+        assert_eq!(
+            ["Practice", "Qualifying", "Warmup"].map(|name| session(&g, 0, name)),
+            [
+                SessionKind::Practice,
+                SessionKind::Qualifying,
+                SessionKind::Practice
+            ]
+        );
+        for (race, value) in [(gx::TOTAL_LAPS, 10i32), (gx::START_LIGHTS, -1)] {
+            put(&mut g, race, value.to_le_bytes());
+            assert_eq!(session(&g, 0, "Practice"), SessionKind::Race);
+            put(&mut g, race, 0i32.to_le_bytes());
+        }
     }
 
     /// An empty slot in the list has the id of a player who is not in it.
@@ -459,6 +532,16 @@ pub mod tests {
         let mut g = vec![0u8; layout::GRAPHICS.1];
         floats(&mut g, gx::CAR_COORDINATES, &[1.0, 2.0, 3.0]);
         assert_eq!(position_of(&g), [0.0; 3]);
+    }
+
+    #[test]
+    fn the_leader_is_first_and_not_nought() {
+        let mut g = vec![0u8; layout::GRAPHICS.1];
+        assert_eq!(place_of(&g), 0, "nobody is racing");
+        put(&mut g, gx::CARS, 10i32.to_le_bytes());
+        assert_eq!(place_of(&g), 1);
+        put(&mut g, gx::PLACE, 9i32.to_le_bytes());
+        assert_eq!(place_of(&g), 10);
     }
 
     /// The two pages are written apart, so one has a packet before the other.
@@ -472,9 +555,9 @@ pub mod tests {
     /// Inner minus outer needs both.
     #[test]
     fn one_edge_of_a_tyre_is_no_spread_across_it() {
-        for only in [ph::TREAD_INNER, ph::TREAD_OUTER] {
-            let (mut p, g, s) = pages();
-            floats(&mut p, only, &[80.0; 4]);
+        for only in [gx::TREAD, gx::TREAD + 8] {
+            let (p, mut g, s) = pages();
+            floats(&mut g, only, &[80.0]);
             let r = reading_of(&p, &g, &s).expect("a packet");
             assert!(!r.capabilities.tyre_edge_temps);
         }

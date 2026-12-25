@@ -148,12 +148,15 @@ pub struct Rival {
 
 impl Rival {
     /// What to call it: the driver, the number on the door, or — in words, so
-    /// that it is not taken for that — the game's own number for the car.
+    /// that it is not taken for that — the game's own number for the car,
+    /// where it has one.
     pub fn label(&self, russian: bool) -> String {
         if !self.name.is_empty() {
             self.name.to_string()
         } else if !self.number.is_empty() {
             format!("#{}", self.number)
+        } else if self.id < 0 {
+            "another car".tr(russian).to_string()
         } else {
             tr_fmt("car {0}", russian, &[&self.id.to_string()])
         }
@@ -1125,6 +1128,11 @@ mod tests {
         assert_eq!(picture.ahead[0].laps_ahead, None);
         assert_eq!(picture.ahead[0].same_class, None);
         assert_eq!(picture.ahead[0].label(false), "car 1");
+        let keyed = Rival {
+            id: i32::MIN | 7,
+            ..picture.ahead[0]
+        };
+        assert_eq!(keyed.label(false), "another car", "a key is not a number");
     }
 
     /// A hairpin on the longest lap there is: the road is kept finely enough

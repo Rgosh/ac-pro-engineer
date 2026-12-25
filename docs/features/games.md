@@ -3,27 +3,27 @@
 # Games
 
 `games/assetto_corsa/`, `games/assetto_corsa_competizione/`, `games/rfactor2/`,
-`games/automobilista2/`, `games/registry.rs`.
+`games/automobilista2/`, `games/assetto_corsa_evo/`, `games/registry.rs`.
 
 One folder per game, each a `Source` that reads the game's shared memory into
 the same `Reading`, and says honestly what it can report in `Capabilities` —
 **"not measured" and "measured as zero" are different answers.**
 
-| | Assetto Corsa | Competizione | rFactor 2 | Automobilista 2 |
-|---|---|---|---|---|
-| Tyre temperatures across the tread | yes | no (core only) | yes | yes |
-| Tyre wear | yes | no | yes | yes |
-| Brake pad wear | no | yes | no | no |
-| Ride height | yes | no | yes | yes |
-| Wind | yes | no | yes | no (published, its unit unproven) |
-| Track grip as a number | yes | no (named states only) | no | no |
-| Wheel slip | yes | yes | yes | no |
-| Sector times | yes | yes | yes | yes |
-| Setups | read and written | no | read | no |
+| | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 |
+|---|---|---|---|---|---|
+| Tyre temperatures across the tread | yes | no (core only) | yes | yes | yes |
+| Tyre wear | yes | no | no (published, always nought) | yes | yes |
+| Brake pad wear | no | yes | yes | no | no |
+| Ride height | yes | no | yes | yes | yes |
+| Wind | yes | no | no | yes | no (published, its unit unproven) |
+| Track grip as a number | yes | no (named states only) | no | no | no |
+| Wheel slip | yes | yes | yes | yes | no |
+| Sector times | yes | yes | no | yes | yes |
+| Setups | read and written | no | no | read | no |
 
 `cargo run -p ac_core --example capability_matrix` prints the full table from
 the registry. Which game is read is a choice on the launcher (`config.game`),
-never a guess: the two Kunos games publish under the same shared-memory names.
+never a guess: Assetto Corsa and Competizione publish under the same shared-memory names.
 Where another of these games runs and the chosen one does not, the program says
 so and offers to switch.
 

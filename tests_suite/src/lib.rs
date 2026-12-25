@@ -18,6 +18,9 @@
 pub mod assetto_corsa_competizione_tests;
 
 #[cfg(test)]
+pub mod assetto_corsa_evo_tests;
+
+#[cfg(test)]
 pub mod assetto_corsa_tests;
 
 #[cfg(test)]

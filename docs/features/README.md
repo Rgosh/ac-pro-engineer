@@ -11,7 +11,7 @@ screens can tell a driver two different things about the same lap.
 | [Lap analysis](analysis.md) | corners, braking, the line in metres, the ideal lap, grip, shifts, slips, consistency |
 | [Strategy](strategy.md) | fuel, the stint, tyre and brake life, cold pressures |
 | [Drift and street runs](drift-and-street.md) | drift scoring and the coach, traffic runs, the engineer quiet while you slide |
-| [Games](games.md) | Assetto Corsa, Competizione, rFactor 2 and Automobilista 2, and what each measures |
+| [Games](games.md) | Assetto Corsa, Competizione, Assetto Corsa EVO, rFactor 2 and Automobilista 2, and what each measures |
 | [The network](network.md) | the frame, the whole session, finding each other |
 | [For the launcher](launcher.md) | content, physics tuning, career and special events, fair grids, servers, replays |
 

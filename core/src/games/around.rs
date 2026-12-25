@@ -23,7 +23,8 @@ pub const MOST_OTHERS: usize = 128;
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct OtherCar {
     /// The game's own number for the car, the same from one reading to the
-    /// next for as long as the car is there. Not a race number.
+    /// next for as long as the car is there. Not a race number. Below nought
+    /// where the game has none: it is a key then, and nobody is told it.
     pub id: i32,
     /// The driver, or empty where the game does not say.
     pub name: Name,

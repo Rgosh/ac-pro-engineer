@@ -52,20 +52,7 @@ fn sends_by_itself() -> bool {
     true
 }
 
-static DRAFTS: [(super::GameId, Backend); 7] = [
-    (
-        assetto_corsa_evo::GAME_ID,
-        draft(
-            assetto_corsa_evo::CAPABILITIES,
-            assetto_corsa_evo::PROCESS_NAMES,
-            assetto_corsa_evo::APP_ID,
-            assetto_corsa_evo::telemetry_is_reachable,
-            || {
-                Ok(Box::new(assetto_corsa_evo::AssettoCorsaEvo::connect()?)
-                    as Box<dyn Source + Send>)
-            },
-        ),
-    ),
+static DRAFTS: [(super::GameId, Backend); 6] = [
     (
         le_mans_ultimate::GAME_ID,
         Backend {
@@ -285,7 +272,6 @@ mod tests {
     #[test]
     fn a_draft_is_found_by_its_own_name() {
         for (id, app_id) in [
-            ("assetto_corsa_evo", 3_058_630),
             ("le_mans_ultimate", 2_399_420),
             ("iracing", 266_410),
             ("beamng_drive", 284_160),
@@ -295,7 +281,7 @@ mod tests {
         ] {
             assert_eq!(of(id).map(|draft| draft.app_id), Some(app_id), "{id}");
         }
-        for playable in ["assetto_corsa", "automobilista_2"] {
+        for playable in ["assetto_corsa", "automobilista_2", "assetto_corsa_evo"] {
             assert!(of(playable).is_none(), "{playable} is no draft");
         }
     }

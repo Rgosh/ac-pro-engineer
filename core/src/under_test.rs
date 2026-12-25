@@ -9,26 +9,22 @@ use std::path::Path;
 /// `cfg!(test)` answers for one crate; this answers for the process, so a front
 /// end's own tests are known here too.
 pub fn running() -> bool {
-    std::env::current_exe().is_ok_and(|exe| is_a_test(&exe))
+    static ANSWER: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::current_exe().is_ok_and(|exe| is_a_test(&exe)));
+    *ANSWER
 }
 
 /// Cargo gives a test binary a name ending in the build's own sixteen hex
 /// digits, and no program anybody installs has one.
 ///
-/// **The name and not only the folder.** This asked whether the folder was
-/// `deps`; Cargo 1.100 builds tests into `build/<crate>/<hash>/out`, and there
-/// the answer was no.
+/// **The name and not the folder.** Cargo 1.100 builds tests into
+/// `build/<crate>/<hash>/out` where earlier ones had `deps`, and a program
+/// somebody keeps in a folder called `deps` is still their program.
 fn is_a_test(exe: &Path) -> bool {
-    let in_deps = exe
-        .parent()
-        .and_then(|dir| dir.file_name())
-        .is_some_and(|dir| dir == "deps");
-    let hashed = exe
-        .file_stem()
+    exe.file_stem()
         .and_then(|name| name.to_str())
         .and_then(|name| name.rsplit_once('-'))
-        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-    in_deps || hashed
+        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]
@@ -43,6 +39,7 @@ mod tests {
         assert!(!test("target/release/ac_pro_engineer"));
         assert!(!test("/opt/rg-pro-engineer-0.6.0/rg_pro_engineer.exe"));
         assert!(!test("/opt/rg_pro_engineer-linux"));
+        assert!(!test("/home/somebody/deps/rg_pro_engineer"));
     }
 
     #[test]

@@ -1,28 +1,11 @@
 use directories_next::ProjectDirs;
 
-/// Whether this is a program `cargo test` built: `deps/<crate>-<16 hex>`.
-///
-/// **Asked while running, because `cfg(test)` is only true of the crate under
-/// test**: to the terminal's tests, and to the window's, this one is an
+/// **A test gets a folder of its own.** `cfg(test)` is only true of the crate
+/// under test: to the terminal's tests, and to the window's, this one is an
 /// ordinary library, and it handed them the driver's own folder. Laps nobody
 /// drove were found in it.
-fn is_a_test() -> bool {
-    static ANSWER: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::current_exe().is_ok_and(|exe| built_as_a_test(&exe)));
-    *ANSWER
-}
-
-fn built_as_a_test(exe: &std::path::Path) -> bool {
-    let in_deps = exe.parent().and_then(|dir| dir.file_name()) == Some("deps".as_ref());
-    let hash = exe
-        .file_stem()
-        .and_then(|name| name.to_str()?.rsplit_once('-'))
-        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-    in_deps && hash
-}
-
 pub fn app_dir() -> PathBuf {
-    if is_a_test() {
+    if crate::under_test::running() {
         return std::env::temp_dir().join(format!("pro-engineer-test-{}", std::process::id()));
     }
     if let Some(proj) = ProjectDirs::from("com", "RaceEngineer", "RaceEngineer") {
@@ -56,7 +39,7 @@ impl Language {
     /// start reads the choice out of the settings.
     fn of_the_system() -> Self {
         // What a test expects to read does not depend on whose computer it is.
-        if is_a_test() {
+        if crate::under_test::running() {
             return Self::English;
         }
         #[cfg(windows)]
@@ -1497,11 +1480,6 @@ mod tests {
     fn a_test_never_sees_the_drivers_own_folder() {
         assert!(app_dir().starts_with(std::env::temp_dir()));
         assert_eq!(Language::of_the_system(), Language::English);
-        let is = |path: &str| built_as_a_test(std::path::Path::new(path));
-        assert!(is("/b/debug/deps/ac_tui-04b1cf57515178a7"));
-        assert!(!is("/b/release/rg_pro_engineer"));
-        assert!(!is("/home/somebody/deps/rg_pro_engineer"));
-        assert!(!is("/b/debug/ac_tui-04b1cf57515178a7"));
     }
 
     #[test]

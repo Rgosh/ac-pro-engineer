@@ -20,7 +20,9 @@
 
 use crate::games::registry::Game;
 use crate::games::registry::{self, Support};
-use crate::games::{GameId, assetto_corsa, assetto_corsa_competizione, automobilista2, rfactor2};
+use crate::games::{
+    GameId, assetto_corsa, assetto_corsa_competizione, assetto_corsa_evo, automobilista2, rfactor2,
+};
 use crate::i18n::{tr_fmt, translate};
 use std::path::PathBuf;
 
@@ -104,6 +106,7 @@ pub fn install_of(id: &str) -> Option<PathBuf> {
         }
         rfactor2::GAME_ID => crate::steam::install_dir(rfactor2::track::INSTALL_DIR),
         automobilista2::GAME_ID => crate::steam::install_dir("Automobilista 2"),
+        assetto_corsa_evo::GAME_ID => crate::steam::install_dir("Assetto Corsa EVO"),
         _ => None,
     }
 }

@@ -233,11 +233,21 @@ pub static GAMES: &[Game] = &[
         id: super::assetto_corsa_evo::GAME_ID,
         name: "Assetto Corsa EVO",
         short_name: "AC EVO",
-        support: Support::Planned {
-            needs: "A reader is drafted from the published header and has not met the game. \
-                    It is in early access and its telemetry has changed between versions, \
-                    so a recording has to say what it publishes.",
-        },
+        support: Support::Playable(Backend {
+            capabilities: super::assetto_corsa_evo::CAPABILITIES,
+            processes: super::assetto_corsa_evo::PROCESS_NAMES,
+            app_id: super::assetto_corsa_evo::APP_ID,
+            telemetry_is_reachable: super::assetto_corsa_evo::telemetry_is_reachable,
+            connect: || {
+                Ok(
+                    Box::new(super::assetto_corsa_evo::AssettoCorsaEvo::connect()?)
+                        as Box<dyn Source + Send>,
+                )
+            },
+            // Cars are packed, and nothing reads its setups yet.
+            scan_cars: |_| Vec::new(),
+            setups: None,
+        }),
     },
     Game {
         id: super::iracing::GAME_ID,
@@ -718,7 +728,7 @@ mod tests {
     /// agreed rather than whatever was easy.
     #[test]
     fn the_planned_list_is_the_one_that_was_agreed() {
-        for id in ["assetto_corsa_evo", "iracing", "le_mans_ultimate"] {
+        for id in ["iracing", "le_mans_ultimate"] {
             let game = by_id(id);
             assert!(game.is_some(), "{id} is in the table");
             assert!(
@@ -726,11 +736,11 @@ mod tests {
                 "{id} is not built yet"
             );
         }
-        // rFactor 2 left this list on 7 December and Automobilista 2 on the
-        // 25th: read, with a recording.
-        for id in ["rfactor2", "automobilista_2"] {
+        // rFactor 2 left this list on 7 December, Automobilista 2 and Assetto
+        // Corsa EVO on the 25th: read, with a recording.
+        for id in ["rfactor2", "automobilista_2", "assetto_corsa_evo"] {
             assert!(by_id(id).is_some_and(Game::is_playable), "{id}");
         }
-        assert_eq!(playable().count(), 4);
+        assert_eq!(playable().count(), 5);
     }
 }
