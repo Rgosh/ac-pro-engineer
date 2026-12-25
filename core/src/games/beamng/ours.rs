@@ -137,7 +137,9 @@ pub mod tests {
         );
         std::fs::read(file)
             .expect("a recording")
-            .chunks_exact(4 + PACKET)
+            .as_chunks::<{ 4 + PACKET }>()
+            .0
+            .iter()
             .map(|row| (crate::games::page::u32_at(row, 0), row[4..].to_vec()))
             .collect()
     }
