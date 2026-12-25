@@ -35,6 +35,7 @@ pub mod forza_horizon;
 pub mod iracing;
 pub mod le_mans_ultimate;
 pub mod page;
+pub mod raceroom;
 pub mod reading;
 pub mod registry;
 pub mod rfactor2;

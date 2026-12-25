@@ -270,6 +270,15 @@ pub static GAMES: &[Game] = &[
         },
     },
     Game {
+        id: super::raceroom::GAME_ID,
+        name: "RaceRoom Racing Experience",
+        short_name: "RaceRoom",
+        support: Support::Planned {
+            needs: "A reader is drafted from the game's own header and has not met the game. \
+                    Which way its world and its camber count has to be seen on a lap.",
+        },
+    },
+    Game {
         id: super::beamng::GAME_ID,
         name: "BeamNG.drive",
         short_name: "BeamNG",

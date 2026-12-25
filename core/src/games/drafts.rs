@@ -16,7 +16,7 @@
 use super::registry::{Backend, Connect, SetupStore};
 use super::{
     Source, assetto_corsa_evo, automobilista2, beamng, dirt_rally, forza_horizon, iracing,
-    le_mans_ultimate,
+    le_mans_ultimate, raceroom,
 };
 
 pub const SWITCH: &str = "ACPE_DRAFT_GAMES";
@@ -52,7 +52,7 @@ fn sends_by_itself() -> bool {
     true
 }
 
-static DRAFTS: [(super::GameId, Backend); 6] = [
+static DRAFTS: [(super::GameId, Backend); 7] = [
     (
         le_mans_ultimate::GAME_ID,
         Backend {
@@ -82,6 +82,16 @@ static DRAFTS: [(super::GameId, Backend); 6] = [
             iracing::APP_ID,
             iracing::telemetry_is_reachable,
             || Ok(Box::new(iracing::IRacing::connect()?) as Box<dyn Source + Send>),
+        ),
+    ),
+    (
+        raceroom::GAME_ID,
+        draft(
+            raceroom::CAPABILITIES,
+            raceroom::PROCESS_NAMES,
+            raceroom::APP_ID,
+            raceroom::telemetry_is_reachable,
+            || Ok(Box::new(raceroom::RaceRoom::connect()?) as Box<dyn Source + Send>),
         ),
     ),
     (
@@ -151,6 +161,7 @@ pub fn pages_of(app_id: u32) -> Vec<(&'static str, usize)> {
         le_mans_ultimate::APP_ID => vec![le_mans_ultimate::layout::PAGE],
         iracing::APP_ID => vec![iracing::PAGE],
         automobilista2::APP_ID => vec![automobilista2::layout::PAGE],
+        raceroom::APP_ID => vec![raceroom::layout::PAGE],
         _ => Vec::new(),
     }
 }
@@ -274,6 +285,7 @@ mod tests {
         for (id, app_id) in [
             ("le_mans_ultimate", 2_399_420),
             ("iracing", 266_410),
+            ("raceroom", 211_500),
             ("beamng_drive", 284_160),
             ("forza_horizon_5", 1_551_360),
             ("forza_horizon_4", 1_293_830),
@@ -301,6 +313,7 @@ mod tests {
         assert_eq!(pages_of(2_399_420), [("LMU_Data", 324_824)]);
         assert_eq!(pages_of(266_410), [("IRSDKMemMapFileName", 1_191_936)]);
         assert_eq!(pages_of(1_066_890), [("$pcars2$", 20_700)]);
+        assert_eq!(pages_of(211_500), [("$R3E", 44_024)]);
         assert_eq!(pages_of(244_210), [], "not a draft's to say");
     }
 

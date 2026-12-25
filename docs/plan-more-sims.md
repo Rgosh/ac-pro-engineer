@@ -171,6 +171,7 @@ unchanged: a recording pins the layout, and then the entry becomes `Playable`.
 | Le Mans Ultimate | `le_mans_ultimate` | Studio 397's header, as TinyPedal/pyLMUSharedMemory transcribes it | 2399420 |
 | iRacing | `iracing` | the SDK's header; variables are found by name | 266410 |
 | Automobilista 2 | `automobilista2` | the game's `SharedMemory.h` v14, as CREST2-AMS2 keeps it | 1066890 |
+| RaceRoom | `raceroom` | Sector3's `r3e.h` 3.6; cars and classes are numbers, named by the game's own `r3e-data.json` | 211500 |
 
 Four more send UDP themselves, so they need no bridge under Proton. Their
 option has to be switched on in the game once:
@@ -228,6 +229,10 @@ Check, because the headers do not say or are known to be wrong elsewhere:
   gravity.
 - **Forza Horizon:** suspension travel is sent as 0 to 1, and the bottoming
   rule reads metres; a fully extended wheel may set it off.
+- **RaceRoom:** where `r3e-data.json` lies in the game; whether z grows to the
+  north; whether a sector's time counts from the line; that wear is what is
+  left; the sign of camber and of the suspension's travel; which way the car
+  faces, which the spotter waits for.
 - **AMS2:** shared memory set to "Project CARS 2"; pressure really is PSI;
   tyre wear counts up from 0; the time remaining is milliseconds; tread left
   and right are the car's.
