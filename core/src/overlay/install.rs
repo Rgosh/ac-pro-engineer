@@ -705,17 +705,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp);
     }
 
+    /// Whether this run was asked to start the panel for real.
+    ///
+    /// **Not on somebody's own computer unasked**: both start a program, one
+    /// of them with a window, and an ordinary `cargo test` did that in the
+    /// middle of a race. GitHub's checks ask for it.
+    #[cfg(not(target_os = "windows"))]
+    fn asked_to_run_the_panel() -> bool {
+        let asked = std::env::var("ACPE_RUN_THE_PANEL").is_ok_and(|said| said == "1");
+        if !asked {
+            eprintln!("ACPE_RUN_THE_PANEL=1 runs the panel; skipping it");
+        }
+        asked
+    }
+
     /// Syntax checks and the SDK conformance tests prove the calls exist;
     /// this proves the script actually runs — that no field is nil, no
     /// arithmetic lands on a string, and every draw path completes. The only
     /// alternative is launching the game.
     ///
-    /// Skipped where luajit is not installed, so CI is unaffected. Linux only:
+    /// Skipped where luajit is not installed. Linux only:
     /// the harness reads the published frame back through its backing file,
     /// and only the Linux writer has one.
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn the_overlay_app_runs_under_luajit() {
+        if !asked_to_run_the_panel() {
+            return;
+        }
         if std::process::Command::new("luajit")
             .arg("-v")
             .output()
@@ -832,10 +849,13 @@ mod tests {
     /// That is the failure this catches and the other cannot, and it reached a
     /// tagged release before anyone looked at a screenshot.
     ///
-    /// Skipped where love is not installed, so CI is unaffected.
+    /// Skipped where love is not installed.
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn the_overlay_app_runs_under_love() {
+        if !asked_to_run_the_panel() {
+            return;
+        }
         if std::process::Command::new("love")
             .arg("--version")
             .output()

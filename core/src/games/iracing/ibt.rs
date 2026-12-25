@@ -40,7 +40,7 @@ use crate::games::reading::{COORD_X, COORD_Y, COORD_Z};
 use crate::games::{Capabilities, Car, Reading, Session};
 use crate::i18n::{Translate, tr_fmt};
 use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `irsdk_diskSubHeader`, straight after the header.
 mod disk {
@@ -266,6 +266,46 @@ impl Recording {
         }
         lines.join("\n")
     }
+}
+
+/// Where the sim writes its recordings, the likeliest first: the documents of
+/// the game's own Windows under Proton, and this computer's.
+///
+/// The last is there to say where to put one from another machine, whether or
+/// not the folder exists yet.
+pub fn folders() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "windows"))]
+    let proton = crate::steam::proton_documents_dir(&super::APP_ID.to_string());
+    #[cfg(target_os = "windows")]
+    let proton = None;
+    [proton, crate::steam::host_documents_dir()]
+        .into_iter()
+        .flatten()
+        .map(|documents| documents.join("iRacing").join("telemetry"))
+        .collect()
+}
+
+/// The recordings in these folders with when each was written, newest first
+/// and no more than `most`.
+pub fn recordings(folders: &[PathBuf], most: usize) -> Vec<(PathBuf, std::time::SystemTime)> {
+    let is_one = |path: &Path| {
+        path.extension()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("ibt"))
+    };
+    let mut found: Vec<_> = folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|files| files.flatten())
+        .map(|file| file.path())
+        .filter(|path| is_one(path))
+        .filter_map(|path| {
+            let about = std::fs::metadata(&path).ok().filter(|it| it.is_file())?;
+            Some((path, about.modified().ok()?))
+        })
+        .collect();
+    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    found.truncate(most);
+    found
 }
 
 /// Read a recording from disk. Reads the whole file a row at a time, which

@@ -113,6 +113,32 @@ jobs:
         if: matrix.name == 'linux'
         run: python3 tools/licences.py ac_tui THIRD-PARTY-LICENSES.txt --extra assets/licences --check
 
+  # The in-game panel, run for real by the two interpreters it meets. They
+  # start programs, so an ordinary `cargo test` leaves them out and only this
+  # asks for them.
+  panel:
+    name: in-game panel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: panel
+
+      - name: Install LuaJIT and LÖVE
+        run: sudo apt-get update && sudo apt-get install -y luajit love xvfb
+
+      - name: Run the panel
+        env:
+          ACPE_RUN_THE_PANEL: "1"
+        run: |
+          luajit -v
+          xvfb-run -a cargo test -p ac_core --lib --locked the_overlay_app_runs_under -- --nocapture
+
   # The release profile enables LTO and is only otherwise exercised when a tag
   # is pushed. Prove it links before release day. Kept off pull requests so
   # review turnaround stays fast.

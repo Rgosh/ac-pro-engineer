@@ -559,3 +559,36 @@ fn a_corrupted_file_is_an_answer_and_not_a_panic() {
         read_bounded(&broken);
     }
 }
+
+#[test]
+fn recordings_are_found_newest_first_and_nothing_else_is() {
+    let folder = std::env::temp_dir().join(format!("acpe-ibt-found-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("a folder.ibt")).expect("a scratch folder");
+    let start = std::time::SystemTime::UNIX_EPOCH;
+    for (name, age) in [
+        ("old.ibt", 1),
+        ("new.IBT", 3),
+        ("middle.ibt", 2),
+        ("notes.txt", 4),
+    ] {
+        let file = std::fs::File::create(folder.join(name)).expect("a file");
+        file.set_modified(start + std::time::Duration::from_secs(age))
+            .expect("its time");
+    }
+    let folders = [folder.join("not there"), folder.clone()];
+    let found = |most: usize| -> Vec<String> {
+        recordings(&folders, most)
+            .iter()
+            .map(|(path, _)| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into()
+            })
+            .collect()
+    };
+    assert_eq!(found(9), ["new.IBT", "middle.ibt", "old.ibt"]);
+    assert_eq!(found(1), ["new.IBT"]);
+    let _ = std::fs::remove_dir_all(&folder);
+}
