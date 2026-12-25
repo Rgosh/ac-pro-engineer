@@ -607,7 +607,7 @@ fn measure(stretch: &Stretch, trace: &[TelemetryPoint], number: usize) -> Option
     let throttle_delay_ms =
         throttle.and_then(|point| Some(time_at(trace, point)? - time_at(trace, slowest.distance)?));
 
-    let brake_point = brake_point(trace, stretch.start, slowest.distance);
+    let stop = stop_for(trace, stretch.start, slowest.distance);
 
     Some(Corner {
         number,
@@ -619,8 +619,8 @@ fn measure(stretch: &Stretch, trace: &[TelemetryPoint], number: usize) -> Option
         min_speed: slowest.speed,
         exit_speed: last.speed,
         peak_lat_g,
-        brake_point,
-        braking: brake_point.and_then(|start| braking(trace, start, slowest.distance)),
+        brake_point: stop.as_ref().map(|stop| stop.start),
+        braking: stop.and_then(|stop| braking(trace, stop.start, stop.over)),
         throttle_point: throttle,
         throttle_delay_ms,
         entry_time_ms: first.time_ms,
@@ -628,52 +628,91 @@ fn measure(stretch: &Stretch, trace: &[TelemetryPoint], number: usize) -> Option
     })
 }
 
-/// Where the braking for this corner started.
+/// One time the pedal went down, by index into the trace.
+struct Press {
+    on: usize,
+    last: usize,
+}
+
+/// The braking for a corner: where it started, and where it was over.
+struct Stop {
+    start: f32,
+    over: f32,
+}
+
+/// The braking for this corner.
 ///
 /// Looked for behind the corner as well as inside it, because braking for a
 /// corner happens on the straight before it — which is exactly the number a
 /// driver wants when they are asking whether they braked too early.
-fn brake_point(trace: &[TelemetryPoint], entry_index: usize, apex: f32) -> Option<f32> {
-    let entry_distance = trace.get(entry_index)?.distance;
-    let earliest = entry_distance - BRAKE_LOOKBACK;
+///
+/// **The last press before the apex, and every one that was the same stop.** A
+/// driver who brushed the brakes 200 m earlier and then lifted has not started
+/// braking for this corner there. One who stopped the car from 250, came off
+/// and touched the pedal again at the apex has not started there either: that
+/// touch hid a stop begun sixteen metres early at Les Combes, and the loss was
+/// charged to the straight. Presses are one stop when the pedal was up for less
+/// than a second and the car had not picked up speed in it.
+///
+/// It is over where the press that took the most speed off is.
+fn stop_for(trace: &[TelemetryPoint], entry_index: usize, apex: f32) -> Option<Stop> {
+    /// Milliseconds with the pedal up.
+    const SAME_STOP_MS: i32 = 1_000;
+    /// km/h.
+    const NOT_DRIVEN_ON: f32 = 5.0;
 
-    // The *last* braking application before the apex, not the first: a driver
-    // who brushed the brakes 200 m earlier and then lifted has not started
-    // braking for this corner there. Tracked as runs rather than by clearing on
-    // release, because on most corners the driver comes off the brakes exactly
-    // at the point this is trying to measure — clearing there threw away the
-    // only answer and reported a braked corner as taken flat.
-    let mut open: Option<f32> = None;
-    let mut last_finished: Option<f32> = None;
-
-    for point in trace.iter() {
+    let earliest = trace.get(entry_index)?.distance - BRAKE_LOOKBACK;
+    let mut presses: Vec<Press> = Vec::new();
+    let mut pressed = false;
+    for (index, point) in trace.iter().enumerate() {
         if point.distance < earliest {
             continue;
         }
         if point.distance > apex {
             break;
         }
-        if point.brake > BRAKE_ON {
-            if open.is_none() {
-                open = Some(point.distance);
-            }
-        } else if let Some(start) = open.take() {
-            last_finished = Some(start);
+        let on = point.brake > BRAKE_ON;
+        match presses.last_mut().filter(|_| pressed) {
+            Some(press) if on => press.last = index,
+            None if on => presses.push(Press {
+                on: index,
+                last: index,
+            }),
+            _ => {}
         }
+        pressed = on;
     }
 
-    // Still on the brakes at the apex is trail braking, and that run is the
-    // one; otherwise the most recent finished one.
-    open.or(last_finished)
+    let taken_off = |press: &Press| trace[press.on].speed - trace[press.last].speed;
+    let mut first = presses.pop()?;
+    let (mut most, mut over) = (taken_off(&first), first.last);
+    while let Some(before) = presses.pop() {
+        let (up, down) = (&trace[before.last], &trace[first.on]);
+        if down.time_ms - up.time_ms > SAME_STOP_MS || down.speed - up.speed > NOT_DRIVEN_ON {
+            break;
+        }
+        if taken_off(&before) > most {
+            (most, over) = (taken_off(&before), before.last);
+        }
+        first = before;
+    }
+    Some(Stop {
+        start: trace[first.on].distance,
+        over: trace
+            .get(over + 1)
+            .map_or(apex, |off| off.distance)
+            .min(apex),
+    })
 }
 
-/// Measure the braking that started at `start` and ended by the apex.
+/// Measure the braking that started at `start` and was over by `over`, which is
+/// the apex at the latest.
 ///
 /// The run is walked once. Everything reported comes off samples inside it —
 /// nothing is inferred from the speed at the ends, because a car that was
 /// already slowing before the pedal moved would then be credited to the
 /// braking.
-fn braking(trace: &[TelemetryPoint], start: f32, apex: f32) -> Option<Braking> {
+fn braking(trace: &[TelemetryPoint], start: f32, over: f32) -> Option<Braking> {
     let mut peak_pressure = 0.0f32;
     let mut peak_pressure_at: Option<i32> = None;
     let mut strongest_decel = 0.0f32;
@@ -685,7 +724,7 @@ fn braking(trace: &[TelemetryPoint], start: f32, apex: f32) -> Option<Braking> {
         if point.distance < start {
             continue;
         }
-        if point.distance > apex {
+        if point.distance > over {
             break;
         }
         if point.brake > BRAKE_ON {
@@ -1109,6 +1148,38 @@ mod tests {
         assert_eq!(sector_marks(&trace, &[30_000, 30_000, 30_000]).len(), 2);
     }
     use super::*;
+
+    /// A stop, and one more touch of the pedal in the corner itself.
+    #[test]
+    fn a_touch_at_the_apex_is_not_where_the_braking_began() {
+        let mut trace = trace_with_a_braking_zone();
+        let clean = detect(&trace)[0].clone();
+        // A tenth and a half later, with the car slowing on.
+        for point in &mut trace[315..320] {
+            point.brake = 0.3;
+        }
+        for (index, point) in trace[300..360].iter_mut().enumerate() {
+            point.speed = 150.0 - index.min(30) as f32;
+            point.time_ms = 30_000 + index as i32 * 20;
+        }
+        let touched = detect(&trace)[0].clone();
+        assert_eq!(touched.brake_point, clean.brake_point);
+        let mine = touched.braking.expect("it was braked for");
+        let theirs = clean.braking.expect("and so was this");
+        assert_eq!(mine.release, theirs.release, "and it is over where it was");
+        assert_eq!(mine.release_ms, theirs.release_ms);
+    }
+
+    /// A brush far down the straight is somebody lifting, not the stop.
+    #[test]
+    fn a_brush_long_before_the_stop_is_not_the_stop() {
+        let mut trace = trace_with_a_braking_zone();
+        for point in &mut trace[254..257] {
+            point.brake = 0.2;
+        }
+        let brake = detect(&trace)[0].brake_point.expect("it was braked for");
+        assert!((brake - 0.270).abs() < 0.0015, "{brake}");
+    }
 
     /// A braking zone built to known numbers: on the brakes from 0.270 to
     /// 0.300 of the lap, at 0.9 of the pedal until 0.285 and 0.4 after it, and

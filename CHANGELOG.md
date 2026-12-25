@@ -74,6 +74,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A stop begins where the brakes came on.** One more touch of the pedal at the
+  apex was taken for the braking, and the stop before it was charged to the
+  straight. A stop begun sixteen metres early at Les Combes read as four metres
+  late; it reads "Brake 16 m later" now.
 - **Assetto Corsa: a race is called a race.** The session's number was read one
   place out: a race showed as Qualifying, qualifying as Practice and practice as
   Booking. The fuel to the finish was therefore counted as if a race had no
