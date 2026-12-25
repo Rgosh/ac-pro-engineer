@@ -54,6 +54,13 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
     let driving = i32_at(p, IS_RACE_ON) != 0;
     let pedal = |at: usize| f32::from(u8_at(p, at)) / 255.0;
     let seconds = |at: usize| ms_of(f64::from(f32_at(p, at)));
+    // The game's axes are right, up and forwards, the car's and the world's
+    // alike, which is a mirror of ours: the side is turned in the one and the
+    // north in the other. **Worked out from the packet's description**, and
+    // not yet seen beside the game.
+    let [right, up, forward] = f32s_at::<3>(p, ACCELERATION).map(|a| a / G);
+    let [slides_right, rises, rolls] = f32s_at::<3>(p, VELOCITY);
+    let [east, height, north] = f32s_at::<3>(p, POSITION);
     Some(Reading {
         car: Car {
             speed_kmh: f32_at(p, SPEED) * 3.6,
@@ -62,9 +69,8 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
             throttle: pedal(THROTTLE),
             brake: pedal(BRAKE),
             clutch: pedal(CLUTCH),
-            // Right, up and forwards already.
-            acc_g: f32s_at::<3>(p, ACCELERATION).map(|a| a / G),
-            local_velocity_ms: f32s_at(p, VELOCITY),
+            acc_g: [-right, up, forward],
+            local_velocity_ms: [-slides_right, rises, rolls],
             suspension_travel: f32s_at(p, SUSPENSION_TRAVEL),
             tyre_core_temp_c: f32s_at::<4>(p, TYRE_TEMP).map(celsius),
             // Steering is a share of full lock with no lock given, fuel a
@@ -84,7 +90,7 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
             last_lap_ms: seconds(LAST_LAP),
             best_lap_ms: seconds(BEST_LAP),
             distance_travelled_m: f32_at(p, DISTANCE),
-            car_position_m: f32s_at(p, POSITION),
+            car_position_m: [east, height, -north],
             ..Session::default()
         },
         fixed: Fixed {
@@ -139,8 +145,8 @@ pub mod tests {
         let car = reading_of(&packet()).expect("a reading").car;
         assert_eq!((car.speed_kmh, car.rpm, car.gear), (180.0, 5400, 3));
         assert_eq!((car.throttle, car.brake, car.clutch), (1.0, 0.2, 0.4));
-        assert_eq!(car.acc_g, [1.0, 2.0, 3.0]);
-        assert_eq!(car.local_velocity_ms, [4.0, 5.0, 6.0]);
+        assert_eq!(car.acc_g, [-1.0, 2.0, 3.0]);
+        assert_eq!(car.local_velocity_ms, [-4.0, 5.0, 6.0]);
         assert_eq!(car.suspension_travel, [0.125, 0.25, 0.375, 0.5]);
         for (read, wanted) in car
             .tyre_core_temp_c
@@ -166,7 +172,7 @@ pub mod tests {
             (3250, 62_500, 61_500)
         );
         assert_eq!(session.distance_travelled_m, 900.0);
-        assert_eq!(session.car_position_m, [7.0, 8.0, 9.0]);
+        assert_eq!(session.car_position_m, [7.0, 8.0, -9.0]);
         assert_eq!(reading.fixed.car_model, "Car 1234");
         assert_eq!(reading.fixed.max_rpm, 8000);
         assert_eq!(reading.capabilities, super::super::CAPABILITIES);

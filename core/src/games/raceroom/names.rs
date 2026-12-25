@@ -50,10 +50,28 @@ impl Names {
                 })
                 .collect()
         };
-        Some(Self {
-            cars: table("cars"),
-            classes: table("classes"),
-        })
+        let (mut cars, classes) = (table("cars"), table("classes"));
+        // A car raced in several championships is listed once for each, tuned
+        // for it, and under the same name: a DTM Mercedes of 1995 and one of
+        // 2005 among them. Laps are kept by name, so the class tells them
+        // apart, and the number where the class is not named either.
+        let mut times: HashMap<String, usize> = HashMap::new();
+        for name in cars.values() {
+            *times.entry(name.clone()).or_default() += 1;
+        }
+        for (id, name) in &mut cars {
+            if times[name.as_str()] < 2 {
+                continue;
+            }
+            let class = whole["cars"][id.to_string()]["Class"]
+                .as_i64()
+                .and_then(|class| classes.get(&i32::try_from(class).ok()?));
+            *name = match class {
+                Some(class) => format!("{name} ({class})"),
+                None => format!("{name} ({id})"),
+            };
+        }
+        Some(Self { cars, classes })
     }
 
     /// The car, or its number where nothing here knows it: a car without a
@@ -106,6 +124,27 @@ pub mod tests {
         );
         assert_eq!(names.class(99), "");
         assert_eq!(Names::default().car(7), "RaceRoom 7");
+    }
+
+    #[test]
+    fn two_cars_of_one_name_are_told_apart_by_their_class() {
+        let names = Names::parse(
+            "{\"cars\":{\"1\":{\"Name\":\"C-Klasse\",\"Class\":10},\
+             \"2\":{\"Name\":\"C-Klasse\",\"Class\":11},\
+             \"3\":{\"Name\":\"C-Klasse\",\"Class\":99},\
+             \"4\":{\"Name\":\"Alone\",\"Class\":10}},\
+             \"classes\":{\"10\":{\"Name\":\"DTM 1995\"},\"11\":{\"Name\":\"DTM 2005\"}}}",
+        )
+        .expect("it parses");
+        assert_eq!(
+            [1, 2, 3, 4].map(|id| names.car(id)),
+            [
+                "C-Klasse (DTM 1995)",
+                "C-Klasse (DTM 2005)",
+                "C-Klasse (3)",
+                "Alone"
+            ]
+        );
     }
 
     #[test]

@@ -726,3 +726,74 @@ fn the_tread_is_what_the_last_stop_found() {
     let said = recording.summary(false);
     assert!(said.contains("front 90 and 95 %"), "{said}");
 }
+
+/// A real lap: see `core/tests/recordings/README.md`.
+fn red_bull_ring() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/recordings/iracing_red_bull_ring.ibt")
+}
+
+/// The sim's own numbers, and not ones this project made up.
+#[test]
+fn a_real_lap_is_read_as_it_was_driven() {
+    let recording = read_file(&red_bull_ring()).expect("a recording");
+    assert_eq!(recording.track, "Red Bull Ring");
+    assert!(recording.missing.is_empty(), "{:?}", recording.missing);
+    assert!(!recording.cut_short);
+    assert_eq!(recording.laps.len(), 1);
+    let lap = &recording.laps[0];
+    assert!(
+        (lap.lap_time_ms - 105_482).abs() <= 5,
+        "{}",
+        lap.lap_time_ms
+    );
+    let counted: Vec<i32> = recording.said_otherwise.iter().map(|it| it.1).collect();
+    assert_eq!(counted, [110_536], "from the lights");
+    assert_eq!(lap.sectors.iter().sum::<i32>(), lap.lap_time_ms);
+    assert!(
+        lap.sectors.iter().all(|&ms| ms > 20_000),
+        "{:?}",
+        lap.sectors
+    );
+
+    // Ten corners and mostly to the right, with the two lefts of the middle.
+    let ways: Vec<_> = crate::corners::detect(&lap.telemetry_trace)
+        .iter()
+        .map(|corner| corner.direction)
+        .collect();
+    use crate::corners::Direction::{Left, Right};
+    assert!(ways.ends_with(&[Right, Right, Right]), "{ways:?}");
+    assert!(ways.iter().filter(|&&way| way == Right).count() >= 6);
+    assert!(ways.windows(2).any(|pair| pair == [Left, Left]), "{ways:?}");
+
+    // A GT4 on slicks: 24 psi, warm, and nobody locked a wheel.
+    let psi = lap.avg_pressure.expect("measured");
+    assert!((23.0..26.0).contains(&psi), "{psi}");
+    assert!(!lap.no_wheel_slip && lap.front_unseen());
+    for point in &lap.telemetry_trace {
+        let slip = point.detail.wheel_slip;
+        assert!(slip.iter().all(|it| (0.0..0.6).contains(it)), "{slip:?}");
+    }
+}
+
+/// Played as though it were driven, the lap has its time the moment the line
+/// is crossed, and not half a second after.
+#[test]
+fn a_real_lap_has_its_time_at_the_line() {
+    let mut laps = 0;
+    let mut at_the_line = Vec::new();
+    replay(&red_bull_ring(), |_, reading| {
+        let session = &reading.session;
+        if session.completed_laps > laps {
+            laps = session.completed_laps;
+            at_the_line.push(session.last_lap_ms);
+        }
+        let hot = reading.car.tyre_temp_middle_c;
+        assert!(hot.iter().all(|it| (30.0..130.0).contains(it)), "{hot:?}");
+    })
+    .expect("a recording");
+    assert_eq!(at_the_line.len(), 1);
+    // By the sim's running clock, which is good to a row or so: a tenth of a
+    // second here, where one row of six was kept.
+    let off = (at_the_line[0] - 110_536).abs();
+    assert!(off <= 100, "{at_the_line:?}");
+}

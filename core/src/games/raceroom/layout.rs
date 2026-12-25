@@ -17,13 +17,18 @@ pub const GAME_MODE: usize = 16;
 pub const PAUSED: usize = 20;
 pub const IN_MENUS: usize = 24;
 pub const IN_REPLAY: usize = 28;
+pub const IN_GARAGE: usize = 36;
 
 /// The driver's own car, doubles: metres, radians, metres a second.
 pub mod player {
     /// Counts on 400 times a second of the game's own time.
     pub const TICKS: usize = 44;
+    /// The same in seconds.
+    pub const SECONDS: usize = 48;
     pub const POSITION: usize = 56;
     pub const LOCAL_VELOCITY: usize = 104;
+    /// Pitch, yaw and roll.
+    pub const ORIENTATION: usize = 176;
     /// ±1 is all the wheel can do; past it the wheel clips.
     pub const FORCE_FEEDBACK: usize = 328;
     pub const SUSPENSION: usize = 392;
@@ -37,12 +42,17 @@ pub const LAYOUT_LENGTH: usize = 736;
 /// Where each of the three sectors begins, as a part of the lap.
 pub const SECTOR_STARTS: usize = 740;
 pub const SESSION: usize = 780;
+/// 1 the garage, 2 the grid walk, 3 the formation lap, 4 the lights, 5 green,
+/// 6 the chequered flag.
+pub const PHASE: usize = 796;
 pub const TOTAL_LAPS: usize = 812;
 pub const TIME_REMAINING: usize = 820;
 pub const IN_PIT_LANE: usize = 848;
 pub const PLACE: usize = 988;
 pub const COMPLETED_LAPS: usize = 1_028;
 pub const LAP_VALID: usize = 1_032;
+/// 1 and 2, and nought for the third.
+pub const TRACK_SECTOR: usize = 1_036;
 pub const LAP_FRACTION: usize = 1_044;
 pub const BEST_LAP: usize = 1_068;
 pub const LAST_LAP: usize = 1_084;

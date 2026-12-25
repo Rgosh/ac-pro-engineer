@@ -1340,6 +1340,7 @@ mod tests {
                 crate::games::assetto_corsa_evo::APP_ID,
                 "acevo_pmf_graphics:4900",
             ),
+            (crate::games::raceroom::APP_ID, "$R3E:44024"),
         ] {
             let said = what_to_tell_it(app_id, Path::new("/somewhere/wineshm.exe")).join(" ");
             assert!(said.contains(&format!("--page {wanted}")), "{said}");

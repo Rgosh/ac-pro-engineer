@@ -66,3 +66,44 @@ environment without touching cars, tracks or mods — then run through the steps
 above from the top.
 
 ---
+
+## iRacing
+
+**It opens on Linux and does not let you drive.** Its anti-cheat, Easy
+Anti-Cheat, has no Linux module for iRacing: on the way to the track the game
+says "No anti-cheat module has been found for this game and platform". Only
+iRacing can change that, and this program does nothing to get round it.
+Checked in December 2026.
+
+What does work here is reading its recordings. Drive on Windows with telemetry
+on (Alt+L in the car), copy the `.ibt` file from `Documents\iRacing\telemetry`
+to any folder, and open it:
+
+```bash
+cargo run --release -p ac_core --example ibt_import -- drive.ibt
+```
+
+RG Pro Engineer lists them by itself, on RECORDS, from the folder of the same
+name in your documents.
+
+To look at the menus and the garage under Proton, two things were needed:
+
+- **A Proton with a DNS service in it**: `proton-cachyos-11.0-20260702-slr` got
+  through the sign-in, and Proton Experimental closed right after it.
+- **`uiSafeMode=1`** in `Documents/iRacing/app.ini` inside the game's prefix,
+  where the menu is a black window.
+
+## RaceRoom
+
+It runs under Proton and shares its data with nothing to switch on. On one
+machine it stopped at the start with "could not build the shader
+postprocessing.fx": Wine's own `d3dx9_43` and `d3dcompiler_43` do not build that
+shader, and Microsoft's do. The usual way to put those in a prefix is
+protontricks:
+
+```bash
+protontricks 211500 d3dx9_43 d3dcompiler_43
+```
+
+Here the same two files were taken out of the DirectX folder Steam keeps for its
+games, and the game has started since. Checked in December 2026.

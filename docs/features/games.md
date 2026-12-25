@@ -3,23 +3,23 @@
 # Games
 
 `games/assetto_corsa/`, `games/assetto_corsa_competizione/`, `games/rfactor2/`,
-`games/automobilista2/`, `games/assetto_corsa_evo/`, `games/registry.rs`.
+`games/automobilista2/`, `games/assetto_corsa_evo/`, `games/raceroom/`, `games/registry.rs`.
 
 One folder per game, each a `Source` that reads the game's shared memory into
 the same `Reading`, and says honestly what it can report in `Capabilities` —
 **"not measured" and "measured as zero" are different answers.**
 
-| | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 |
-|---|---|---|---|---|---|
-| Tyre temperatures across the tread | yes | no (core only) | yes | yes | yes |
-| Tyre wear | yes | no | no (published, always nought) | yes | yes |
-| Brake pad wear | no | yes | yes | no | no |
-| Ride height | yes | no | yes | yes | yes |
-| Wind | yes | no | no | yes | no (published, its unit unproven) |
-| Track grip as a number | yes | no (named states only) | no | no | no |
-| Wheel slip | yes | yes | yes | yes | no |
-| Sector times | yes | yes | no | yes | yes |
-| Setups | read and written | no | no | read | no |
+| | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom |
+|---|---|---|---|---|---|---|
+| Tyre temperatures across the tread | yes | no (core only) | yes | yes | yes | yes |
+| Tyre wear | yes | no | no (published, always nought) | yes | yes | yes |
+| Brake pad wear | no | yes | yes | no | no | no |
+| Ride height | yes | no | yes | yes | yes | yes |
+| Wind | yes | no | no | yes | no (published, its unit unproven) | no |
+| Track grip as a number | yes | no (named states only) | no | no | no | no |
+| Wheel slip | yes | yes | yes | yes | no | no |
+| Sector times | yes | yes | no | yes | yes | yes |
+| Setups | read and written | no | no | read | no | no |
 
 `cargo run -p ac_core --example capability_matrix` prints the full table from
 the registry. Which game is read is a choice on the launcher (`config.game`),

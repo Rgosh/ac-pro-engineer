@@ -21,8 +21,11 @@ All notable changes to this project will be documented in this file.
   are still listed as planned; `ACPE_DRAFT_GAMES=1`
   makes them selectable for a first drive, and the `game_probe` example prints
   what they read. What each still needs is in `docs/plan-more-sims.md`.
-- **A drafted reader for RaceRoom**, from its makers' own header, and planned
-  like the others until it has met the game.
+- **RaceRoom Racing Experience**, driven through a practice and a race at the
+  Algarve and compared with the game's own screen: the car, the lap, its sectors
+  and whether it counts, tyres across the tread, their wear and the load on
+  each, brakes, fuel, the pits and everybody around you. There is nothing to
+  switch on in the game. It publishes no wheel slip, and its setups are not read.
 - **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**
   These send their telemetry over the network themselves, so on Linux they
   need no bridge. Tested on made-up packets only, and planned like the others.

@@ -21,7 +21,8 @@
 use crate::games::registry::Game;
 use crate::games::registry::{self, Support};
 use crate::games::{
-    GameId, assetto_corsa, assetto_corsa_competizione, assetto_corsa_evo, automobilista2, rfactor2,
+    GameId, assetto_corsa, assetto_corsa_competizione, assetto_corsa_evo, automobilista2, beamng,
+    raceroom, rfactor2,
 };
 use crate::i18n::{tr_fmt, translate};
 use std::path::PathBuf;
@@ -107,6 +108,8 @@ pub fn install_of(id: &str) -> Option<PathBuf> {
         rfactor2::GAME_ID => crate::steam::install_dir(rfactor2::track::INSTALL_DIR),
         automobilista2::GAME_ID => crate::steam::install_dir("Automobilista 2"),
         assetto_corsa_evo::GAME_ID => crate::steam::install_dir("Assetto Corsa EVO"),
+        raceroom::GAME_ID => crate::steam::install_dir(raceroom::names::INSTALL_DIR),
+        beamng::GAME_ID => crate::steam::install_dir("BeamNG.drive"),
         _ => None,
     }
 }
@@ -266,6 +269,25 @@ fn rf2_plugin_checks(ru: bool) -> Vec<Check> {
         .collect()
 }
 
+/// Our own file in the game's folder of protocols; see
+/// [`beamng::protocol`].
+fn beamng_file_check(ru: bool) -> Check {
+    use beamng::protocol::{self, Problem};
+    let (state, detail) = match protocol::problem_here() {
+        None => (State::Ready, "installed and current"),
+        Some(problem @ Problem::NeverStarted) => (State::Missing, problem.describe()),
+        Some(_) => (
+            State::Fixable,
+            "one file of ours would be put into the game's folder, and nothing else changed",
+        ),
+    };
+    Check {
+        what: "Telemetry file",
+        state,
+        detail: translate(detail, ru).to_string(),
+    }
+}
+
 /// Ask every question, for every game. `ru` is the language of the answers.
 pub fn survey(ru: bool) -> Readiness {
     #[cfg(unix)]
@@ -308,6 +330,7 @@ pub fn survey(ru: bool) -> Readiness {
             match game.id {
                 assetto_corsa::GAME_ID => checks.push(ac_panel_check(ru)),
                 rfactor2::GAME_ID => checks.extend(rf2_plugin_checks(ru)),
+                beamng::GAME_ID => checks.push(beamng_file_check(ru)),
                 _ => {}
             }
             GameReadiness {
@@ -427,6 +450,17 @@ pub fn fix_all(ru: bool) -> Vec<Done> {
                 };
                 done.push(Done {
                     what: format!("{}: {}", game.name, translate("Telemetry plugin", ru)),
+                    outcome,
+                });
+            }
+            beamng::GAME_ID => {
+                let outcome = beamng::protocol::install_here()
+                    .map(|()| {
+                        translate("written: restart BeamNG.drive if it is running", ru).to_string()
+                    })
+                    .map_err(|why| translate(&why, ru).to_string());
+                done.push(Done {
+                    what: format!("{}: {}", game.name, translate("Telemetry file", ru)),
                     outcome,
                 });
             }

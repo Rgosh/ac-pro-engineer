@@ -53,6 +53,12 @@ fn facings() -> Vec<(&'static str, Option<Facing>)> {
                 .and_then(|around| around.facing),
         ),
         (
+            ac_core::games::raceroom::GAME_ID,
+            crate::raceroom_tests::right()
+                .around
+                .and_then(|around| around.facing),
+        ),
+        (
             ams2::GAME_ID,
             ams2::reading::reading_of(&ams2_page)
                 .and_then(|reading| reading.around)

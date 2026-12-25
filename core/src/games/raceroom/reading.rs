@@ -1,8 +1,9 @@
 //! RaceRoom's numbers, in the program's units and conventions.
 
+use super::clock::before_the_green;
 use super::layout::{self as at, driver, player};
 use super::names::Names;
-use crate::games::around::{Around, OtherCar};
+use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::page::{G, f32_at, f32s_at, f64_at, i32_at, ms_of, text_at};
 use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionKind, Status};
 
@@ -66,9 +67,20 @@ fn session_kind_of(mode: i32, session: i32) -> SessionKind {
 }
 
 /// A place in the world, in the axes every map is drawn in: this world's z
-/// grows to the north.
+/// grows to the north. At the Algarve the car went to the right on this map
+/// whenever the wheel was turned to the right.
 fn place_of([x, y, north]: [f32; 3]) -> [f32; 3] {
     [x, y, -north]
+}
+
+/// Which way the car points, out of its yaw.
+///
+/// Settled at the Algarve, 25 December 2026: the angle is that of the car's
+/// tail, as in Automobilista 2, and the two agreed to a sixtieth of a radian
+/// for five cars at speed.
+fn facing_of(p: &[u8]) -> Option<Facing> {
+    let (sin, cos) = (f64_at(p, player::ORIENTATION + 8) as f32).sin_cos();
+    Facing::new([-sin, 0.0, cos], [cos, 0.0, sin])
 }
 
 fn doubles<const N: usize>(p: &[u8], offset: usize) -> [f32; N] {
@@ -151,6 +163,17 @@ fn lap_of(p: &[u8], sectors: usize) -> Option<i32> {
     Some(ms_of(f32_at(p, sectors + 8) as f64)).filter(|&ms| ms > 0)
 }
 
+/// Which sector the car is in, counted from nought.
+///
+/// The game's own count, and not where it says each begins: at the Algarve it
+/// timed them two to five metres further on.
+fn sector_of(p: &[u8], fraction: f32, starts: [f32; 3]) -> i32 {
+    match (i32_at(p, at::TRACK_SECTOR), sector_at(1.0, starts)) {
+        (said @ 0..=2, 2) => (said + 2) % 3,
+        _ => sector_at(fraction, starts),
+    }
+}
+
 /// Which sector this part of the lap is in, by where the game says each
 /// begins.
 fn sector_at(fraction: f32, starts: [f32; 3]) -> i32 {
@@ -224,7 +247,7 @@ fn others_of(p: &[u8], names: &Names) -> Around {
         .collect();
     Around {
         cars,
-        facing: None,
+        facing: facing_of(p),
         beside: None,
     }
 }
@@ -238,7 +261,7 @@ pub fn reading_of(p: &[u8], names: &Names) -> Option<Reading> {
     let fraction = f32_at(p, at::LAP_FRACTION).clamp(0.0, 1.0);
     let completed_laps = i32_at(p, at::COMPLETED_LAPS).max(0);
     let starts = f32s_at(p, at::SECTOR_STARTS);
-    let sector = sector_at(fraction, starts);
+    let sector = sector_of(p, fraction, starts);
     let seconds = |offset: usize| ms_of(f32_at(p, offset) as f64);
 
     Some(Reading {
@@ -262,8 +285,9 @@ pub fn reading_of(p: &[u8], names: &Names) -> Option<Reading> {
             compound: Name::new(compound_of(i32_at(p, at::COMPOUND))),
             in_pit_lane: i32_at(p, at::IN_PIT_LANE) == 1,
             engine_map: i32_at(p, at::ENGINE_MAP).max(0),
-            // −1 is a lap nobody judges.
-            lap_is_valid: i32_at(p, at::LAP_VALID) != 0,
+            // −1 is a lap nobody judges, and nought until the lights go green:
+            // the first lap of every race would be a spoilt one.
+            lap_is_valid: i32_at(p, at::LAP_VALID) != 0 || before_the_green(p),
             ..Session::default()
         },
         fixed: Fixed {
@@ -317,6 +341,7 @@ pub mod tests {
             (988, 4),
             (1_028, 3),
             (1_032, 1),
+            (1_036, 2),
             (1_196 + 68, 3),
             (1_196 + 72, 7),
             (1_196 + 92, 11),
@@ -405,6 +430,12 @@ pub mod tests {
                 ..Session::default()
             }
         );
+        for (phase, counts) in [(3, true), (5, false)] {
+            put_i32(&mut p, at::LAP_VALID, 0);
+            put_i32(&mut p, at::PHASE, phase);
+            let session = reading_of(&p, &some()).expect("a car").session;
+            assert_eq!(session.lap_is_valid, counts, "phase {phase}");
+        }
         put(&mut p, 1_400, 100.0 * std::f32::consts::PI);
         put(&mut p, 1_460, 110.0);
         assert_eq!(
@@ -539,15 +570,19 @@ pub mod tests {
     fn a_sector_is_the_one_the_car_is_in_and_its_time_the_one_before() {
         let mut p = a_page();
         put(&mut p, at::CURRENT_SECTORS + 4, 62.75);
-        let mut finished = |fraction: f32| {
+        let mut finished = |fraction: f32, said: i32| {
             put(&mut p, at::LAP_FRACTION, fraction);
+            put_i32(&mut p, at::TRACK_SECTOR, said);
             let session = reading_of(&p, &some()).expect("a car").session;
             (session.current_sector, session.last_sector_ms)
         };
-        assert_eq!(finished(0.1), (0, 27_750), "the last of the lap before");
-        assert_eq!(finished(0.3), (1, 31_500));
-        assert_eq!(finished(0.9), (2, 31_250));
+        assert_eq!(finished(0.1, 1), (0, 27_750), "the last of the lap before");
+        assert_eq!(finished(0.3, 2), (1, 31_500));
+        assert_eq!(finished(0.9, 0), (2, 31_250));
+        assert_eq!(finished(0.3001, 1).0, 0, "by the game's own count");
+        assert_eq!(finished(0.9, -1).0, 2, "and by the place without it");
         put(&mut p, at::CURRENT_SECTORS, -1.0);
+        put_i32(&mut p, at::TRACK_SECTOR, 2);
         let session = reading_of(&p, &some()).expect("a car").session;
         assert_eq!(session.last_sector_ms, 0, "nobody timed the first");
         assert_eq!(sector_at(0.9, [0.0; 3]), 0, "a circuit without sectors");
@@ -599,7 +634,24 @@ pub mod tests {
                 in_pit_lane: Some(true),
             }]
         );
-        assert!(around.facing.is_none(), "not settled for this game");
+    }
+
+    /// At a yaw of −1.536 the car was doing over 140 km/h to the east, and
+    /// 0.035 of it to the south.
+    #[test]
+    fn a_car_faces_away_from_its_yaw_and_its_left_is_on_the_left() {
+        let mut p = a_page();
+        put_f64(&mut p, player::ORIENTATION + 8, std::f64::consts::PI);
+        let facing = facing_of(&p).expect("a direction");
+        // North, with the east to the right of it.
+        let seen = facing.seen_from([0.0; 3], [3.0, 0.0, -10.0]);
+        assert!((seen[0] - 10.0).abs() < 1e-4, "ahead");
+        assert!((seen[1] + 3.0).abs() < 1e-4, "to the right");
+
+        put_f64(&mut p, player::ORIENTATION + 8, -1.536);
+        let ahead = facing_of(&p).expect("a direction").forward;
+        assert!((ahead[0] - 0.999).abs() < 1e-3);
+        assert!((ahead[2] - 0.035).abs() < 1e-3);
     }
 
     /// A later minor version may make a driver longer, or begin them further

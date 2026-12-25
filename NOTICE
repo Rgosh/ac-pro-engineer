@@ -50,6 +50,11 @@ THIRD-PARTY COMPONENTS
       trade marks of their owners and are used here only to say which game
       is meant.
 
+  A recorded lap of iRacing, for the tests
+      From gmartsenkov's itelem, Apache License 2.0, shortened and with every
+      name taken out; see core/tests/recordings/README.md. It is in the
+      source and in no program.
+
   rFactor 2's shared memory plugin
       TheIronWolf's, GPL v3. Not included: when the driver asks for it, it is
       fetched from its author's link, or an unchanged copy of the same file.

@@ -1,18 +1,22 @@
-//! BeamNG.drive — **a draft: written before the game was here to read.**
+//! BeamNG.drive, over UDP.
 //!
-//! Two UDP protocols of its own, both switched on in *Options → Other →
-//! Protocols*: OutGauge, which is Live For Speed's dashboard packet, and
-//! MotionSim, which is where the car is and how it is being pushed. Both can
-//! be sent to one port and are told apart by size and marker, so one port is
-//! all the driver types.
+//! **Its own two protocols are a dashboard.** OutGauge, Live For Speed's
+//! packet, and MotionSim, which is where the car is and how it is being
+//! pushed; both are switched on in *Options → Other → Protocols*. They name no
+//! car, no track and no lap, and say nothing of the tyres.
 //!
-//! The layouts are the game's documentation at
-//! <https://docs.beamng.com/modding/protocols/>, and its own
-//! `lua/vehicle/protocols/*.lua` agrees: 96 bytes and 88, both to port 4444
-//! until somebody changes it. It names no car, no track and no lap, so nothing
-//! here rests on any of them.
+//! **So there is a third, ours**: a file of a hundred and fifty lines the
+//! driver puts into the game's folder of protocols, which the game is made to
+//! be extended with. See [`ours`] for what it sends. The game needs nothing
+//! switched on for it, and where it speaks the other two are not listened to.
+//!
+//! All three go to one port and are told apart by size and marker. Read beside
+//! a lap driven in version 0.41 on 25 December 2026.
 
+pub mod ours;
+pub mod protocol;
 pub mod reading;
+mod round;
 
 use super::datagram::{Latest, Listener};
 use crate::games::{Capabilities, GameId, Reading, Source};
@@ -25,9 +29,18 @@ pub const PROCESS_NAMES: &[&str] = &["BeamNG.drive.x64.exe", "BeamNG.drive.x64"]
 /// To be typed into both of the game's protocol pages.
 pub const PORT: u16 = 4444;
 
-/// What it does not send is nearly everything the engineer judges by: this
-/// game gets the dashboard, and no advice on tyres it says nothing about.
+/// What there is with our file in the game's folder.
 pub const CAPABILITIES: Capabilities = Capabilities {
+    wheel_slip: true,
+    front_slide: true,
+    steering: true,
+    force_feedback: true,
+    ..DASHBOARD
+};
+
+/// What the game's own two protocols say, which is nearly nothing the engineer
+/// judges by.
+pub const DASHBOARD: Capabilities = Capabilities {
     tyre_edge_temps: false,
     sectors: false,
     setups: false,
@@ -56,6 +69,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 
 pub struct BeamNg {
     listener: Listener,
+    ours: Latest,
+    round: round::Round,
     gauge: Latest,
     motion: Latest,
 }
@@ -68,6 +83,8 @@ impl BeamNg {
     fn on(port: u16) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             listener: Listener::open(port)?,
+            ours: Latest::default(),
+            round: round::Round::default(),
             gauge: Latest::default(),
             motion: Latest::default(),
         })
@@ -85,14 +102,19 @@ impl Source for BeamNg {
 
     fn poll(&mut self) -> Option<Reading> {
         let now = Instant::now();
-        let (gauge, motion) = (&mut self.gauge, &mut self.motion);
+        let (ours, gauge, motion) = (&mut self.ours, &mut self.gauge, &mut self.motion);
         self.listener.drain(|packet| {
-            if reading::is_motion(packet) {
+            if ours::is_ours(packet) {
+                ours.keep(packet, now);
+            } else if reading::is_motion(packet) {
                 motion.keep(packet, now);
             } else if reading::is_gauge(packet) {
                 gauge.keep(packet, now);
             }
         });
+        if let Some(packet) = self.ours.fresh(now) {
+            return ours::reading_of(packet, &mut self.round);
+        }
         reading::reading_of(self.gauge.fresh(now)?, self.motion.fresh(now))
     }
 }

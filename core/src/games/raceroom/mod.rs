@@ -1,26 +1,29 @@
-//! RaceRoom Racing Experience, a draft written on 25 December 2026 from
-//! Sector3's own header, before the game was here.
+//! RaceRoom Racing Experience, written on 25 December 2026 from Sector3's own
+//! header and driven the same day: a practice and a race against five cars at
+//! the Algarve, in the Alpine A110 Cup.
 //!
 //! One page, `$R3E`, published by the game itself with nothing to switch on.
 //! It says more than most: the load on each tyre, the force sent to the wheel
 //! before it clips, and the temperature each tyre works best at.
 //!
-//! **What the header does not settle, and this guesses.** Each has to be
-//! looked at beside the game:
+//! **What the header left open, and the drive settled:**
 //!
-//! - z is taken to grow to the north, as in every game on this engine;
-//! - a sector's time is taken to count from the start of the lap;
-//! - tyre wear is taken to be what is left, 1 for a new tyre;
-//! - camber is taken to be outwards on either side, as in rFactor 2;
-//! - which way the suspension's travel counts;
-//! - which way the car faces is not read at all, so the spotter is silent.
+//! - z grows to the north, and the yaw is that of the car's tail;
+//! - a sector's time counts from the start of the lap;
+//! - tyre wear is what is left, 1 for a new tyre;
+//! - camber is below nought on both sides for a tyre leaning in, and the inner
+//!   third of the tread was the hottest on all four at speed;
+//! - the suspension's travel grows as the wheel is pressed up;
+//! - a spoilt lap has no running time on the page: see [`clock`].
 
+pub mod clock;
 pub mod layout;
 pub mod names;
 pub mod reading;
 
 use super::page::{self, Page};
 use crate::games::{Capabilities, GameId, Reading, Source};
+use clock::LapClock;
 use names::Names;
 
 pub const GAME_ID: GameId = "raceroom";
@@ -60,6 +63,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 pub struct RaceRoom {
     page: Page<{ layout::PAGE.1 }>,
     names: Names,
+    clock: LapClock,
 }
 
 impl RaceRoom {
@@ -71,6 +75,7 @@ impl RaceRoom {
         Ok(Self {
             page: Page::connect(name)?,
             names,
+            clock: LapClock::default(),
         })
     }
 }
@@ -89,7 +94,9 @@ impl Source for RaceRoom {
         let copy = page::settled(self.page.live()?, |bytes| {
             Some(page::u32_at(bytes, layout::player::TICKS))
         });
-        reading::reading_of(&copy, &self.names)
+        let mut reading = reading::reading_of(&copy, &self.names)?;
+        self.clock.keep(&copy, &mut reading.session);
+        Some(reading)
     }
 }
 

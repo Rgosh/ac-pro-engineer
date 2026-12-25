@@ -52,7 +52,7 @@ fn sends_by_itself() -> bool {
     true
 }
 
-static DRAFTS: [(super::GameId, Backend); 7] = [
+static DRAFTS: [(super::GameId, Backend); 6] = [
     (
         le_mans_ultimate::GAME_ID,
         Backend {
@@ -82,16 +82,6 @@ static DRAFTS: [(super::GameId, Backend); 7] = [
             iracing::APP_ID,
             iracing::telemetry_is_reachable,
             || Ok(Box::new(iracing::IRacing::connect()?) as Box<dyn Source + Send>),
-        ),
-    ),
-    (
-        raceroom::GAME_ID,
-        draft(
-            raceroom::CAPABILITIES,
-            raceroom::PROCESS_NAMES,
-            raceroom::APP_ID,
-            raceroom::telemetry_is_reachable,
-            || Ok(Box::new(raceroom::RaceRoom::connect()?) as Box<dyn Source + Send>),
         ),
     ),
     (
@@ -285,7 +275,6 @@ mod tests {
         for (id, app_id) in [
             ("le_mans_ultimate", 2_399_420),
             ("iracing", 266_410),
-            ("raceroom", 211_500),
             ("beamng_drive", 284_160),
             ("forza_horizon_5", 1_551_360),
             ("forza_horizon_4", 1_293_830),
@@ -293,7 +282,7 @@ mod tests {
         ] {
             assert_eq!(of(id).map(|draft| draft.app_id), Some(app_id), "{id}");
         }
-        for playable in ["assetto_corsa", "automobilista_2", "assetto_corsa_evo"] {
+        for playable in ["assetto_corsa", "assetto_corsa_evo", "raceroom"] {
             assert!(of(playable).is_none(), "{playable} is no draft");
         }
     }

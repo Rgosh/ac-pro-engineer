@@ -39,6 +39,9 @@ pub mod fixtures;
 pub mod hand_tests;
 
 #[cfg(test)]
+pub mod raceroom_tests;
+
+#[cfg(test)]
 pub mod rfactor2_tests;
 
 #[cfg(test)]

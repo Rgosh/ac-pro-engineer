@@ -56,12 +56,13 @@ pub fn reading_of(gauge: &[u8], motion: Option<&[u8]>) -> Option<Reading> {
         ..Session::default()
     };
     if let Some(motion) = motion.filter(|packet| is_motion(packet)) {
-        // This engine's z is up, and its cars face down their own -y. Both to
-        // be confirmed: braking has to read negative.
+        // The world has x to the east, y to the north and z up. The forces are
+        // sent as right, down and forwards. Settled against the path of a
+        // recorded lap: braking reads negative and a left-hander positive.
         let [x, y, z] = f32s_at::<3>(motion, POSITION);
-        session.car_position_m = [x, z, y];
-        let [x, y, z] = f32s_at::<3>(motion, ACCELERATION);
-        car.acc_g = [x / G, z / G, -y / G];
+        session.car_position_m = [x, z, -y];
+        let [right, down, forward] = [0, 8, 4].map(|at| f32_at(motion, ACCELERATION + at));
+        car.acc_g = [-right / G, -down / G, forward / G];
     }
     Some(Reading {
         car,
@@ -72,7 +73,7 @@ pub fn reading_of(gauge: &[u8], motion: Option<&[u8]>) -> Option<Reading> {
             car_model: text_at(gauge, CAR, 4),
             ..Fixed::default()
         },
-        capabilities: super::CAPABILITIES,
+        capabilities: super::DASHBOARD,
         around: None,
     })
 }
@@ -144,11 +145,11 @@ pub mod tests {
     #[test]
     fn the_motion_packet_turns_z_up_into_y_up() {
         let reading = reading_of(&gauge(), Some(&motion())).expect("a reading");
-        assert_eq!(reading.session.car_position_m, [10.0, 30.0, 20.0]);
-        let [lateral, vertical, forwards] = reading.car.acc_g;
-        assert!((lateral - 10.0).abs() < 1e-3);
-        assert!((vertical - 30.0).abs() < 1e-3);
-        assert!((forwards + 20.0).abs() < 1e-3);
+        assert_eq!(reading.session.car_position_m, [10.0, 30.0, -20.0]);
+        let [left, up, forwards] = reading.car.acc_g;
+        assert!((left + 10.0).abs() < 1e-3);
+        assert!((up + 30.0).abs() < 1e-3);
+        assert!((forwards - 20.0).abs() < 1e-3);
     }
 
     #[test]

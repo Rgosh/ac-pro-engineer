@@ -1,4 +1,4 @@
-# 🏎️ Pro Engineer — Assetto Corsa, AC EVO, ACC, rFactor 2 & Automobilista 2 Telemetry, Race Engineer & In-Game Overlay
+# 🏎️ Pro Engineer — Assetto Corsa, AC EVO, ACC, rFactor 2, Automobilista 2 & RaceRoom Telemetry, Race Engineer & In-Game Overlay
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/Rgosh/ac-pro-engineer)](https://github.com/Rgosh/ac-pro-engineer/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue)](LICENSE)
@@ -8,7 +8,7 @@
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Release](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml/badge.svg)](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml)
 
-> ### 🆕 rFactor 2, Automobilista 2 and Assetto Corsa EVO are supported — on `main` now, in the next release
+> ### 🆕 rFactor 2, Automobilista 2, Assetto Corsa EVO and RaceRoom are supported — on `main` now, in the next release
 >
 > rFactor 2 is read through its shared-memory plugin: dashboard, tyres across
 > the tread, wear, brakes, ride height, sectors, track limits, strategy and lap
@@ -32,21 +32,25 @@
 > lap, tyre pressures and temperatures across the tread, brakes and their pads,
 > fuel, the pits and everybody around you.
 >
+> RaceRoom has nothing to switch on either: the car and the lap, sectors and
+> track limits, tyres across the tread, their wear and the load on each, brakes,
+> fuel, the pits and everybody around you.
+>
 > Assetto Corsa Competizione has been supported since v0.4.0.
 
 **Pro Engineer** is a free, open-source **Assetto Corsa telemetry app** and
 **virtual race engineer** for sim racing, and it reads **Assetto Corsa
-Competizione**, **Assetto Corsa EVO**, **rFactor 2** and **Automobilista 2** too. It takes the game's shared memory directly, analyses tyre
+Competizione**, **Assetto Corsa EVO**, **rFactor 2**, **Automobilista 2** and **RaceRoom** too. It takes the game's shared memory directly, analyses tyre
 temperatures and pressures, brake heat, fuel, lap deltas and driving style, and
 gives you spoken-plain engineering advice while you drive — in a fast terminal
 dashboard on your second screen **and**, on Assetto Corsa, in an **in-game
 overlay** built as a Custom Shaders Patch (CSP) Lua app.
 
-**Five simulators do not measure the same things**, and the program says which
+**Six simulators do not measure the same things**, and the program says which
 is which rather than filling the gaps in: ACC and AC EVO publish no tyre wear,
 and ACC no temperatures across the tread, so the wear and camber advice go quiet
 there and brake pad life takes their place; rFactor 2 publishes no driver aids and no
-delta of its own, and Automobilista 2 no wheel slip, so those read "not
+delta of its own, and Automobilista 2 and RaceRoom no wheel slip, so those read "not
 measured" rather than zero. [What each game
 reports](#which-simulator-and-what-it-reports) is a table below, and the
 launcher shows the same list for whichever game you pick.
@@ -56,7 +60,7 @@ It runs on **Windows** and on **Linux / Steam Deck under Proton**, costs about
 overlay app.
 
 > **Keywords:** Assetto Corsa telemetry, ACC telemetry, rFactor 2 telemetry,
-> Assetto Corsa EVO telemetry, AC EVO telemetry app, Automobilista 2 telemetry, AMS2 telemetry app, rF2 telemetry app, rF2 shared memory plugin, Assetto Corsa
+> Assetto Corsa EVO telemetry, AC EVO telemetry app, Automobilista 2 telemetry, AMS2 telemetry app, RaceRoom telemetry, R3E telemetry app, rF2 telemetry app, rF2 shared memory plugin, Assetto Corsa
 > Competizione telemetry app, AC telemetry app, sim racing telemetry software,
 > virtual race engineer, GT3 brake wear, tyre pressure calculator, cold pressure
 > calculator, fuel strategy calculator, stint planner, FFB clipping meter,
@@ -166,28 +170,28 @@ started inside the chosen game's own Proton prefix. There is nothing
 to detect at the moment it matters, and a wrong guess is expensive: the helper
 in the wrong prefix, or a race engineer running the other game's thresholds.
 
-| What the game reports | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Tyre pressures and temperature | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ | ✅ | ✅ |
-| Tyre wear | ✅ | ❌ | ❌ | ✅ | ✅ |
-| Brake temperatures | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Brake pad and disc wear** | ❌ | ✅ | ✅ | ❌ | ❌ |
-| Ride height | ✅ | ❌ | ✅ | ✅ | ✅ |
-| Wind | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Track grip as a number | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Wheel slip — **wheelspin and lock-ups** | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Track limits — whether the lap counted | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Sector times | ✅ | ✅ | ❌ | ✅ | ✅ |
-| TC, ABS and engine map | ✅ | ✅ | ✅ | ❌ | ✅ |
-| A live delta of the game's own¹ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Bodywork damage | ✅ | ✅ | ❌ | ❌ | ❌ |
-| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Setups read from disk | ✅ | ❌ | ❌ | ❌ | ❌ |
-| The in-game panel | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Track length in metres | ✅ | ❌ | ✅ | ✅ | ✅ |
+| What the game reports | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Tyre pressures and temperature | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Tyre wear | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Brake temperatures | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Brake pad and disc wear** | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Ride height | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Wind | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| Track grip as a number | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Wheel slip — **wheelspin and lock-ups** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Track limits — whether the lap counted | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Sector times | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
+| TC, ABS and engine map | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| A live delta of the game's own¹ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
+| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Bodywork damage | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| Setups read from disk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| The in-game panel | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Track length in metres | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
 
 ¹ Where the game has none, the delta is measured against your own best lap of
 the session, and shows a dash until there is one.
@@ -262,6 +266,18 @@ And three about Automobilista 2:
   Proton. The windows a tyre and a brake are judged by come from other games'
   cars, and the program marks them as unproven here.
 
+And three about RaceRoom:
+
+- **A lap over the track limits keeps its clock.** The game stops publishing the
+  time of a lap that no longer counts, while its own screen counts on. This
+  program times it itself until the line, where the game says the whole time.
+- **What is not read.** It publishes how fast each tyre turns and not how much
+  it slips, so nothing is said about wheelspin or locked wheels. It has no
+  temperature of the air or the road and no wind; its setups are not read.
+- **Its numbers are measured, its thresholds are not.** Every value was
+  compared with the game's own screen in one weekend at the Algarve under
+  Proton, in an Alpine A110 Cup.
+
 Other simulators are entries in the registry with a sentence each about what
 stands in the way — see [For developers](docs/guide/developers.md#for-developers).
 
@@ -312,7 +328,7 @@ protontricks-launch --appid 244210 wineshm.exe
 That is Assetto Corsa's prefix; Competizione's is 805550 and rFactor 2's
 365960, and rFactor 2's bridge also needs its nine pages named — let the
 application start that one, and Automobilista 2's (1066890) and Assetto Corsa
-EVO's (3058630) for the same reason.
+EVO's (3058630) and RaceRoom's (211500) for the same reason.
 
 **protontricks must not be a Flatpak.** A Flatpak has a `/dev/shm` of its own, so
 a bridge inside one creates the pages in a tmpfs that exists only in that sandbox
@@ -332,8 +348,8 @@ ls -l /dev/shm/acpmf_physics
 
 2048 bytes means the telemetry is reaching the Linux side. No file means the
 bridge is not. For rFactor 2 the file is `/dev/shm/$rFactor2SMMP_Telemetry$`,
-and it is 241680 bytes; for Automobilista 2 it is `/dev/shm/$pcars2$`, and for
-Assetto Corsa EVO `/dev/shm/acevo_pmf_physics`.
+and it is 241680 bytes; for Automobilista 2 it is `/dev/shm/$pcars2$`, for
+Assetto Corsa EVO `/dev/shm/acevo_pmf_physics`, and for RaceRoom `/dev/shm/$R3E`.
 
 If Assetto Corsa itself does not run properly under Proton yet, do
 [the prefix setup](docs/guide/linux.md#linux--steam-deck--proton) first — that is a separate problem

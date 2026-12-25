@@ -427,7 +427,7 @@ pub const CHAPTERS: [Chapter; 16] = [
             ),
             Line::Fix("Check that the game chosen here is the one that is running."),
             Line::P(
-                "In Assetto Corsa, Competizione and Assetto Corsa EVO there is nothing to switch on. rFactor 2 needs a plugin. In Automobilista 2 open Options, System and set Use Shared Memory to Project CARS 2.",
+                "In Assetto Corsa, Competizione, Assetto Corsa EVO and RaceRoom there is nothing to switch on. rFactor 2 needs a plugin. In Automobilista 2 open Options, System and set Use Shared Memory to Project CARS 2.",
             ),
             Line::Br,
             Line::H2("Linux and Steam Deck"),

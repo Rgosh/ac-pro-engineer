@@ -178,7 +178,7 @@ option has to be switched on in the game once:
 
 | Game | Folder | Port | Where to switch it on |
 |---|---|---|---|
-| BeamNG.drive | `beamng` | 4444 | Options → Other → Protocols: OutGauge and MotionSim |
+| BeamNG.drive | `beamng` | 4444 | Nothing with our file in `lua/vehicle/protocols/` of the game's user folder; without it, Options → Other → Protocols: OutGauge and MotionSim, for a dashboard only |
 | Forza Horizon 4, 5 | `forza_horizon` | 20440 | HUD settings: Data Out, to 127.0.0.1 |
 | DiRT Rally | `dirt_rally` | 20777 | `hardware_settings_config.xml`: `<udp enabled="true" extradata="3" ip="127.0.0.1" port="20777" delay="1" />` |
 
@@ -242,10 +242,6 @@ Check, because the headers do not say or are known to be wrong elsewhere:
   whether `SteeringWheelAngleMax` is half of lock to lock.
 - **Forza Horizon:** suspension travel is sent as 0 to 1, and the bottoming
   rule reads metres; a fully extended wheel may set it off.
-- **RaceRoom:** where `r3e-data.json` lies in the game; whether z grows to the
-  north; whether a sector's time counts from the line; that wear is what is
-  left; the sign of camber and of the suspension's travel; which way the car
-  faces, which the spotter waits for.
 - **AMS2:** shared memory set to "Project CARS 2"; pressure really is PSI;
   tyre wear counts up from 0; the time remaining is milliseconds; tread left
   and right are the car's.
@@ -281,3 +277,28 @@ playable since then**; the pages are in `tests_suite/src/assetto_corsa_evo_pages
   screen too; the lap was still given its whole time.
 - **Not seen yet:** a race against the clock, another car's class, rain, a pit
   stop with work done, more than one player.
+
+#### What 25 December established about RaceRoom
+
+Shared memory 3.6, under Proton, driven through a practice and a race against
+five of the computer's cars at the Algarve, Grand Prix, in the Alpine A110 Cup.
+**It is playable since then**; the pages are in `tests_suite/src/raceroom_pages`.
+
+- The header's offsets hold, and so does `Game/GameData/General/r3e-data.json`,
+  where the cars and the classes have their names. 145 of its 362 cars share a
+  name with another, and are told apart by their class.
+- z grows to the north. The yaw is that of the car's tail. To the left, up and
+  back are above nought in the local acceleration.
+- A sector's time counts from the start of the lap, and in the first lap of a
+  race with a rolling start that is the green light and not the line. The sectors
+  themselves are timed two to five metres past where the page says they begin.
+- Wear is what is left. Camber is below nought on both sides for a tyre leaning
+  in, and the inner third was the hottest on all four at speed.
+- **A lap that no longer counts has no time**: −1 for the running time and for
+  the sectors, until the line. One cut in its last third spoils the next as well,
+  and that one has none from its first metre.
+- `current_lap_valid` is nought before the lights go green.
+- The delta against the best lap is below nought when faster, within 0.04 s of
+  the difference between the two laps recorded.
+- **Not seen yet:** a pit stop, another class in the same race, rain, damage,
+  more than one player.

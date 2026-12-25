@@ -250,6 +250,23 @@ pub static GAMES: &[Game] = &[
         }),
     },
     Game {
+        id: super::raceroom::GAME_ID,
+        name: "RaceRoom Racing Experience",
+        short_name: "RaceRoom",
+        support: Support::Playable(Backend {
+            capabilities: super::raceroom::CAPABILITIES,
+            processes: super::raceroom::PROCESS_NAMES,
+            app_id: super::raceroom::APP_ID,
+            telemetry_is_reachable: super::raceroom::telemetry_is_reachable,
+            connect: || {
+                Ok(Box::new(super::raceroom::RaceRoom::connect()?) as Box<dyn Source + Send>)
+            },
+            // Cars are packed, and nothing reads its setups yet.
+            scan_cars: |_| Vec::new(),
+            setups: None,
+        }),
+    },
+    Game {
         id: super::iracing::GAME_ID,
         name: "iRacing",
         short_name: "iRacing",
@@ -267,15 +284,6 @@ pub static GAMES: &[Game] = &[
             needs: "Built on rFactor 2's engine, and its own page carries the same structs, \
                     so that game's reader is drafted onto it. A recording has to say it \
                     holds, and the Hypercar and LMP2 windows need a stint.",
-        },
-    },
-    Game {
-        id: super::raceroom::GAME_ID,
-        name: "RaceRoom Racing Experience",
-        short_name: "RaceRoom",
-        support: Support::Planned {
-            needs: "A reader is drafted from the game's own header and has not met the game. \
-                    Which way its world and its camber count has to be seen on a lap.",
         },
     },
     Game {
@@ -745,11 +753,16 @@ mod tests {
                 "{id} is not built yet"
             );
         }
-        // rFactor 2 left this list on 7 December, Automobilista 2 and Assetto
-        // Corsa EVO on the 25th: read, with a recording.
-        for id in ["rfactor2", "automobilista_2", "assetto_corsa_evo"] {
+        // rFactor 2 left this list on 7 December, Automobilista 2, Assetto
+        // Corsa EVO and RaceRoom on the 25th: read, with a recording.
+        for id in [
+            "rfactor2",
+            "automobilista_2",
+            "assetto_corsa_evo",
+            "raceroom",
+        ] {
             assert!(by_id(id).is_some_and(Game::is_playable), "{id}");
         }
-        assert_eq!(playable().count(), 5);
+        assert_eq!(playable().count(), 6);
     }
 }
