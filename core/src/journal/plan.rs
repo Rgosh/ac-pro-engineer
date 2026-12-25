@@ -39,12 +39,20 @@ pub struct Task {
     pub apex: Option<f32>,
     /// What to do: "Brake 12 m later into T5".
     pub what: String,
+    /// The same without its explanation, for a heading.
+    pub title: String,
+    /// The same in a row that names the corner itself: "Brake 12 m later".
+    pub short: String,
     pub place: String,
     pub why: String,
     /// What a lap would gain, in milliseconds. What the driver has already
     /// done, not what a model says is possible.
     pub worth_ms: i32,
+    /// How many of the sessions that measured this corner lost time in it.
+    pub seen: Option<(usize, usize)>,
     pub check: String,
+    /// The same in a few words: "under 0.09 s, two sessions running".
+    pub done: String,
 }
 
 /// The plan for one place, or why there is none.
@@ -96,20 +104,34 @@ pub fn draw(progress: &Progress, habits: &[Habit], ru: bool) -> Plan {
 /// A corner that keeps costing time.
 fn for_corner(corner: &Weak, habits: &[Habit], ru: bool) -> Task {
     let label = format!("T{}", corner.number);
-    let what = match corner.cause {
+    let (what, title, short) = match corner.cause {
         Some(Cause {
             what: What::Line,
             by: Some(metres),
-        }) => tr_fmt(
-            "Drive your best lap's line through {0} — you were up to {1} m off it",
-            ru,
-            &[&label, &format!("{metres:.1}")],
+        }) => (
+            tr_fmt(
+                "Drive your best lap's line through {0} — you were up to {1} m off it",
+                ru,
+                &[&label, &format!("{metres:.1}")],
+            ),
+            tr_fmt("Drive your best lap's line through {0}", ru, &[&label]),
+            "Drive the best lap's line".tr(ru).to_string(),
         ),
-        Some(cause) => match cause.change() {
-            Some(change) => change.said(&label, "your best lap".tr(ru), ru),
-            None => settle(&label, ru),
+        cause => match cause.and_then(Cause::change) {
+            Some(change) => {
+                let said = change.said(&label, "your best lap".tr(ru), ru);
+                (said.clone(), said, change.short(ru))
+            }
+            None => (
+                tr_fmt(
+                    "Settle on one way through {0}: one braking point, one line, five laps the same",
+                    ru,
+                    &[&label],
+                ),
+                tr_fmt("Settle on one way through {0}", ru, &[&label]),
+                "One way through it".tr(ru).to_string(),
+            ),
         },
-        None => settle(&label, ru),
     };
 
     let mut why = tr_fmt(
@@ -130,29 +152,24 @@ fn for_corner(corner: &Weak, habits: &[Habit], ru: bool) -> Task {
             &[&habit.circuits.to_string()],
         ));
     }
+    let under = seconds((corner.lost_ms / 2).max(50), ru);
     Task {
         corner: Some(corner.number),
         apex: Some(corner.apex),
         what,
+        title,
+        short,
         place: corner.name(ru),
         why,
         worth_ms: corner.lost_ms,
+        seen: Some((corner.in_sessions, corner.of_sessions)),
         check: tr_fmt(
             "Two sessions here with {0} costing under {1} a lap on average, and this page calls it fixed",
             ru,
-            &[&label, &seconds((corner.lost_ms / 2).max(50), ru)],
+            &[&label, &under],
         ),
+        done: tr_fmt("under {0}, two sessions running", ru, &[&under]),
     }
-}
-
-/// For a corner that costs time for a different reason every evening: the
-/// reason is that there is no one way it is driven.
-fn settle(label: &str, ru: bool) -> String {
-    tr_fmt(
-        "Settle on one way through {0}: one braking point, one line, five laps the same",
-        ru,
-        &[label],
-    )
 }
 
 /// Laps that are not close together, when that costs more than it should.
@@ -170,6 +187,8 @@ fn for_laps(progress: &Progress, ru: bool) -> Option<Task> {
         what: "Put your best lap in again: leave a margin and repeat it, rather than chasing a quicker one"
             .tr(ru)
             .to_string(),
+        title: "Put your best lap in again".tr(ru).to_string(),
+        short: "Put the best lap in again".tr(ru).to_string(),
         place: "The whole lap".tr(ru).to_string(),
         why: tr_fmt(
             "Over the last sessions a typical lap was {0} off that session's best",
@@ -177,11 +196,13 @@ fn for_laps(progress: &Progress, ru: bool) -> Option<Task> {
             &[&seconds(off, ru)],
         ),
         worth_ms: off,
+        seen: None,
         check: tr_fmt(
             "Next session here: half of your laps within {0} of the best",
             ru,
             &[&seconds(window, ru)],
         ),
+        done: tr_fmt("half of the laps within {0}", ru, &[&seconds(window, ru)]),
     })
 }
 

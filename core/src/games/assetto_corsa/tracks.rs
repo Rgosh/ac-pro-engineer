@@ -88,6 +88,27 @@ pub fn read(install: &Path, track: &str, config: &str) -> TrackData {
     }
 }
 
+/// The layouts of a track that a car can be sent round: the folders in it that
+/// carry a line of their own. Empty for a track that is one circuit.
+///
+/// Disk work, and the track's name is not trusted: see [`read`].
+pub fn layouts(install: &Path, track: &str) -> Vec<String> {
+    let Some(track) = plain_name(super::lobby::without_the_marker(track)) else {
+        return Vec::new();
+    };
+    let root = install.join("content").join("tracks").join(track);
+    let Ok(inside) = std::fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = inside
+        .flatten()
+        .filter(|entry| entry.path().join("ai/fast_lane.ai").is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    found.sort();
+    found
+}
+
 /// The simplest possible INI reader: sections and `KEY=VALUE`.
 ///
 /// These files are written by the game's own tools and have no quoting, no
@@ -210,6 +231,29 @@ fn ai_line(path: &Path) -> Vec<LinePoint> {
             }
         })
         .collect()
+}
+
+/// What the game calls a circuit, or the layout of one: `ui_track.json` stands
+/// beside the picture of it, in a folder of its own for every layout.
+pub fn read_circuit_name(install: &Path, circuit: &str, layout: &str) -> Option<String> {
+    let ui = install
+        .join("content")
+        .join("tracks")
+        .join(plain_name(circuit)?)
+        .join("ui");
+    let ui = match layout {
+        "" => ui,
+        layout => ui.join(plain_name(layout)?),
+    };
+    let raw = std::fs::read_to_string(ui.join("ui_track.json")).ok()?;
+    // As careless about newlines inside a string as the cars' files are.
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let value: serde_json::Value = serde_json::from_str(&cleaned).ok()?;
+    let name = value.get("name")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// What the game knows about one car.
@@ -360,6 +404,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A layout is a folder with a line in it, and no other folder is.
+    #[test]
+    fn the_layouts_are_the_folders_a_car_can_drive() {
+        let dir = std::env::temp_dir().join(format!("acpe-layouts-{}", std::process::id()));
+        let track = dir.join("content/tracks/nordschleife");
+        for folder in ["touristen/ai", "endurance/ai", "ui/endurance", "skins"] {
+            std::fs::create_dir_all(track.join(folder)).expect("a temporary folder");
+        }
+        for layout in ["touristen", "endurance"] {
+            let line = track.join(layout).join("ai/fast_lane.ai");
+            std::fs::write(line, b"").expect("the file must be writable");
+        }
+        let found = [
+            layouts(&dir, "nordschleife"),
+            layouts(&dir, "../tracks/nordschleife"),
+            layouts(&dir, "monza"),
+        ];
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(found[0], ["endurance", "touristen"]);
+        assert!(found[1].is_empty() && found[2].is_empty());
+    }
+
     /// A track nobody has surveyed is a normal state and not an error.
     #[test]
     fn a_track_that_is_not_installed_reads_as_nothing() {
@@ -418,10 +484,41 @@ mod tests {
         );
         assert_eq!(car.torque_peak(), Some((5_000.0, 152.0)));
         assert_eq!(car.power_peak(), Some((5_000.0, 130.0)));
+        assert_eq!(car.power_curve(), [(0.0, 0.0), (5_000.0, 130.0)]);
+        // A car that ships only its torque: 152 Nm at five thousand is 107 bhp.
+        let only_torque = crate::track::CarData {
+            power: Vec::new(),
+            ..car
+        };
+        let worked_out = only_torque.power_curve();
+        assert_eq!(worked_out.len(), 2);
+        assert!((worked_out[1].1 - 106.7).abs() < 0.1, "{worked_out:?}");
+        assert!(crate::track::CarData::default().power_curve().is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A car with no `ui` folder is a normal state — a mod may ship none.
+    #[test]
+    fn a_circuit_is_called_what_the_game_calls_it() {
+        let install = std::env::temp_dir().join(format!("ac-circuit-name-{}", std::process::id()));
+        let ui = install.join("content/tracks/ks_nordschleife/ui/endurance");
+        std::fs::create_dir_all(&ui).expect("a scratch folder");
+        std::fs::write(
+            ui.join("ui_track.json"),
+            "{\"name\": \"N\u{fc}rburgring 24h\", \"description\": \"long\nand green\"}",
+        )
+        .expect("written");
+        let name = |circuit, layout| read_circuit_name(&install, circuit, layout);
+        assert_eq!(
+            name("ks_nordschleife", "endurance").as_deref(),
+            Some("N\u{fc}rburgring 24h")
+        );
+        assert_eq!(name("ks_nordschleife", ""), None);
+        assert_eq!(name("ks_nordschleife", "../endurance"), None);
+        assert_eq!(name("..", ""), None);
+        let _ = std::fs::remove_dir_all(&install);
+    }
+
     #[test]
     fn a_car_with_no_metadata_reads_as_nothing() {
         assert!(read_car(Path::new("/nonexistent"), "nobody").is_empty());

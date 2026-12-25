@@ -17,7 +17,8 @@ use crate::analyzer::LapData;
 use crate::confidence::Evidence;
 use crate::config::AppConfig;
 use crate::engineer::{
-    Chain, Recommendation, Severity, judged_brake_ceiling, judged_hot_pressure, judged_tyre_window,
+    Chain, Recommendation, Severity, judged_brake_ceiling, judged_hot_pressure,
+    judged_pressure_window, judged_tyre_window,
 };
 use crate::games::CarClass;
 use crate::i18n::Translate;
@@ -200,8 +201,21 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
         if corners.is_empty() {
             continue;
         }
-        let average =
-            corners.iter().map(|c| lap.avg_tyre_temp[*c]).sum::<f32>() / corners.len() as f32;
+        // The one furthest out, as the live engineer has it.
+        let temps = corners.iter().map(|c| lap.avg_tyre_temp[*c]);
+        let worst = match is_hot {
+            true => temps.fold(f32::MIN, f32::max),
+            false => temps.fold(f32::MAX, f32::min),
+        };
+        // **Pressure is only blamed where it is out of its own window.** Hot
+        // tyres came with "less pressure" beside a page that said the four
+        // pressures were right and to leave them.
+        let pressure_too = corners.iter().any(|wheel| {
+            let psi = lap.avg_wheels_pressure[*wheel];
+            let window = judged_pressure_window(config, class, None, unproven, *wheel);
+            window
+                .is_some_and(|(low, high)| psi > 0.0 && if is_hot { psi > high } else { psi < low })
+        });
         push(
             "Tyres".tr(ru),
             "Temperature".tr(ru),
@@ -218,13 +232,15 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
                 } else {
                     "cold".tr(ru)
                 },
-                fmt.format_temp(average)
+                fmt.format_temp(worst)
             ),
-            if is_hot {
-                "Less pressure / ease off".tr(ru)
-            } else {
-                "More pressure / work them harder".tr(ru)
+            match (is_hot, pressure_too) {
+                (true, true) => "Less pressure / ease off",
+                (true, false) => "Ease off: slide the tyres less",
+                (false, true) => "More pressure / work them harder",
+                (false, false) => "Work them harder",
             }
+            .tr(ru)
             .to_string(),
             if is_hot {
                 "more energy is going into the tyre each lap than it can shed"
@@ -236,7 +252,7 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
             format!(
                 "{} {} ({} {}–{})",
                 corner_phrase(corners, ru),
-                fmt.format_temp(average),
+                fmt.format_temp(worst),
                 "window".tr(ru),
                 fmt.format_temp(tyre_min),
                 fmt.format_temp(tyre_max)
@@ -836,8 +852,37 @@ mod tests {
         );
     }
 
+    /// **Hot tyres at the right pressure are not a pressure problem.** One
+    /// page said to take pressure out while the page of the pressures said
+    /// they were right and to leave them.
+    #[test]
+    fn hot_tyres_are_blamed_on_the_pressure_only_when_it_is_too_high() {
+        let config = AppConfig::default();
+        let says = |psi: f32, temp: f32| {
+            let lap = LapData {
+                car_model: "ks_ferrari_488_gt3".to_string(),
+                avg_tyre_temp: [temp, temp + 5.0, 90.0, 90.0],
+                avg_wheels_pressure: [psi, psi, 27.5, 27.5],
+                ..Default::default()
+            };
+            let advice = debrief(&lap, &config);
+            let found = advice.into_iter().find(|one| one.category == "Temperature");
+            found
+                .map(|one| (one.message, one.action))
+                .unwrap_or_default()
+        };
+        let (message, action) = says(27.5, 110.0);
+        assert!(message.contains("115"), "the hottest of them: {message}");
+        assert_eq!(action, "Ease off: slide the tyres less");
+        assert_eq!(says(34.0, 110.0).1, "Less pressure / ease off");
+        assert_eq!(says(27.5, 40.0).1, "Work them harder");
+        assert_eq!(says(15.0, 40.0).1, "More pressure / work them harder");
+        // Not measured is not low.
+        assert_eq!(says(0.0, 40.0).1, "Work them harder");
+    }
+
     /// The temperature window, which is the same shape as the pressure one
-    /// and was equally untested: edges inside the band, the mean reported,
+    /// and was equally untested: edges inside the band, the worst reported,
     /// and a hot tyre outranking a cold one in severity.
     #[test]
     fn temperature_advice_uses_the_band_edges_and_ranks_hot_above_cold() {
@@ -895,10 +940,10 @@ mod tests {
             Severity::Warning,
             "overheating outranks being cold"
         );
-        let mean = ((max + 10.0) + (max + 20.0)) / 2.0;
+        let hottest = max + 20.0;
         assert!(
-            temps[0].message.contains(&format!("{mean:.0}")),
-            "the mean of the two that were hot: {}",
+            temps[0].message.contains(&format!("{hottest:.0}")),
+            "the hotter of the two that were hot: {}",
             temps[0].message
         );
     }

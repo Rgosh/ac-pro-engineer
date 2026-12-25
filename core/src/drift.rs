@@ -37,6 +37,7 @@
 
 use crate::engineer::{Chain, Recommendation, Severity};
 use crate::games::Car;
+use crate::i18n::{Translate, tr_fmt, translate};
 
 /// Angle that starts a drift, degrees.
 pub const START_DEG: f32 = 15.0;
@@ -89,14 +90,15 @@ impl Ending {
     }
 
     /// As a driver says it.
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self, ru: bool) -> &'static str {
+        let said = match self {
             Ending::Banked => "banked",
             Ending::Slowed => "banked, slowed",
             Ending::Spun => "spun",
             Ending::Contact => "contact",
             Ending::OffTrack => "off track",
-        }
+        };
+        translate(said, ru)
     }
 }
 
@@ -122,6 +124,18 @@ pub struct Drift {
     pub ending: Ending,
 }
 
+impl Drift {
+    /// What the links multiplied its points by when it ended.
+    pub fn combo(&self) -> f32 {
+        combo(self.transitions)
+    }
+}
+
+/// What this many changes of direction multiply the points by.
+fn combo(transitions: u32) -> f32 {
+    (1.0 + transitions as f32 * COMBO_STEP).min(COMBO_MAX)
+}
+
 /// A drift in progress.
 #[derive(Debug, Clone, Default)]
 struct Open {
@@ -142,7 +156,7 @@ struct Open {
 
 impl Open {
     fn combo(&self) -> f32 {
-        (1.0 + self.transitions as f32 * COMBO_STEP).min(COMBO_MAX)
+        combo(self.transitions)
     }
 
     fn close(&self, ending: Ending, at_ms: u64) -> Drift {
@@ -295,7 +309,7 @@ impl Session {
 
     /// The three things a coach says first, worst first — or nothing until
     /// there are [`ENOUGH`] drifts to say them about.
-    pub fn advice(&self) -> Vec<Recommendation> {
+    pub fn advice(&self, ru: bool) -> Vec<Recommendation> {
         let recent: Vec<&Drift> = self.drifts.iter().rev().take(20).collect();
         if recent.len() < ENOUGH {
             return Vec::new();
@@ -304,42 +318,50 @@ impl Session {
         let spun = recent.iter().filter(|d| d.ending == Ending::Spun).count();
         if spun * 10 >= recent.len() * 3 {
             said.push(finding(
+                ru,
                 Severity::Warning,
-                format!(
-                    "{spun} of your last {} drifts ended in a spin.",
-                    recent.len()
+                tr_fmt(
+                    "Drifts that ended in a spin: {0} of the last {1}",
+                    ru,
+                    &[&spun.to_string(), &recent.len().to_string()],
                 ),
                 "Less throttle once the car is sideways: catch the angle with \
-                 the wheel first, then feed the power in."
-                    .to_string(),
+                 the wheel first, then feed the power in",
                 "the rear is being asked for more than it has at full angle",
-                format!("{spun} spins in {} drifts", recent.len()),
+                tr_fmt(
+                    "{0} spins in {1} drifts",
+                    ru,
+                    &[&spun.to_string(), &recent.len().to_string()],
+                ),
             ));
         }
         let kept: Vec<&&Drift> = recent.iter().filter(|d| d.ending.banked()).collect();
         if kept.len() >= ENOUGH {
             let mean = kept.iter().map(|d| d.mean_angle).sum::<f32>() / kept.len() as f32;
             let wander = kept.iter().map(|d| d.angle_spread).sum::<f32>() / kept.len() as f32;
+            let of = kept.len().to_string();
             if mean < 25.0 {
+                let mean = format!("{mean:.0}");
                 said.push(finding(
+                    ru,
                     Severity::Info,
-                    format!("Shallow drifts: {mean:.0}° on average."),
-                    "Commit to the entry — a sharper flick or a clutch kick — \
-                     and hold more throttle through the middle."
-                        .to_string(),
+                    tr_fmt("Shallow drifts: {0}° on average", ru, &[&mean]),
+                    "Commit to the entry, with a sharper flick or a clutch kick, \
+                     and hold more throttle through the middle",
                     "the car is sliding, but not far enough to score",
-                    format!("mean angle {mean:.0}° over {} drifts", kept.len()),
+                    tr_fmt("mean angle {0}° over {1} drifts", ru, &[&mean, &of]),
                 ));
             }
             if wander > 12.0 {
+                let wander = format!("{wander:.0}");
                 said.push(finding(
+                    ru,
                     Severity::Info,
-                    format!("The angle wanders ±{wander:.0}° inside a drift."),
-                    "Hold the angle with the throttle, not the wheel: smaller, \
-                     steadier pedal changes."
-                        .to_string(),
+                    tr_fmt("The angle wanders ±{0}° inside a drift", ru, &[&wander]),
+                    "Hold the angle with the throttle and not the wheel: smaller, \
+                     steadier pedal changes",
                     "the angle is being chased rather than held",
-                    format!("angle spread {wander:.0}° over {} drifts", kept.len()),
+                    tr_fmt("angle spread {0}° over {1} drifts", ru, &[&wander, &of]),
                 ));
             }
         }
@@ -359,24 +381,27 @@ impl Session {
 pub const ENOUGH: usize = 5;
 
 fn finding(
+    ru: bool,
     severity: Severity,
     message: String,
-    action: String,
+    action: &str,
     cause: &str,
     effect: String,
 ) -> Recommendation {
     Recommendation {
-        component: "DRIFT".to_string(),
+        component: "DRIFT".tr(ru).to_string(),
         category: "Drift".to_string(),
         severity,
         message,
-        action,
+        action: action.tr(ru).to_string(),
         parameters: Vec::new(),
         confidence: 0.7,
         chain: Some(Chain {
-            cause: cause.to_string(),
+            cause: cause.tr(ru).to_string(),
             effect,
-            confirm: "the same figure over your next five drifts".to_string(),
+            confirm: "the same figure over your next five drifts"
+                .tr(ru)
+                .to_string(),
             evidence: Default::default(),
         }),
     }
@@ -503,6 +528,7 @@ mod tests {
         );
         assert_eq!(one.len(), 1, "one drift through the transition");
         assert_eq!(one[0].transitions, 1);
+        assert_eq!(one[0].combo(), 1.0 + COMBO_STEP);
 
         let mut single = Tracker::default();
         let two = drive(&mut single, &[(2.0, 80.0, 35.0), (2.0, 80.0, 0.0)]);
@@ -540,13 +566,13 @@ mod tests {
         let mut tracker = Tracker::default();
         drive(&mut tracker, &[(2.0, 80.0, 18.0), (1.0, 80.0, 0.0)]);
         assert!(
-            tracker.session.advice().is_empty(),
+            tracker.session.advice(false).is_empty(),
             "one drift is not a habit"
         );
         for _ in 0..5 {
             drive(&mut tracker, &[(2.0, 80.0, 18.0), (1.0, 80.0, 0.0)]);
         }
-        let said = tracker.session.advice();
+        let said = tracker.session.advice(false);
         assert!(
             said.iter().any(|one| one.message.starts_with("Shallow")),
             "{said:?}"

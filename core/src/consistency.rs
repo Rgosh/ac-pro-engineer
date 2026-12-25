@@ -65,6 +65,8 @@ pub struct Consistency {
     /// The standard deviation of the racing laps, in milliseconds — `None`
     /// with fewer than three, where a spread is two numbers and a guess.
     pub spread_ms: Option<i32>,
+    /// What those laps came to on average, and `None` with it.
+    pub mean_ms: Option<i32>,
 }
 
 /// The window for a best lap of this length.
@@ -104,11 +106,12 @@ pub fn measure(laps: &[LapData]) -> Option<Consistency> {
 
     let racing: Vec<f64> = timed
         .iter()
-        .filter(|lap| lap.valid && (lap.lap_time_ms as f32) <= best_ms as f32 * RACING_LAP)
+        .filter(|lap| is_racing(lap, best_ms))
         .map(|lap| lap.lap_time_ms as f64)
         .collect();
-    let spread_ms = (racing.len() >= 3).then(|| {
-        let mean = racing.iter().sum::<f64>() / racing.len() as f64;
+    let mean = racing.iter().sum::<f64>() / racing.len().max(1) as f64;
+    let enough = racing.len() >= 3;
+    let spread_ms = enough.then(|| {
         let variance =
             racing.iter().map(|ms| (ms - mean).powi(2)).sum::<f64>() / racing.len() as f64;
         variance.sqrt().round() as i32
@@ -123,10 +126,25 @@ pub fn measure(laps: &[LapData]) -> Option<Consistency> {
         streak: run,
         longest,
         spread_ms,
+        mean_ms: enough.then(|| mean.round() as i32),
     })
 }
 
+/// Whether a lap is one of those the spread is taken over.
+fn is_racing(lap: &LapData, best_ms: i32) -> bool {
+    lap.valid
+        && !lap.from_file
+        && lap.lap_time_ms >= MIN_LAP_MS
+        && lap.lap_time_ms as f32 <= best_ms as f32 * RACING_LAP
+}
+
 impl Consistency {
+    /// Whether this lap is one of those the spread is of: clean, timed, and
+    /// not a trip through the pits.
+    pub fn counts(&self, lap: &LapData) -> bool {
+        is_racing(lap, self.best_ms)
+    }
+
     /// The share of laps that were hits, 0–100.
     pub fn hit_rate(&self) -> u32 {
         if self.judged == 0 {
@@ -136,8 +154,9 @@ impl Consistency {
     }
 
     /// The window as a driver reads it: "0.5 s".
-    pub fn window(&self) -> String {
-        format!("{:.1} s", self.window_ms as f32 / 1000.0)
+    pub fn window(&self, ru: bool) -> String {
+        let seconds = format!("{:.1}", self.window_ms as f32 / 1000.0);
+        tr_fmt("{0} s", ru, &[&seconds])
     }
 
     /// One line, the same in every front end.
@@ -147,7 +166,7 @@ impl Consistency {
             ru,
             &[
                 &self.streak.to_string(),
-                &self.window(),
+                &self.window(ru),
                 &self.longest.to_string(),
                 &self.hits.to_string(),
                 &self.judged.to_string(),
@@ -258,7 +277,7 @@ mod tests {
     #[test]
     fn the_spread_is_of_racing_laps() {
         let two = measure(&[lap(1, 100_000, true), lap(2, 100_400, true)]).expect("laps");
-        assert_eq!(two.spread_ms, None);
+        assert_eq!((two.spread_ms, two.mean_ms), (None, None));
 
         let laps = vec![
             lap(1, 100_000, true),
@@ -268,6 +287,9 @@ mod tests {
         ];
         let counted = measure(&laps).expect("laps");
         assert_eq!(counted.spread_ms, Some(163));
+        assert_eq!(counted.mean_ms, Some(100_200));
+        let of_the_spread: Vec<bool> = laps.iter().map(|lap| counted.counts(lap)).collect();
+        assert_eq!(of_the_spread, [true, true, true, false]);
     }
 
     /// The newest lap extending the longest run is the moment worth marking.

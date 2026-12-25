@@ -214,6 +214,27 @@ impl CarClass {
         }
     }
 
+    /// The same, in the driver's language. Under keys of its own: a class
+    /// called Road is not the word for what a car drives on.
+    pub fn title(self, ru: bool) -> &'static str {
+        if !ru {
+            return self.label();
+        }
+        let key = match self {
+            CarClass::Formula => "class: Formula",
+            CarClass::Prototype => "class: Prototype",
+            CarClass::TouringCar => "class: Touring",
+            CarClass::Road => "class: Road",
+            CarClass::Vintage => "class: Vintage",
+            CarClass::Kart => "class: Kart",
+            CarClass::StockCar => "class: Stock car",
+            CarClass::OffRoad => "class: Off-road",
+            CarClass::Unknown => "class: Unknown",
+            _ => return self.label(),
+        };
+        crate::i18n::Translate::tr(key, true)
+    }
+
     /// Whether this class was recognised at all.
     ///
     /// What it gates: an unknown car keeps the driver's own thresholds. It is

@@ -386,6 +386,27 @@ impl Session {
         }
     }
 
+    /// Whether a lap of it is one the figures are about: valid, and neither an
+    /// out-lap nor a spin.
+    pub fn counts(&self, lap: &LapTime) -> bool {
+        let slowest = |best: i32| best as f32 * RACING_LAP;
+        lap.valid
+            && self
+                .best_ms
+                .is_some_and(|best| lap.ms as f32 <= slowest(best))
+    }
+
+    /// The corners that cost enough to speak of, the dearest first.
+    pub fn costly(&self) -> Vec<&CornerPage> {
+        let mut found: Vec<&CornerPage> = self
+            .corners
+            .iter()
+            .filter(|corner| corner.lost_ms >= WORTH_MS)
+            .collect();
+        found.sort_by_key(|corner| std::cmp::Reverse(corner.lost_ms));
+        found
+    }
+
     /// The game as it calls itself, or the id when this build does not know it.
     pub fn game_name(&self) -> String {
         crate::games::registry::by_id(&self.game)

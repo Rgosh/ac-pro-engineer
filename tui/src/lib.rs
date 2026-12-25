@@ -1026,11 +1026,12 @@ impl AppState {
         }
         held.asking = true;
         held.asked = Some(std::time::Instant::now());
+        let ru = self.config.language == ac_core::config::Language::Russian;
         let slot = Arc::clone(&self.readiness);
         let started = std::thread::Builder::new()
             .name("readiness".to_string())
             .spawn(move || {
-                let answer = ac_core::readiness::survey();
+                let answer = ac_core::readiness::survey(ru);
                 let mut held = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 held.answer = Some(answer);
                 held.asking = false;
@@ -1053,11 +1054,12 @@ impl AppState {
         }
         held.fixing = true;
         held.done.clear();
+        let ru = self.config.language == ac_core::config::Language::Russian;
         let slot = Arc::clone(&self.readiness);
         let started = std::thread::Builder::new()
             .name("set-up-everything".to_string())
             .spawn(move || {
-                let done = ac_core::readiness::fix_all();
+                let done = ac_core::readiness::fix_all(ru);
                 let mut held = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 held.done = done;
                 held.fixing = false;
@@ -2471,9 +2473,8 @@ impl AppState {
 
         frame.speed_kmh = car.speed_kmh;
         frame.rpm = car.rpm;
-        // AC encodes reverse as 0 and neutral as 1. Translated here so the
-        // overlay does not have to know that.
-        frame.gear = car.gear - 1;
+        // As a driver says it already: turned round where the game was read.
+        frame.gear = car.gear;
         frame.fuel_litres = car.fuel_litres;
         frame.air_temp_c = car.air_temp_c;
         frame.road_temp_c = car.road_temp_c;

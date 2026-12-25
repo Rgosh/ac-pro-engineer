@@ -952,6 +952,23 @@ impl Theme {
                     good: c(0, 235, 130),
                 },
             },
+            // Last, because the list is offered in order and the order is what
+            // somebody remembers. The first palette's hues on a blue that is
+            // nearly black, and quieter: for a window full of numbers.
+            NamedTheme {
+                name: "Ink",
+                about: "Blue-black, one blue and one orange. What a new window opens in.",
+                theme: Theme {
+                    background: c(7, 11, 18),
+                    text: c(219, 231, 240),
+                    highlight: c(43, 181, 245),
+                    accent: c(255, 159, 26),
+                    border: c(58, 84, 110),
+                    warning: c(238, 196, 84),
+                    critical: c(240, 86, 74),
+                    good: c(76, 195, 138),
+                },
+            },
         ]
     }
 

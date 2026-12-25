@@ -617,7 +617,7 @@ fn render_consistency(f: &mut Frame<'_>, area: Rect, app: &AppState) {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                tr_fmt("in a row · ±{0}", is_ru, &[&counted.window()]),
+                tr_fmt("in a row · ±{0}", is_ru, &[&counted.window(is_ru)]),
                 Style::default().fg(Color::Gray),
             ),
         ]),

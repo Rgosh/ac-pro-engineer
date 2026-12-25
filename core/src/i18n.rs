@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn russian_comes_from_the_catalogue() {
         assert_eq!("Tyres".tr(true), "Шины");
-        assert_eq!("All four".tr(true), "Все шины");
+        assert_eq!("All four".tr(true), "Все четыре");
     }
 
     /// A word with no entry reads in English rather than breaking the screen.

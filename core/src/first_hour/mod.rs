@@ -88,16 +88,8 @@ fn tyre_words(
     window: (f32, f32),
     before: Option<[TyreWord; 4]>,
 ) -> Option<[TyreWord; 4]> {
-    let car = &reading.car;
     let temps: [f32; 4] = std::array::from_fn(|wheel| {
-        if reading.capabilities.tyre_edge_temps {
-            (car.tyre_temp_inner_c[wheel]
-                + car.tyre_temp_middle_c[wheel]
-                + car.tyre_temp_outer_c[wheel])
-                / 3.0
-        } else {
-            car.tyre_core_temp_c[wheel]
-        }
+        crate::engineer::judged_tyre_temp(&reading.car, &reading.capabilities, wheel)
     });
     temps
         .iter()
@@ -120,7 +112,7 @@ pub fn tyres_said(words: [TyreWord; 4], ru: bool) -> (TyreWord, String) {
     (worst, wheels(&which, ru))
 }
 
-fn wheels(which: &[usize], ru: bool) -> String {
+pub(crate) fn wheels(which: &[usize], ru: bool) -> String {
     match which {
         [0, 1, 2, 3] => "all four".tr(ru).to_string(),
         [0, 1] => "both front".tr(ru).to_string(),
@@ -306,6 +298,8 @@ pub fn now(advice: &[Recommendation], reading: &Reading, laps: usize, ru: bool) 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub corner: usize,
+    /// Where the braking for it begins, which is where it starts to cost.
+    pub from: f32,
     pub entry: f32,
     pub apex: f32,
     pub exit: f32,
@@ -319,8 +313,10 @@ impl Place {
     fn of(number: usize, corners: &[Corner]) -> Option<Self> {
         let at = corners.iter().position(|corner| corner.number == number)?;
         let corner = &corners[at];
+        let begins = crate::corners::begins(corners);
         Some(Self {
-            until: corners.get(at + 1).map_or(1.0, |next| next.entry),
+            from: begins[at],
+            until: begins.get(at + 1).copied().unwrap_or(1.0),
             corner: corner.number,
             entry: corner.entry,
             apex: corner.apex,
@@ -328,10 +324,10 @@ impl Place {
         })
     }
 
-    /// How long a lap took from the corner's entry to the next one's.
+    /// How long a lap took from the braking for this corner to the next.
     fn time_ms(&self, lap: &LapData) -> Option<i32> {
         let at = |distance| crate::corners::time_at(&lap.telemetry_trace, distance);
-        Some(at(self.until)? - at(self.entry)?).filter(|ms| *ms > 0)
+        Some(at(self.until)? - at(self.from)?).filter(|ms| *ms > 0)
     }
 }
 
@@ -580,44 +576,8 @@ fn over_all_laps(found: &Repeatability, mine: &[&LapData], ru: bool) -> Option<L
     );
     let corner = format!("T{}", worst.number);
 
-    let brakes_wander_m = worst
-        .brake_spread
-        .map(|spread| spread * quickest.track_length_m)
-        .filter(|metres| *metres >= 8.0);
-    let (why, act) = if let Some(metres) = brakes_wander_m {
-        (
-            tr_fmt(
-                "You brake for it in a different place each lap, by about {0} m.",
-                ru,
-                &[&format!("{metres:.0}")],
-            ),
-            tr_fmt(
-                "Pick a mark before {0} and brake at it every lap",
-                ru,
-                &[&corner],
-            ),
-        )
-    } else if worst.apex_spread >= 3.0 {
-        (
-            tr_fmt(
-                "Your speed in the middle changes by about {0} km/h.",
-                ru,
-                &[&format!("{:.0}", worst.apex_spread)],
-            ),
-            tr_fmt(
-                "Aim for the same speed through {0} every lap",
-                ru,
-                &[&corner],
-            ),
-        )
-    } else {
-        (
-            "You have driven it quicker than you usually do."
-                .tr(ru)
-                .to_string(),
-            tr_fmt("Give {0} the next three laps", ru, &[&corner]),
-        )
-    };
+    let moves = worst.moves(quickest.track_length_m);
+    let (why, act) = (moves.why(ru), moves.act(&corner, ru));
     Some(Lesson {
         headline: corner.clone(),
         cost_ms: Some(worst.to_gain_ms),

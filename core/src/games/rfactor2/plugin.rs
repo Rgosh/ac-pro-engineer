@@ -93,8 +93,7 @@ impl Problem {
     pub fn describe(self) -> &'static str {
         match self {
             Self::NotInstalled => {
-                "rFactor 2 has no telemetry plugin — TheIronWolf's rF2 Shared Memory Map \
-                 Plugin, github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin"
+                "rFactor 2 has no telemetry plugin: it is the rF2 Shared Memory Map Plugin by TheIronWolf, github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin"
             }
             Self::Disabled => "rFactor 2's telemetry plugin is installed and switched off",
             Self::DirectMemoryAccess => {
@@ -104,8 +103,7 @@ impl Problem {
                 "rFactor 2's TrackIR plugin is on, and under Proton it crashes the game at startup"
             }
             Self::LineEndings => {
-                "rFactor 2's plugin settings file has line endings the game cannot read, \
-                 which crashes it at startup"
+                "rFactor 2's plugin settings file has line endings the game cannot read, which crashes it at startup"
             }
         }
     }

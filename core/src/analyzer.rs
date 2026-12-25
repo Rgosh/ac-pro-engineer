@@ -55,6 +55,7 @@ pub struct LapData {
 
     pub air_temp: f32,
     pub road_temp: f32,
+    /// A percent already, 0..100, and not the share the game publishes.
     pub track_grip: f32,
     pub timestamp: String,
 
@@ -1231,7 +1232,8 @@ impl TelemetryAnalyzer {
             }
         }
 
-        if lap.track_grip < 96.0 {
+        // Nought is a game that does not say, and not a road made of ice.
+        if lap.track_grip > 0.0 && lap.track_grip < 96.0 {
             advices.push(Advice {
                 zone: "Track".into(),
                 problem: format!("Low Grip: {:.1}%", lap.track_grip),
@@ -1449,6 +1451,22 @@ mod tests {
     use crate::games::{Car, Session};
 
     #[test]
+    fn a_grip_nobody_measured_is_not_a_slippery_road() {
+        let said = |grip: f32| {
+            let lap = LapData {
+                track_grip: grip,
+                ..LapData::default()
+            };
+            let found = TelemetryAnalyzer::new()
+                .analyze_standalone(&lap, &crate::config::Language::English);
+            found.advices.iter().any(|one| one.zone == "Track")
+        };
+        assert!(!said(0.0));
+        assert!(said(91.0));
+        assert!(!said(98.0));
+    }
+
+    #[test]
     fn pressure_metrics_only_use_high_speed_samples() {
         let mut analyzer = TelemetryAnalyzer::new();
         let high_speed = Car {
@@ -1481,6 +1499,30 @@ mod tests {
             .expect("a high-speed sample was measured");
         assert!((avg - 28.0).abs() < f32::EPSILON);
         assert!((dev - 0.5).abs() < f32::EPSILON);
+    }
+
+    /// The game publishes a share and the lap keeps a percent. A screen that
+    /// took it for a share said "9720 %".
+    #[test]
+    fn the_grip_of_the_track_is_kept_as_a_percent() {
+        let mut analyzer = TelemetryAnalyzer::new();
+        let session = Session {
+            surface_grip: 0.972,
+            ..Default::default()
+        };
+        analyzer.process_lap(
+            1,
+            90_000,
+            &[Car::default()],
+            &[session],
+            [0, 0, 0],
+            "test_car".to_string(),
+            "test_track".to_string(),
+            27.5,
+            16,
+        );
+        let lap = analyzer.laps.last().expect("lap should be recorded");
+        assert!((lap.track_grip - 97.2).abs() < 0.01, "{}", lap.track_grip);
     }
 
     /// Steering that is never published never moves, and a wheel that never

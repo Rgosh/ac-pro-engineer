@@ -33,7 +33,7 @@
 
 use crate::analyzer::LapData;
 use crate::confidence::{Confidence, Evidence};
-use crate::i18n::Translate;
+use crate::i18n::{Translate, tr_fmt};
 
 /// Laps needed before a symptom can be **blamed** on the car or the driving.
 ///
@@ -135,7 +135,9 @@ fn pace_varied(laps: &[LapData]) -> bool {
 type Symptom = (&'static str, fn(&LapData) -> f32);
 
 /// Assess a stint — the laps driven on one set of tyres and one setup.
-pub fn assess(laps: &[LapData]) -> Assessment {
+///
+/// `ru` is the language the symptoms and the reasons come back in.
+pub fn assess(laps: &[LapData], ru: bool) -> Assessment {
     if laps.is_empty() {
         return Assessment::NotYet(NotYet {
             laps: 0,
@@ -170,44 +172,58 @@ pub fn assess(laps: &[LapData]) -> Assessment {
         // A symptom that turns up in the same quantity every lap did not
         // follow the driving. One that comes and goes did.
         let consistent = evidence.confidence();
+        let often = format!("{per_lap:.0}");
+        let count = laps.len().to_string();
+        let (least, most) = (
+            format!("{:.0}", evidence.min()),
+            format!("{:.0}", evidence.max()),
+        );
         let (blame, reason) = if !enough_to_attribute {
+            let needed = MIN_LAPS.to_string();
+            let values = [often.as_str(), count.as_str(), needed.as_str()];
             (
                 Blame::Undecided,
-                format!(
-                    "{per_lap:.0} a lap over {} — {MIN_LAPS} laps are what separate the car \
-                     from the driving, so this is what happened, not whose it is",
-                    if laps.len() == 1 {
-                        "one lap".to_string()
-                    } else {
-                        format!("{} laps", laps.len())
-                    }
-                ),
+                match laps.len() {
+                    1 => tr_fmt(
+                        "{0} a lap over one lap — {2} laps are what separate the car \
+                         from the driving, so this is what happened, not whose it is",
+                        ru,
+                        &values,
+                    ),
+                    _ => tr_fmt(
+                        "{0} a lap over {1} laps — {2} laps are what separate the car \
+                         from the driving, so this is what happened, not whose it is",
+                        ru,
+                        &values,
+                    ),
+                },
             )
         } else {
             match (consistent, varied) {
                 (Confidence::High, true) => (
                     Blame::Car,
-                    format!(
-                        "{per_lap:.0} a lap on every one of {} laps, while the lap times moved about — \
-                     it is not following the driving",
-                        laps.len()
+                    tr_fmt(
+                        "{0} a lap on every one of {1} laps, while the lap times moved about — \
+                         it is not following the driving",
+                        ru,
+                        &[&often, &count],
                     ),
                 ),
                 (Confidence::High, false) => (
                     Blame::Undecided,
-                    format!(
-                        "{per_lap:.0} a lap on every one of {} laps, but every lap was driven the same \
-                     way — there is nothing to tell the car from the habit",
-                        laps.len()
+                    tr_fmt(
+                        "{0} a lap on every one of {1} laps, but every lap was driven the same \
+                         way — there is nothing to tell the car from the habit",
+                        ru,
+                        &[&often, &count],
                     ),
                 ),
                 (_, true) => (
                     Blame::Driver,
-                    format!(
-                        "between {:.0} and {:.0} a lap over {} laps — it comes and goes with the lap",
-                        evidence.min(),
-                        evidence.max(),
-                        laps.len()
+                    tr_fmt(
+                        "between {0} and {1} a lap over {2} laps — it comes and goes with the lap",
+                        ru,
+                        &[&least, &most, &count],
                     ),
                 ),
                 // **A symptom that moves while the driving did not cannot be
@@ -222,20 +238,19 @@ pub fn assess(laps: &[LapData]) -> Assessment {
                 // whoever is holding the wheel.
                 (_, false) => (
                     Blame::Undecided,
-                    format!(
-                        "between {:.0} and {:.0} a lap over {} laps, but every lap was driven the \
+                    tr_fmt(
+                        "between {0} and {1} a lap over {2} laps, but every lap was driven the \
                          same way — the symptom moved and the driving did not, so it is not \
                          following it",
-                        evidence.min(),
-                        evidence.max(),
-                        laps.len()
+                        ru,
+                        &[&least, &most, &count],
                     ),
                 ),
             }
         };
 
         verdicts.push(Verdict {
-            symptom: name.to_string(),
+            symptom: name.tr(ru).to_string(),
             blame,
             // Never better than the evidence behind it, and never better than
             // Medium for anything blamed on the driver: "you are inconsistent"
@@ -287,7 +302,7 @@ mod tests {
             lap(91_010, 3, 0),
             lap(91_005, 14, 0),
         ];
-        let verdicts = assess(&laps).verdicts().to_vec();
+        let verdicts = assess(&laps, false).verdicts().to_vec();
         let understeer = verdicts
             .iter()
             .find(|v| v.symptom == "understeer")
@@ -315,7 +330,7 @@ mod tests {
             lap(91_800, 3, 0),
             lap(94_100, 14, 0),
         ];
-        let verdicts = assess(&laps).verdicts().to_vec();
+        let verdicts = assess(&laps, false).verdicts().to_vec();
         let understeer = verdicts
             .iter()
             .find(|v| v.symptom == "understeer")
@@ -329,7 +344,7 @@ mod tests {
     #[test]
     fn a_short_stint_reports_the_symptom_but_not_the_blame() {
         let laps = vec![lap(91_000, 9, 0), lap(91_200, 9, 0), lap(91_100, 9, 0)];
-        let assessment = assess(&laps);
+        let assessment = assess(&laps, false);
         let verdicts = assessment.verdicts();
         assert_eq!(
             verdicts.len(),
@@ -355,7 +370,7 @@ mod tests {
     #[test]
     fn one_lap_counts_and_says_so() {
         let laps = vec![lap(91_000, 9, 0)];
-        let verdicts = assess(&laps).verdicts().to_vec();
+        let verdicts = assess(&laps, false).verdicts().to_vec();
         assert_eq!(verdicts.len(), 1);
         assert_eq!(verdicts[0].blame, Blame::Undecided);
         assert!(
@@ -368,7 +383,7 @@ mod tests {
     /// Nothing driven yet is the only case with nothing to say.
     #[test]
     fn no_laps_is_the_only_not_yet() {
-        let assessment = assess(&[]);
+        let assessment = assess(&[], false);
         let Assessment::NotYet(not_yet) = &assessment else {
             unreachable!("no laps is not an assessment: {assessment:?}")
         };
@@ -388,7 +403,7 @@ mod tests {
             lap(91_800, 10, 0),
         ];
 
-        let verdicts = assess(&laps);
+        let verdicts = assess(&laps, false);
         let understeer = verdicts
             .verdicts()
             .iter()
@@ -410,7 +425,7 @@ mod tests {
             lap(91_800, 2, 0),
         ];
 
-        let verdicts = assess(&laps);
+        let verdicts = assess(&laps, false);
         let understeer = verdicts
             .verdicts()
             .iter()
@@ -436,7 +451,7 @@ mod tests {
             lap(91_000, 9, 0),
         ];
 
-        let verdicts = assess(&laps);
+        let verdicts = assess(&laps, false);
         let understeer = verdicts
             .verdicts()
             .iter()
@@ -459,9 +474,9 @@ mod tests {
         ];
 
         assert!(
-            assess(&laps).verdicts().is_empty(),
+            assess(&laps, false).verdicts().is_empty(),
             "{:?}",
-            assess(&laps).verdicts()
+            assess(&laps, false).verdicts()
         );
     }
 
@@ -474,7 +489,7 @@ mod tests {
             lap(93_100, 5, 12),
         ];
 
-        let assessment = assess(&laps);
+        let assessment = assess(&laps, false);
         let verdicts = assessment.verdicts();
         assert!(verdicts.len() >= 2, "{verdicts:?}");
         assert_eq!(verdicts[0].symptom, "lockups");

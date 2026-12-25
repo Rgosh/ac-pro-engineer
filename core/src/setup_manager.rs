@@ -203,9 +203,36 @@ pub struct CarSetup {
     /// one the file did not state.
     #[serde(skip)]
     pub figures: Vec<(&'static str, f32)>,
+    /// The fields a file off the network did not have. Their numbers above are
+    /// zeros nobody wrote, and a zero saved is a spring at its softest: these
+    /// are left out, and the game keeps its own.
+    #[serde(skip)]
+    pub unsaid: Vec<String>,
 }
 
 impl CarSetup {
+    /// One out of a file from the network, and what that file left out.
+    pub fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        let said: Vec<String> = match &value {
+            serde_json::Value::Object(fields) => fields.keys().cloned().collect(),
+            _ => Vec::new(),
+        };
+        let mut setup: Self = serde_json::from_value(value)?;
+        if let Ok(serde_json::Value::Object(every)) = serde_json::to_value(&setup) {
+            setup.unsaid = every
+                .keys()
+                .filter(|key| !said.contains(key))
+                .cloned()
+                .collect();
+        }
+        Ok(setup)
+    }
+
+    /// Whether the file had this field.
+    pub fn says(&self, field: &str) -> bool {
+        !self.unsaid.iter().any(|one| one == field)
+    }
+
     /// Score needed before a local setup file is claimed to be the one loaded
     /// in the car.
     ///
@@ -1016,7 +1043,11 @@ fn setups_url(car: &str) -> Option<String> {
 
 fn fetch_server_setups(car: &str) -> Result<Vec<CarSetup>, String> {
     let url = setups_url(car).ok_or("not the name of a car")?;
-    let mut setups: Vec<CarSetup> = fetch_json(&url)?;
+    let found: Vec<serde_json::Value> = fetch_json(&url)?;
+    let read = found.into_iter().map(CarSetup::from_json);
+    let mut setups = read
+        .collect::<Result<Vec<CarSetup>, _>>()
+        .map_err(|why| why.to_string())?;
     for s in &mut setups {
         s.is_remote = true;
         s.car_id = car.to_string();

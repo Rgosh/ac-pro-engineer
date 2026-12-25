@@ -1,7 +1,7 @@
 //! Everything the engineer can say on the radio, written once.
 //!
 //! **Written for the ear, not copied from the screen.** The advice a screen
-//! shows is a measurement with its mechanism — "FL OVERHEATING: 112 °C
+//! shows is a measurement with its mechanism — "FL overheating: 112 °C
 //! (I/M/O 108/113/115)" — and read aloud it is a robot. A line here is what an
 //! engineer says on the radio about the same finding: what is happening, why,
 //! and what to do, in a sentence or two. The numbers stay on the screen and in

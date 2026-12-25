@@ -10,12 +10,12 @@
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("set-up") {
-        for done in ac_core::readiness::fix_all() {
+        for done in ac_core::readiness::fix_all(false) {
             println!("{}: {:?}", done.what, done.outcome);
         }
         println!();
     }
-    let readiness = ac_core::readiness::survey();
+    let readiness = ac_core::readiness::survey(false);
     for check in &readiness.machine {
         println!("{:?}  {}: {}", check.state, check.what, check.detail);
     }

@@ -139,7 +139,7 @@ fn a_setting_one_file_leaves_out_is_counted_and_not_compared() {
 }
 
 #[test]
-fn without_the_car_s_sheet_a_number_claims_no_unit() {
+fn without_the_car_s_sheet_two_setups_are_still_read() {
     let b = with(&[
         ("[PRESSURE_LF]\nVALUE=27", "[PRESSURE_LF]\nVALUE=25"),
         ("[CAMBER_LF]\nVALUE=-30", "[CAMBER_LF]\nVALUE=-35"),
@@ -147,7 +147,7 @@ fn without_the_car_s_sheet_a_number_claims_no_unit() {
     assert_eq!(
         lines(&compare(None, A, &b)),
         [
-            "FrontLeft Cold pressure 27 -> 25",
+            "FrontLeft Cold pressure 27 -> 25 psi",
             "FrontLeft Camber -3.0 -> -3.5 °"
         ]
     );
@@ -256,6 +256,71 @@ fn words_from_the_game_are_compared_as_words() {
 }
 
 #[test]
+fn one_setup_is_listed_the_way_two_are_compared() {
+    let sheet = read_sheet(SHEET);
+    let all = contents(Some(&sheet), A);
+    assert!(
+        all.iter()
+            .all(|line| line.from == line.to && line.up.is_none())
+    );
+    let stated: usize = all.iter().map(|line| line.keys.len()).sum();
+    assert_eq!(stated, compare(Some(&sheet), A, A).same);
+    let groups: Vec<Group> = all.iter().map(|line| line.group).collect();
+    assert!(groups.is_sorted());
+    let bar = all.iter().find(|line| line.keys == ["ARB_FRONT"]);
+    assert!(bar.is_some_and(|line| line.travel.is_some()));
+}
+
+#[test]
+fn a_setting_every_game_has_is_called_the_same() {
+    for (_, _, key) in WORDED {
+        assert!(KNOWN.iter().any(|known| known.key == *key), "{key}");
+    }
+    let mut lines = Vec::new();
+    for (section, name) in [
+        ("SUSPENSION", "RearAntiSway"),
+        ("DRIVELINE", "Gear3"),
+        ("FRONTLEFT", "SpringRubber"),
+    ] {
+        worded(&mut lines, section, name.into(), "P1".into(), "P2".into());
+    }
+    let named: Vec<_> = lines
+        .iter()
+        .map(|l| (l.title(false), l.place, l.means.is_some()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("Anti-roll bar".to_string(), Place::Rear, true),
+            ("Gear 3".to_string(), Place::Car, true),
+            ("SpringRubber".to_string(), Place::FrontLeft, false),
+        ]
+    );
+}
+
+#[test]
+fn a_setup_in_words_is_listed_by_axle() {
+    use crate::setup_words::SettingWords;
+    let one = |section: &str, words: &str| SettingWords {
+        section: section.into(),
+        key: "CamberSetting".into(),
+        words: words.into(),
+        ..Default::default()
+    };
+    let setup = SetupWords {
+        settings: vec![
+            one("FRONTLEFT", "-2.5 deg"),
+            one("FRONTRIGHT", "-2.5 deg"),
+            one("REARLEFT", "-1.5 deg"),
+            one("REARRIGHT", "-1.6 deg"),
+        ],
+        ..Default::default()
+    };
+    let places: Vec<Place> = contents_words(&setup).iter().map(|l| l.place).collect();
+    assert_eq!(places, [Place::Front, Place::RearLeft, Place::RearRight]);
+}
+
+#[test]
 fn every_word_on_the_screen_has_its_russian() {
     let groups = [
         Group::Tyres,
@@ -341,4 +406,23 @@ fn a_car_s_own_word_for_its_wing_is_one_the_dictionary_has() {
         assert_ne!(name.as_str().tr(true), name, "{name}");
     }
     assert_eq!(wing("DRS flap".into()), "DRS flap");
+}
+
+/// A setup out of the cloud, for a car that is not here: a number nobody could
+/// take for a place in a list has its unit, and any other has none.
+#[test]
+fn without_a_sheet_only_a_number_that_can_be_nothing_else_has_a_unit() {
+    let units = |text| -> Vec<&'static str> {
+        let lines = contents(None, text);
+        lines.into_iter().map(|line| line.unit).collect()
+    };
+    let all = units(
+        "[PRESSURE_LF]\nVALUE=27\n[FRONT_BIAS]\nVALUE=62\n[FUEL]\nVALUE=40\n\
+         [SPRING_RATE_LF]\nVALUE=4\n",
+    );
+    for unit in ["psi", "%", "L", ""] {
+        assert!(all.contains(&unit), "{unit} in {all:?}");
+    }
+    let few = units("[PRESSURE_LF]\nVALUE=8\n[FRONT_BIAS]\nVALUE=5\n");
+    assert_eq!(few, ["", ""]);
 }

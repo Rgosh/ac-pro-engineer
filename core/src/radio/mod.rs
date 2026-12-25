@@ -145,7 +145,7 @@ pub struct Call {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Subtitle {
     pub text: String,
-    /// The measurement behind it — "FL OVERHEATING: 112 °C" — so a driver who
+    /// The measurement behind it — "FL overheating: 112 °C" — so a driver who
     /// hears "tyres are overheating" can see which one, and by how much.
     pub detail: String,
     pub style: Option<Style>,

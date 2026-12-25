@@ -191,6 +191,15 @@ What that settled without the games:
 - **iRacing measures tyre temperature, wear and pressure at a stop only.** The
   reader leaves them out, and tyre advice stays silent there.
 
+**Checked on 24 December against the headers the games themselves ship:** every
+offset the AMS2 reader uses (59) and every one the LMU reader uses (80) is what
+the compiler prints. LMU's page was four bytes short, which would have been
+silence. The header also carries what nothing reads yet: the tyre's own optimal
+temperature, virtual energy, regeneration, the gaps ahead and behind.
+
+`record_game <game> <folder>` waits for a game, joins it and keeps every raw
+page for as long as it runs.
+
 ### The first drive in each
 
 ```bash

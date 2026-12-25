@@ -891,7 +891,7 @@ fn push_stint_verdicts(lines: &mut Vec<Line<'_>>, app: &AppState, is_ru: bool) {
         .cloned()
         .collect();
 
-    let assessment = ac_core::driver_vs_car::assess(&laps);
+    let assessment = ac_core::driver_vs_car::assess(&laps, is_ru);
     let heading = |lines: &mut Vec<Line<'_>>| {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(

@@ -201,10 +201,11 @@ pub fn compare_traces(
         return None;
     }
     let corners = detect(reference);
+    let begins = crate::corners::begins(&corners);
     let mut measured = Vec::with_capacity(corners.len());
     for (index, corner) in corners.iter().enumerate() {
-        let section_end = corners.get(index + 1).map(|next| next.entry).unwrap_or(1.0);
-        measured.push(measure(lap, reference, corner, section_end));
+        let section = begins[index]..begins.get(index + 1).copied().unwrap_or(1.0);
+        measured.push(measure(lap, reference, corner, section));
     }
     Some(LineComparison { corners: measured })
 }
@@ -214,7 +215,7 @@ fn measure(
     mine: &[TelemetryPoint],
     theirs: &[TelemetryPoint],
     corner: &Corner,
-    section_end: f32,
+    section: std::ops::Range<f32>,
 ) -> CornerLine {
     let inside = turning(theirs, corner.entry, corner.exit);
     let gap =
@@ -222,7 +223,7 @@ fn measure(
     let speed = |trace: &[TelemetryPoint], distance: f32| sample(trace, distance, |p| p.speed);
 
     let lost = |trace: &[TelemetryPoint]| -> Option<i32> {
-        Some(time_at(trace, section_end.min(0.9999))? - time_at(trace, corner.entry)?)
+        Some(time_at(trace, section.end.min(0.9999))? - time_at(trace, section.start)?)
     };
     CornerLine {
         label: corner.label(),

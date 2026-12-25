@@ -978,6 +978,94 @@ fn a_restarted_race_starts_the_count_again() {
     assert_eq!(race.live().stops_done, 0);
 }
 
+/// The price of a plan is in seconds only against one of the same distance.
+#[test]
+fn a_plan_is_priced_against_the_quickest() {
+    let mut race = model(40);
+    (race.loss_s, race.lane_s, race.tyre_change_s) = (Some(0.3), 15.0, 5.0);
+    let mut found = plans(&race, &Situation::default()).unwrap();
+    let price = |found: &Plans, kind| found.behind(found.of(kind).unwrap());
+    assert_eq!(price(&found, Kind::Fastest), Behind::Nothing);
+    let (quickest, fewest) = (&found.plans[0], &found.plans[1]);
+    assert!(quickest.stops.len() > fewest.stops.len(), "{found:#?}");
+    let apart = fewest.total_s - quickest.total_s;
+    assert_eq!(price(&found, Kind::Fewest), Behind::Seconds(apart));
+    assert!(apart > 0.5);
+    found.plans[1].laps -= 1;
+    assert_eq!(price(&found, Kind::Fewest), Behind::Laps(1));
+}
+
+/// The line through the tank passes through the plan's own figures, and keeps
+/// to a stop that was agreed for another lap.
+#[test]
+fn the_tank_is_drawn_through_the_stops_there_are() {
+    let plan = plans(&model(60), &Situation::default()).unwrap().plans;
+    for plan in &plan {
+        let line = plan.fuel_line(&plan.stops);
+        assert_eq!(line.len(), plan.stops.len() * 2 + 2);
+        assert_eq!(line[0], (0, plan.fuel_l));
+        for (stint, end) in plan.stints.iter().zip(line.iter().skip(1).step_by(2)) {
+            assert_eq!(stint.to, end.0);
+            assert!((stint.fuel_left_l - end.1).abs() < 1e-6, "{plan:#?}");
+        }
+    }
+    let plan = plan.iter().find(|plan| !plan.stops.is_empty()).unwrap();
+    let mut agreed = plan.stops[0];
+    agreed.lap -= 1;
+    let live = live::Live {
+        laps_done: 2,
+        stops_done: 0,
+        verdict: Verdict::Holds,
+        next: Some(agreed),
+        allowed_l: None,
+        saving: None,
+        stop_now: None,
+        call: None,
+    };
+    assert_eq!(live.laps_to_stop(), Some(agreed.lap - 2));
+    let ahead = live.ahead(plan);
+    assert_eq!(ahead.len(), plan.stops.len());
+    assert_eq!(ahead[0], agreed);
+    assert_eq!(plan.fuel_line(&ahead)[1].0, agreed.lap);
+}
+
+/// Three clocks, and one nobody measures is none rather than nought.
+#[test]
+fn what_runs_out_first_is_said_only_of_what_is_measured() {
+    use super::facts::{Ends, Lasts, gather};
+    let mut race = Track::new(50, 100.0, typed_race(50));
+    race.typed.fuel_per_lap_l = Some(4.0);
+    race.typed.lap_time_s = Some(100.0);
+    race.reading.car.fuel_litres = 40.0;
+    race.reading.session.session_time_left_ms = 0.0;
+    race.reading.capabilities.tyre_wear = false;
+    let look = |race: &Track| {
+        let settings = facts::Settings {
+            reserve_l: 1.0,
+            worn_out_pct: 60.0,
+        };
+        let mut facts = gather(Some(&race.reading), &[], &race.typed, &settings);
+        facts.wear_pct = Some(Known::new(2.0, Source::Driven(5)));
+        facts.lasts(&race.reading)
+    };
+    let found = look(&race);
+    assert_eq!(
+        (found.fuel, found.tyres, found.clock),
+        (Some(10.0), None, None)
+    );
+    assert_eq!(found.first(), Some((Ends::Fuel, 10.0)));
+    race.reading.capabilities.tyre_wear = true;
+    race.reading.car.tyre_wear = [90.0, 72.0, 95.0, 95.0];
+    race.reading.session.session_time_left_ms = 5_000_000.0;
+    let found = look(&race);
+    assert_eq!((found.tyres, found.clock), (Some(6.0), Some(50.0)));
+    assert_eq!(found.first(), Some((Ends::Tyres, 6.0)));
+    // Past the limit there is nothing left, and not less than nothing.
+    race.reading.car.tyre_wear = [40.0; 4];
+    assert_eq!(look(&race).tyres, Some(0.0));
+    assert_eq!(Lasts::default().first(), None);
+}
+
 #[test]
 fn a_race_to_a_clock_is_over_when_the_clock_is() {
     let mut race = Track::new(
@@ -1018,6 +1106,7 @@ fn every_sentence_has_its_russian() {
         Source::Assumed,
     ] {
         both(&|ru| source.say(ru));
+        both(&|ru| source.brief(ru));
     }
     for name in [
         "tank",
@@ -1055,6 +1144,7 @@ fn every_sentence_has_its_russian() {
         Cannot::Over,
     ] {
         both(&|ru| cannot.say(ru));
+        both(&|ru| cannot.ask(ru).to_string());
     }
     let whys = [
         Latest::Fuel,
@@ -1084,6 +1174,30 @@ fn every_sentence_has_its_russian() {
                 },
             };
             both(&|ru| stop.say(ru));
+            both(&|ru| stop.work(ru));
+            for laps_done in [3, 19, 24] {
+                let live = live::Live {
+                    laps_done,
+                    stops_done: 1,
+                    verdict: Verdict::Holds,
+                    next: Some(stop),
+                    allowed_l: None,
+                    saving: None,
+                    stop_now: None,
+                    call: None,
+                };
+                both(&|ru| live.headline(ru));
+                both(&|ru| live.how(ru).unwrap());
+            }
+            for stops in 0..4 {
+                let mut plan = plans(&model(20), &Situation::default())
+                    .unwrap()
+                    .plans
+                    .remove(0);
+                plan.stops = vec![stop; stops];
+                both(&|ru| plan.headline(ru));
+                both(&|ru| plan.how(ru));
+            }
             both(&|ru| {
                 Call::Box {
                     lap: 20,
@@ -1196,6 +1310,33 @@ fn every_sentence_has_its_russian() {
     ] {
         both(&|ru| call.detail(ru));
     }
+    for per_lap_s in [0.0, 0.2, -0.2] {
+        for turned_at in [None, Some(4)] {
+            let stint = crate::stint::Stint {
+                laps: 8,
+                per_lap_s,
+                agreement: 1.0,
+                held: per_lap_s < 0.2 || turned_at.is_some(),
+                turned_at,
+                line: [(0.0, 0.0); 2],
+                best_ms: 90_000,
+                latest_ms: 91_000,
+                wear_per_lap: Some(0.01),
+                laps_left: Some(4.0),
+            };
+            both(&|ru| stint.headline(ru));
+            for at in 0..stint.advice(false).len() {
+                both(&|ru| stint.advice(ru)[at].message.clone());
+                both(&|ru| stint.advice(ru)[at].action.clone());
+                for part in 0..3 {
+                    both(&|ru| {
+                        let chain = stint.advice(ru).remove(at).chain.unwrap();
+                        [chain.cause, chain.effect, chain.confirm][part].clone()
+                    });
+                }
+            }
+        }
+    }
     let left: Vec<&String> = said
         .iter()
         .filter(|(english, russian)| {
@@ -1211,4 +1352,23 @@ fn every_sentence_has_its_russian() {
         .filter(|russian| !russian.contains("RG Pro Engineer"))
         .collect();
     assert!(left.is_empty(), "{left:#?}");
+}
+
+/// Three lines saying one thing are not a choice.
+#[test]
+fn plans_that_drive_the_same_are_one() {
+    let mut found = plans(&model(40), &Situation::default()).unwrap();
+    let quickest = found.plans[0].clone();
+    let named = |kind| Plan {
+        kind,
+        ..quickest.clone()
+    };
+    found.plans = vec![quickest.clone(), named(Kind::Fewest), named(Kind::Safest)];
+    assert_eq!(found.apart().len(), 1);
+    // A second slower is the same race; another lap to stop on is not.
+    found.plans[1].total_s += 1.0;
+    assert_eq!(found.apart().len(), 1);
+    found.plans[2].fuel_l += 5.0;
+    let kinds: Vec<Kind> = found.apart().iter().map(|plan| plan.kind).collect();
+    assert_eq!(kinds, [Kind::Fastest, Kind::Safest]);
 }

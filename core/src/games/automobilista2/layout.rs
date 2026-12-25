@@ -1,6 +1,7 @@
 //! Offsets into Automobilista 2's `SharedMemory`, version 14.
 //!
-//! Computed from the header's declarations. Nothing in it is wider than four
+//! Printed by the compiler from the header the game ships in
+//! `Support/SharedMemory` (24 December 2026): all 59 and the page's size. Nothing in it is wider than four
 //! bytes, so there is no packing to get wrong.
 
 pub const PAGE: (&str, usize) = ("$pcars2$", 20_700);

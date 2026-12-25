@@ -33,6 +33,7 @@
 use crate::analyzer::LapData;
 use crate::confidence::Evidence;
 use crate::engineer::{Chain, Recommendation, Severity};
+use crate::i18n::{Translate, tr_fmt};
 
 /// Fewer valid laps than this and there is nothing to say.
 ///
@@ -65,9 +66,15 @@ pub struct Stint {
     /// mistake in it agrees less, and the advice says so rather than reporting
     /// the mistake as degradation.
     pub agreement: f32,
+    /// Whether the fall is still there at the end. A line through laps that
+    /// went off and came back has a slope, and it describes none of them.
+    pub held: bool,
     /// The lap number after which the times stopped improving, when there was
     /// one. The moment a driver feels and cannot time.
     pub turned_at: Option<i32>,
+    /// The fitted line itself, from its first lap to its last, as the lap
+    /// number and seconds: what a plot draws through the laps.
+    pub line: [(f32, f32); 2],
     /// The best lap of the stint, in milliseconds.
     pub best_ms: i32,
     /// The last lap, so "how far off are you now" is a subtraction.
@@ -88,28 +95,33 @@ impl Stint {
 
     /// Whether the tyres are going.
     pub fn going_off(&self) -> bool {
-        self.per_lap_s >= GOING
+        self.held && self.per_lap_s >= GOING
     }
 
     /// One line for a panel that has room for one.
-    pub fn headline(&self) -> String {
+    pub fn headline(&self, ru: bool) -> String {
         if self.per_lap_s.abs() < FLAT {
-            return format!("holding station over {} laps", self.laps);
+            return "The pace holds".tr(ru).to_string();
         }
-        let way = match self.per_lap_s > 0.0 {
-            true => "slower",
-            false => "quicker",
-        };
-        format!(
-            "{:.2} s a lap {way} over {} laps",
-            self.per_lap_s.abs(),
-            self.laps
+        if !self.held {
+            return "The pace fell and came back".tr(ru).to_string();
+        }
+        tr_fmt(
+            match self.per_lap_s > 0.0 {
+                true => "Every lap is {0} s slower than the one before",
+                false => "Every lap is {0} s quicker than the one before",
+            },
+            ru,
+            &[&format!("{:.2}", self.per_lap_s.abs())],
         )
     }
 
     /// The findings.
-    pub fn advice(&self) -> Vec<Recommendation> {
+    pub fn advice(&self, ru: bool) -> Vec<Recommendation> {
         let mut found = Vec::new();
+        let whole = |value: f32| format!("{value:.0}");
+        let fine = |value: f32| format!("{value:.2}");
+        let laps = self.laps.to_string();
 
         if self.going_off() {
             let mut evidence = Evidence::new();
@@ -122,30 +134,39 @@ impl Stint {
                     true => Severity::Warning,
                     false => Severity::Info,
                 },
-                message: format!("The pace is falling {:.2} s a lap.", self.per_lap_s),
+                message: tr_fmt(
+                    "The pace is falling {0} s a lap.",
+                    ru,
+                    &[&fine(self.per_lap_s)],
+                ),
                 action: match self.turned_at {
-                    Some(lap) => format!(
-                        "It turned after lap {lap}. If this is a race, the stint is done \
-                         earning; if it is practice, this is the point to look at pressures \
-                         and how hard the first laps were driven."
+                    Some(lap) => tr_fmt(
+                        "It turned after lap {0}. In a race this stint is done earning; in \
+                         practice, look at the pressures and at how hard the first laps were \
+                         driven.",
+                        ru,
+                        &[&lap.to_string()],
                     ),
-                    None => "Look at pressures and at how hard the opening laps were driven — \
+                    None => "Look at the pressures and at how hard the opening laps were driven: \
                              tyres that go early were usually asked for too much early."
+                        .tr(ru)
                         .to_string(),
                 },
                 parameters: Vec::new(),
                 confidence: 0.0,
                 chain: Some(Chain {
-                    cause: "the tyres are giving less each lap than the lap before".to_string(),
-                    effect: format!(
-                        "{:.2} s a lap over {} laps, and the latest is {:.2} s off the best of \
-                         the stint. Fuel burn is in that number and pushes it the other way, so \
-                         the rubber is losing at least this much.",
-                        self.per_lap_s,
-                        self.laps,
-                        self.off_the_best()
+                    cause: "the tyres are giving less each lap than the lap before"
+                        .tr(ru)
+                        .to_string(),
+                    effect: tr_fmt(
+                        "{0} s a lap over {1} laps, and the latest is {2} s off the best of the \
+                         stint. Fuel burn is in that number and pushes it the other way, so the \
+                         rubber is losing at least this much.",
+                        ru,
+                        &[&fine(self.per_lap_s), &laps, &fine(self.off_the_best())],
                     ),
                     confirm: "whether the next three laps keep falling at the same rate"
+                        .tr(ru)
                         .to_string(),
                     evidence,
                 }),
@@ -168,14 +189,22 @@ impl Stint {
                     true => Severity::Critical,
                     false => Severity::Warning,
                 },
-                message: format!("About {left:.0} laps of tyre left."),
-                action: "Plan the stop around that rather than around the fuel.".to_string(),
+                message: tr_fmt("Laps of tyre left: about {0}.", ru, &[&whole(left)]),
+                action: "Plan the stop around that rather than around the fuel."
+                    .tr(ru)
+                    .to_string(),
                 parameters: Vec::new(),
                 confidence: 0.0,
                 chain: Some(Chain {
-                    cause: "the tread is going at a steady rate".to_string(),
-                    effect: format!("{:.1} % a lap over {} laps", per_lap * 100.0, self.laps),
-                    confirm: "the wear figure in three laps against this estimate".to_string(),
+                    cause: "the tread is going at a steady rate".tr(ru).to_string(),
+                    effect: tr_fmt(
+                        "{0} % a lap over {1} laps",
+                        ru,
+                        &[&format!("{:.1}", per_lap * 100.0), &laps],
+                    ),
+                    confirm: "the wear figure in three laps against this estimate"
+                        .tr(ru)
+                        .to_string(),
                     evidence,
                 }),
             });
@@ -183,6 +212,17 @@ impl Stint {
 
         found
     }
+}
+
+/// How many laps there are to judge a stint by: valid ones, driven here.
+/// [`ENOUGH`] of them is when [`look`] starts to answer.
+pub fn counted(laps: &[LapData]) -> usize {
+    laps.iter().filter(|lap| counts(lap)).count()
+}
+
+/// A lap somebody spun on is not a slower lap, it is not a lap.
+fn counts(lap: &LapData) -> bool {
+    lap.valid && lap.lap_time_ms > 0 && !lap.from_file
 }
 
 /// How this stint is going, or `None` while it is too early to say.
@@ -196,11 +236,7 @@ impl Stint {
 /// the fit rejects it — and safe by accident is how the aero rule got through
 /// for a year.
 pub fn look(laps: &[LapData], wear_published: bool) -> Option<Stint> {
-    // A lap somebody spun on is not a slower lap, it is not a lap.
-    let valid: Vec<&LapData> = laps
-        .iter()
-        .filter(|lap| lap.valid && lap.lap_time_ms > 0 && !lap.from_file)
-        .collect();
+    let valid: Vec<&LapData> = laps.iter().filter(|lap| counts(lap)).collect();
     if valid.len() < ENOUGH {
         return None;
     }
@@ -235,13 +271,32 @@ pub fn look(laps: &[LapData], wear_published: bool) -> Option<Stint> {
         .map(|lap| (lap.lap_number as f32, lap.lap_time_ms as f32 / 1000.0))
         .collect();
     let (slope, agreement) = fit(&points)?;
+    let count = points.len() as f32;
+    let middle = points.iter().fold((0.0, 0.0), |(x, y), one| {
+        (x + one.0 / count, y + one.1 / count)
+    });
+    let on_the_line = |lap: f32| (lap, middle.1 + slope * (lap - middle.0));
+    let line = [
+        on_the_line(points.first()?.0),
+        on_the_line(points.last()?.0),
+    ];
 
     // **Where it turned**: the best lap, if every lap after it was slower.
     // A best lap in the middle with quicker laps after it is a driver having a
     // moment, not a stint turning.
     let after: Vec<&&LapData> = valid.iter().filter(|lap| lap.lap_number > best.0).collect();
-    let turned_at =
-        (after.len() >= 2 && after.iter().all(|lap| lap.lap_time_ms > best.1)).then_some(best.0);
+    //
+    // **And the fall has to last.** Laps of +2, +3 and +4 s and then two back
+    // at the best are traffic or a mistake, and a tyre does not come back: the
+    // screen said "every lap is 0.18 s slower than the one before" beside a
+    // plot that ended a tenth off the best. So the quicker of the last two
+    // laps has to have most of half of what the line says was lost by then.
+    let lost = line[1].1 - line[0].1.min(best.1 as f32 / 1000.0);
+    let latest = points.iter().rev().take(2).map(|one| one.1);
+    let now = latest.fold(f32::MAX, f32::min) - best.1 as f32 / 1000.0;
+    let held = slope <= 0.0 || now >= lost * 0.45;
+    let turned_at = (held && after.len() >= 2 && after.iter().all(|lap| lap.lap_time_ms > best.1))
+        .then_some(best.0);
 
     // Wear, where the game publishes it: the difference between the first and
     // the last lap that carried a figure, over the laps between them.
@@ -279,7 +334,9 @@ pub fn look(laps: &[LapData], wear_published: bool) -> Option<Stint> {
         laps: valid.len(),
         per_lap_s: slope,
         agreement,
+        held,
         turned_at,
+        line,
         best_ms: best.1,
         latest_ms: valid.last().map(|lap| lap.lap_time_ms).unwrap_or(0),
         wear_per_lap,
@@ -366,8 +423,10 @@ mod tests {
     /// to a circuit.
     #[test]
     fn it_refuses_to_answer_before_there_is_a_stint() {
-        let early: Vec<LapData> = (1..=4).map(|n| lap(n, 90_000 + n * 100, None)).collect();
+        let mut early: Vec<LapData> = (1..=4).map(|n| lap(n, 90_000 + n * 100, None)).collect();
         assert!(look(&early, true).is_none());
+        early[1].valid = false;
+        assert_eq!(counted(&early), 3, "and says how many of them count");
     }
 
     /// A lap somebody spun on is not a slower lap, it is not a lap.
@@ -400,9 +459,13 @@ mod tests {
             stint.agreement
         );
         assert!(stint.going_off());
+        // The line a plot draws goes through the laps it was fitted to.
+        let [from, to] = stint.line;
+        assert!((from.0 - 1.0).abs() < 1e-3 && (to.0 - 10.0).abs() < 1e-3);
+        assert!((from.1 - 90.0).abs() < 0.02 && (to.1 - 90.9).abs() < 0.02);
         assert!((stint.off_the_best() - 0.9).abs() < 0.01);
 
-        let advice = stint.advice();
+        let advice = stint.advice(false);
         assert!(!advice.is_empty());
         assert!(advice[0].message.contains("0.10"), "{}", advice[0].message);
         // **The one thing that must be said out loud**, or the number is
@@ -450,10 +513,34 @@ mod tests {
         );
         assert!(stint.going_off());
         assert!(
-            !stint.headline().contains("quicker"),
+            !stint.headline(false).contains("quicker"),
             "{}",
-            stint.headline()
+            stint.headline(false)
         );
+    }
+
+    /// **Laps that came back are not tyres going.** Slower and slower to the
+    /// tenth and then two at the pace of the best.
+    #[test]
+    fn a_fall_that_did_not_last_is_not_a_fall() {
+        let off = [
+            3900, 1150, 200, 0, 390, 870, 1440, 2110, 2880, 3940, 1150, 190,
+        ];
+        let laps = |many: usize| -> Vec<LapData> {
+            let each = off.iter().take(many).enumerate();
+            each.map(|(at, off)| lap(at as i32 + 1, 96_010 + off, None))
+                .collect()
+        };
+        let back = look(&laps(12), true).expect("twelve laps");
+        assert!(back.per_lap_s > GOING, "the line itself does fall");
+        assert!(!back.held && !back.going_off());
+        assert_eq!(back.turned_at, None);
+        assert!(back.advice(false).is_empty());
+        assert!(!back.headline(false).contains("Every lap"));
+        // The same stint two laps earlier was going off.
+        let going = look(&laps(10), true).expect("ten laps");
+        assert!(going.held && going.going_off());
+        assert_eq!(going.turned_at, Some(4));
     }
 
     /// A stint holding station is not a finding, and saying it is would make
@@ -465,11 +552,11 @@ mod tests {
             .collect();
         let stint = look(&laps, true).expect("ten laps");
         assert!(!stint.going_off());
-        assert!(stint.advice().is_empty());
+        assert!(stint.advice(false).is_empty());
         assert!(
-            stint.headline().contains("holding station"),
+            stint.headline(false).contains("holds"),
             "{}",
-            stint.headline()
+            stint.headline(false)
         );
     }
 
@@ -523,7 +610,7 @@ mod tests {
         let asked = look(&laps, false).expect("ten laps");
         assert_eq!(asked.wear_per_lap, None);
         assert_eq!(asked.laps_left, None);
-        assert!(asked.advice().iter().all(|one| one.category != "Wear"));
+        assert!(asked.advice(false).iter().all(|one| one.category != "Wear"));
 
         // And with the game saying it does, the same laps answer.
         assert!(look(&laps, true).expect("ten laps").laps_left.is_some());
@@ -539,7 +626,7 @@ mod tests {
         assert_eq!(stint.wear_per_lap, None);
         assert_eq!(stint.laps_left, None);
         assert!(
-            stint.advice().iter().all(|one| one.category != "Wear"),
+            stint.advice(false).iter().all(|one| one.category != "Wear"),
             "nothing is said about wear that was never measured"
         );
     }

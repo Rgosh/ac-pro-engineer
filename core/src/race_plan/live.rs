@@ -107,6 +107,25 @@ pub struct Live {
     pub call: Option<Call>,
 }
 
+impl Live {
+    /// Laps to the end of the one the next stop is made on, the lap in
+    /// progress among them: 1 is the end of this lap.
+    pub fn laps_to_stop(&self) -> Option<u32> {
+        self.next
+            .map(|stop| stop.lap.saturating_sub(self.laps_done))
+    }
+
+    /// The stops still to make, the agreed one first. The plan worked out this
+    /// lap may put it on another lap, and a front end drawing that one under
+    /// a line about this one would say two things.
+    pub fn ahead(&self, plan: &Plan) -> Vec<Stop> {
+        let rest = plan.stops.get(1..).unwrap_or_default();
+        let after = self.next.map_or(0, |stop| stop.lap);
+        let rest = rest.iter().filter(|stop| stop.lap > after);
+        self.next.iter().chain(rest).copied().collect()
+    }
+}
+
 /// Everything a screen draws.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {

@@ -36,6 +36,7 @@ use crate::analyzer::TelemetryPoint;
 use crate::confidence::Evidence;
 use crate::corners::Corner;
 use crate::engineer::{Chain, Recommendation, Severity};
+use crate::i18n::{Translate, tr_fmt};
 
 /// How much a wheel has to be sliding before it is worth a place on a map.
 ///
@@ -119,6 +120,14 @@ impl Event {
             None => format!("{:.0} % round", self.at * 100.0),
         }
     }
+
+    /// The same, in the language it is read in.
+    fn place(&self, ru: bool) -> String {
+        match self.corner {
+            Some(number) => format!("T{number}"),
+            None => tr_fmt("{0} % round", ru, &[&format!("{:.0}", self.at * 100.0)]),
+        }
+    }
 }
 
 /// Every place on one lap where a wheel let go.
@@ -158,9 +167,13 @@ impl Found {
     /// counting there says nothing — which is what the first version of this
     /// did, and what its own test found.
     pub fn repeated(&self, kind: Kind) -> Vec<(String, usize)> {
+        self.repeated_in(kind, false)
+    }
+
+    fn repeated_in(&self, kind: Kind, ru: bool) -> Vec<(String, usize)> {
         let mut seen: Vec<(String, usize)> = Vec::new();
         for event in self.events.iter().filter(|event| event.kind == kind) {
-            let place = event.where_it_was();
+            let place = event.place(ru);
             match seen.iter_mut().find(|(name, _)| *name == place) {
                 Some((_, count)) => *count += 1,
                 None => seen.push((place, 1)),
@@ -171,14 +184,19 @@ impl Found {
         seen
     }
 
-    /// The findings, worst first.
+    /// The findings, worst first, in English.
     pub fn advice(&self) -> Vec<Recommendation> {
+        self.advice_in(false)
+    }
+
+    /// The findings, worst first, in the language they are read in.
+    pub fn advice_in(&self, ru: bool) -> Vec<Recommendation> {
         if !self.measured {
             return Vec::new();
         }
         let mut found: Vec<Recommendation> = [Kind::RearLocked, Kind::FrontLocked, Kind::Spun]
             .into_iter()
-            .filter_map(|kind| self.finding(kind))
+            .filter_map(|kind| self.finding(kind, ru))
             .collect();
         // A rear that locks is the one that ends a session, so it is read
         // first whatever the counts say; within a severity, worse slip wins.
@@ -190,7 +208,7 @@ impl Found {
         found
     }
 
-    fn finding(&self, kind: Kind) -> Option<Recommendation> {
+    fn finding(&self, kind: Kind, ru: bool) -> Option<Recommendation> {
         let events = self.of(kind);
         if events.is_empty() {
             return None;
@@ -200,63 +218,64 @@ impl Found {
         for event in &events {
             evidence.observe(event.worst);
         }
-        let places: Vec<String> = events
-            .iter()
-            .take(4)
-            .map(|event| event.where_it_was())
-            .collect();
+        // Each place once: six laps of T1 are one place to go and work on.
+        let mut places: Vec<String> = Vec::new();
+        for event in &events {
+            let place = event.place(ru);
+            if places.len() < 4 && !places.contains(&place) {
+                places.push(place);
+            }
+        }
         let where_it_is = places.join(", ");
-        let again = self.repeated(kind);
+        let again = self.repeated_in(kind, ru);
 
         // **The same place every time is a setting; scattered is a habit.**
         // Which of those it is decides what the driver should go and change,
         // and it is the only thing this module knows that a counter does not.
-        let (message, action) = match (kind, again.first()) {
-            (Kind::FrontLocked, Some((place, count))) => (
-                format!(
-                    "The fronts lock at {place}, on {count} of your {} laps.",
-                    self.laps()
+        let (repeats, scattered) = match kind {
+            Kind::FrontLocked => (
+                (
+                    "The fronts lock at {0}, on {1} of your {2} laps.",
+                    "One corner, every time: this is the brake point or the bias, not your technique. Try a click of bias rearward, or brake a car's length earlier and build the pressure.",
                 ),
-                "One corner, every time: this is the brake point or the bias, not your \
-                 technique. Try a click of bias rearward, or brake a car's length earlier and \
-                 build the pressure."
-                    .to_string(),
-            ),
-            (Kind::FrontLocked, None) => (
-                format!("The fronts locked in {} places.", events.len()),
-                "Spread about, so it is the first squeeze rather than any one corner. Come \
-                 onto the pedal and then press, instead of arriving on it."
-                    .to_string(),
-            ),
-            (Kind::RearLocked, Some((place, count))) => (
-                format!(
-                    "The rears lock at {place}, on {count} of your {} laps.",
-                    self.laps()
+                (
+                    "The fronts locked in {0} places.",
+                    "Spread about, so it is the first squeeze rather than any one corner. Come onto the pedal and then press, instead of arriving on it.",
                 ),
-                "The back will come round. Move the brake bias forward a click before you do \
-                 anything else."
-                    .to_string(),
             ),
-            (Kind::RearLocked, None) => (
-                format!("The rears locked in {} places.", events.len()),
-                "Each one is the back trying to come round. Bias forward, and be gentler \
-                 coming off the pedal on the way in."
-                    .to_string(),
-            ),
-            (Kind::Spun, Some((place, count))) => (
-                format!(
-                    "The wheels spin up at {place}, on {count} of your {} laps.",
-                    self.laps()
+            Kind::RearLocked => (
+                (
+                    "The rears lock at {0}, on {1} of your {2} laps.",
+                    "The back will come round. Move the brake bias forward a click before you do anything else.",
                 ),
-                "One corner, every time: you are asking for the throttle before the car is \
-                 straight enough to take it. Wait for the wheel to come back, then squeeze."
-                    .to_string(),
+                (
+                    "The rears locked in {0} places.",
+                    "Each one is the back trying to come round. Bias forward, and be gentler coming off the pedal on the way in.",
+                ),
             ),
-            (Kind::Spun, None) => (
-                format!("The wheels spun up in {} places.", events.len()),
-                "Squeeze rather than press: the tyre takes everything you give it if you give \
-                 it over half a second."
-                    .to_string(),
+            Kind::Spun => (
+                (
+                    "The wheels spin up at {0}, on {1} of your {2} laps.",
+                    "One corner, every time: you are asking for the throttle before the car is straight enough to take it. Wait for the wheel to come back, then squeeze.",
+                ),
+                (
+                    "The wheels spun up in {0} places.",
+                    "Squeeze rather than press: the tyre takes everything you give it if you give it over half a second.",
+                ),
+            ),
+        };
+        let (message, action) = match again.first() {
+            Some((place, count)) => (
+                tr_fmt(
+                    repeats.0,
+                    ru,
+                    &[place, &count.to_string(), &self.laps().to_string()],
+                ),
+                repeats.1.tr(ru).to_string(),
+            ),
+            None => (
+                tr_fmt(scattered.0, ru, &[&events.len().to_string()]),
+                scattered.1.tr(ru).to_string(),
             ),
         };
 
@@ -279,12 +298,17 @@ impl Found {
             parameters: Vec::new(),
             confidence: 0.0,
             chain: Some(Chain {
-                cause: format!("{}, {}", kind.label().to_lowercase(), kind.what_it_does()),
-                effect: format!(
-                    "{:.1} s of it across the lap, at {where_it_is}",
-                    lost as f32 / 1000.0
+                cause: kind.what_it_does().tr(ru).to_string(),
+                effect: tr_fmt(
+                    "{0} s of it in all, at {1}",
+                    ru,
+                    &[&format!("{:.1}", lost as f32 / 1000.0), &where_it_is],
                 ),
-                confirm: format!("whether it still happens at {where_it_is} next run"),
+                confirm: tr_fmt(
+                    "whether it still happens at {0} next run",
+                    ru,
+                    &[&where_it_is],
+                ),
                 evidence,
             }),
         })
@@ -367,7 +391,7 @@ pub fn look(trace: &[TelemetryPoint], corners: &[Corner]) -> Found {
                             wheels,
                             worst,
                             speed: point.speed,
-                            corner: corner_at(corners, point.distance),
+                            corner: corner_at(corners, point.distance, kind),
                         });
                     }
                 },
@@ -451,10 +475,20 @@ fn sliding(point: &TelemetryPoint, kind: Kind) -> Option<([bool; 4], f32)> {
 }
 
 /// Which corner a place round the lap is in, if any.
-fn corner_at(corners: &[Corner], distance: f32) -> Option<usize> {
+///
+/// A wheel that locks belongs to the corner it was braking for: the pedal is
+/// on well before the road turns, and calling that "the straight" loses the
+/// one thing a driver could go and change.
+fn corner_at(corners: &[Corner], distance: f32, kind: Kind) -> Option<usize> {
+    let within = |corner: &&Corner| distance >= corner.entry && distance <= corner.exit;
+    let braking = |corner: &&Corner| {
+        let braking = corner.braking.filter(|_| kind != Kind::Spun);
+        braking.is_some_and(|braking| (braking.start..=corner.apex).contains(&distance))
+    };
     corners
         .iter()
-        .find(|corner| distance >= corner.entry && distance <= corner.exit)
+        .find(braking)
+        .or_else(|| corners.iter().find(within))
         .map(|corner| corner.number)
 }
 
@@ -637,6 +671,74 @@ mod tests {
             "{}",
             once.advice()[0].message
         );
+    }
+
+    /// Every sentence of every finding is in the dictionary, once and on
+    /// several laps.
+    #[test]
+    fn a_russian_driver_is_told_in_russian() {
+        let locked = |wheels: [f32; 4]| lap_with(0.60, 0.65, 0.9, 0.0, wheels);
+        let laps = [
+            locked([0.7, 0.7, 0.0, 0.0]),
+            locked([0.0, 0.0, 0.7, 0.7]),
+            lap_with(0.60, 0.65, 0.0, 0.9, [0.0, 0.0, 0.7, 0.7]),
+        ];
+        let mut told = Vec::new();
+        for lap in &laps {
+            told.extend(look(lap, &[]).advice_in(true));
+            told.extend(over(&[lap, lap], &[]).advice_in(true));
+        }
+        assert_eq!(told.len(), 6);
+        for one in told {
+            let chain = one.chain.expect("every one of them says why");
+            for said in [
+                one.message,
+                one.action,
+                chain.cause,
+                chain.effect,
+                chain.confirm,
+            ] {
+                assert!(!said.chars().any(|c| c.is_ascii_alphabetic()), "{said}");
+            }
+        }
+    }
+
+    /// The pedal goes down before the road turns, and the corner it went down
+    /// for is the one to go and work on.
+    #[test]
+    fn a_wheel_locked_on_the_way_in_belongs_to_the_corner() {
+        let braking = crate::corners::Braking {
+            start: 0.58,
+            release: 0.72,
+            duration_ms: 2_000,
+            peak_decel_g: 1.5,
+            peak_pressure: 1.0,
+            release_ms: 300,
+            entry_speed: 240.0,
+            release_speed: 90.0,
+        };
+        let corner = Corner {
+            number: 3,
+            direction: crate::corners::Direction::Left,
+            entry: 0.70,
+            apex: 0.75,
+            exit: 0.80,
+            entry_speed: 200.0,
+            min_speed: 90.0,
+            exit_speed: 150.0,
+            peak_lat_g: 1.4,
+            brake_point: Some(0.28),
+            braking: Some(braking),
+            throttle_point: None,
+            throttle_delay_ms: None,
+            entry_time_ms: 0,
+            exit_time_ms: 1_000,
+        };
+        let lap = lap_with(0.60, 0.65, 0.9, 0.0, [0.7, 0.7, 0.0, 0.0]);
+        let found = look(&lap, std::slice::from_ref(&corner));
+        assert_eq!(found.of(Kind::FrontLocked)[0].corner, Some(3));
+        // Wheelspin there is somebody accelerating away from the last one.
+        assert_eq!(corner_at(&[corner], 0.62, Kind::Spun), None);
     }
 
     /// A lockup on a straight is a driver arriving on the pedal, not a corner

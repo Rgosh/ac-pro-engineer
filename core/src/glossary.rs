@@ -84,7 +84,7 @@ pub const TERMS: &[Term] = &[
     ),
     term(
         "lockup",
-        "lockup,locking",
+        "lockup,locking,wheels lock",
         "The wheel stops turning under braking and the tyre slides: too much brake.",
         Some(13),
     ),
@@ -96,7 +96,7 @@ pub const TERMS: &[Term] = &[
     ),
     term(
         "scrubbing",
-        "scrub,over-rotat",
+        "scrub,over-rotat,wheel is turned",
         "The wheel is turned further than the front tyres can follow, so they drag sideways.",
         None,
     ),
@@ -392,10 +392,15 @@ mod tests {
         }
         for (english, id) in [
             ("High Speed Understeer", "understeer"),
-            ("Chassis bottoming out!", "bottoming"),
+            ("The car is bottoming out", "bottoming"),
+            ("The rear wheels lock under braking{0}", "lockup"),
+            (
+                "The wheel is turned {0}° too far, and the tyres slide",
+                "scrubbing",
+            ),
             ("Less negative camber", "camber"),
             ("Open the brake ducts", "brake-ducts"),
-            ("Move Bias FORWARDS", "brake-bias"),
+            ("Move the brake bias forwards", "brake-bias"),
             ("Release the brake sooner in {0}", "trail-braking"),
             ("Raise the ride height / stiffer springs", "ride-height"),
             ("Softer rear ARB / more rear wing", "arb"),

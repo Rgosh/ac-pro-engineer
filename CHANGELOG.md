@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v1.0.0] - unreleased
 
 ### Added
 
@@ -46,9 +46,27 @@ All notable changes to this project will be documented in this file.
   against the race as it goes. The radio says when the window opens and when to
   box, in subtitles for now. Pit loss, refuelling and tyre times are
   assumptions until you type your own, and are marked as such.
+- **A lap in one sentence and a corner taken apart**: where the time went, and
+  what to do there, said the same way everywhere. Over many laps a corner also
+  says whether it is getting better or worse.
+- Every number of a wheel is held against its norm, with one answer about all
+  four, and a finding of the engineer comes with the case for it.
+- What a corner's grip still allowed, how much later a change up pays, and how
+  much of a lap the force feedback was at its limit.
+- Every best lap joined with the sessions it came from.
+- How much a circuit rises, and where it is steepest.
+- **Ink**, a blue-black palette for a window full of numbers.
 
 ### Fixed
 
+- **The gear in the overlay was one too low.**
+- Hot tyres are told by the hottest of them, not by their mean, and the
+  pressure is blamed for the heat only when it is too high.
+- A drop in pace that did not last is no longer called tyres going off.
+- What a setup file does not say is not shown as zero.
+- A stop belongs to the corner it is for, the corners of a lap add up to its
+  time, and the last corner runs to the line.
+- A replayed stint gives the same findings every time.
 - **A setup's numbers are read in the form the car's sheet gives.** A ride
   height of 16 clicks was taken for 16 mm, and some damper settings and every
   camber of the cars Assetto Corsa ships were not understood at all.

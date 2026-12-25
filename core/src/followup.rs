@@ -32,6 +32,7 @@
 //! so the reader can disagree with it.
 
 use crate::engineer::{Parameter, Recommendation, Severity};
+use crate::i18n::Translate;
 use serde::{Deserialize, Serialize};
 
 /// One of the engineer's findings, kept small enough to write down.
@@ -76,8 +77,14 @@ impl Said {
     /// line above "Tyres new since last time", in two different colours, on
     /// one screen. Fixing the engineer's casing would fix this one pair and
     /// leave the next one to be found by a driver.
+    ///
+    /// **And in either language**: a session is kept in the words it was said
+    /// in, and a driver who changed the language in between read that the
+    /// tyres were put right and new.
     pub fn same_thing_as(&self, other: &Said) -> bool {
-        self.component.eq_ignore_ascii_case(&other.component)
+        let (one, two) = (&self.component, &other.component);
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        same(one, two) || same(one.tr(true), two) || same(one, two.tr(true))
     }
 }
 
@@ -344,6 +351,19 @@ mod tests {
         assert!(report.any_progress());
         assert_eq!(report.headline(), "1 fixed since last time");
         assert_eq!(report.pace().as_deref(), Some("-0.600 s"));
+    }
+
+    /// The session before was driven in English and this one is in Russian.
+    #[test]
+    fn a_complaint_is_the_same_one_in_either_language() {
+        let there = said("Tyres", Severity::Critical);
+        let here = said("Tyres".tr(true), Severity::Critical);
+        assert_ne!(there.component, here.component);
+        assert!(there.same_thing_as(&here) && here.same_thing_as(&there));
+        assert!(!here.same_thing_as(&said("Brakes", Severity::Critical)));
+        let changes = compare(&[there], &[here], 0, 0).changes;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].outcome, Outcome::Same);
     }
 
     /// A message carries its own numbers, so it is a different string every

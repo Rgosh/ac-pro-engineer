@@ -82,10 +82,19 @@ pub enum Trend {
         spread_ms: i32,
         over: usize,
     },
-    /// Down, by this much from the first of them to the last.
-    Better { by_ms: i32, over: usize },
+    /// Down, by this much from the first of them to the last. `spread_ms` is
+    /// what it had to beat, here as above.
+    Better {
+        by_ms: i32,
+        spread_ms: i32,
+        over: usize,
+    },
     /// Up.
-    Worse { by_ms: i32, over: usize },
+    Worse {
+        by_ms: i32,
+        spread_ms: i32,
+        over: usize,
+    },
 }
 
 /// Fit the line and judge it. `own` is how uncertain each value is by itself,
@@ -128,11 +137,13 @@ pub(super) fn trend(values: &[f64], own: &[f64]) -> Trend {
     } else if change < 0.0 {
         Trend::Better {
             by_ms: ms(change),
+            spread_ms: ms(needed),
             over: n,
         }
     } else {
         Trend::Worse {
             by_ms: ms(change),
+            spread_ms: ms(needed),
             over: n,
         }
     }
@@ -556,12 +567,12 @@ impl Trend {
                 ru,
                 &[&over.to_string(), &seconds(spread_ms, ru)],
             ),
-            Trend::Better { by_ms, over } => tr_fmt(
+            Trend::Better { by_ms, over, .. } => tr_fmt(
                 "Quicker: the typical lap came down by about {0} over {1} sessions, more than their spread explains",
                 ru,
                 &[&seconds(by_ms, ru), &over.to_string()],
             ),
-            Trend::Worse { by_ms, over } => tr_fmt(
+            Trend::Worse { by_ms, over, .. } => tr_fmt(
                 "Slower: the typical lap went up by about {0} over {1} sessions, more than their spread explains",
                 ru,
                 &[&seconds(by_ms, ru), &over.to_string()],

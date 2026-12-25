@@ -30,7 +30,7 @@ pub const SENDING: &str = "sending to {0}";
 pub const QUESTION: &str = "How much do you want to see?";
 pub const QUESTION_SIMPLE: &str = "One screen: your lap, and the one thing to fix.";
 pub const QUESTION_FULL: &str = "Every screen, every channel.";
-pub const QUESTION_LATER: &str = "You can switch at any time, at the top right.";
+pub const QUESTION_LATER: &str = "You can switch at any time.";
 
 pub const ALL: &[&str] = &[
     SIMPLE,

@@ -122,26 +122,42 @@ struct Pace {
     loss: Option<(f64, u32)>,
 }
 
-fn pace_driven(laps: &[LapData]) -> Option<Pace> {
-    let seconds = |lap: &LapData| f64::from(lap.lap_time_ms) / 1000.0;
+fn seconds(lap: &LapData) -> f64 {
+    f64::from(lap.lap_time_ms) / 1000.0
+}
+
+/// How slow a lap has to be before it was something other than a lap: the
+/// pits, a spin, a safety car. `None` with no valid lap to judge by.
+pub fn not_at_pace_s(laps: &[LapData]) -> Option<f64> {
     let valid: Vec<f64> = laps
         .iter()
         .filter(|lap| lap.valid && lap.lap_time_ms > 0)
         .map(seconds)
         .collect();
-    let typical = middle(&valid)?;
-    let at_pace: Vec<f64> = valid
-        .iter()
-        .copied()
-        .filter(|lap| *lap < typical * NOT_AT_PACE)
-        .collect();
-    // **A stint at a time.** A trend fitted across a pit stop is a trend of
-    // the stop, so the laps are split at every lap that was not at pace and
-    // the newest stretch long enough to answer does.
-    let trend = laps
-        .split(|lap| lap.lap_time_ms <= 0 || seconds(lap) >= typical * NOT_AT_PACE)
+    middle(&valid).map(|typical| typical * NOT_AT_PACE)
+}
+
+/// The newest stretch of laps long enough to say how its pace went, and what
+/// it says.
+///
+/// **A stint at a time.** A trend fitted across a pit stop is a trend of the
+/// stop, so the laps are split at every one that was not at pace.
+pub fn newest_stint(laps: &[LapData]) -> Option<(&[LapData], crate::stint::Stint)> {
+    let slow = not_at_pace_s(laps)?;
+    laps.split(|lap| lap.lap_time_ms <= 0 || seconds(lap) >= slow)
         .rev()
-        .find_map(|stint| crate::stint::look(stint, false).map(|found| (stint, found)));
+        .find_map(|stint| crate::stint::look(stint, false).map(|found| (stint, found)))
+}
+
+fn pace_driven(laps: &[LapData]) -> Option<Pace> {
+    let valid: Vec<f64> = laps
+        .iter()
+        .filter(|lap| lap.valid && lap.lap_time_ms > 0)
+        .map(seconds)
+        .collect();
+    let slow = not_at_pace_s(laps)?;
+    let at_pace: Vec<f64> = valid.iter().copied().filter(|lap| *lap < slow).collect();
+    let trend = newest_stint(laps);
     let mean = at_pace.iter().sum::<f64>() / at_pace.len().max(1) as f64;
     let count = at_pace.len() as u32;
     let Some((stint, found)) = trend else {
@@ -152,7 +168,7 @@ fn pace_driven(laps: &[LapData]) -> Option<Pace> {
         });
     };
     // Quicker laps are fuel burning off, not tyres improving: no loss.
-    let loss = match found.agreement >= AGREES {
+    let loss = match found.held && found.agreement >= AGREES {
         true => f64::from(found.per_lap_s.max(0.0)),
         false => 0.0,
     };
@@ -299,7 +315,60 @@ fn length(reading: Option<&Reading>, typed: &Typed) -> Option<(Length, Source)> 
     })
 }
 
+/// What ends a stint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ends {
+    Fuel,
+    /// Down to the tread they are changed at, not down to the canvas.
+    Tyres,
+    Clock,
+}
+
+/// How many laps each of the three things that end a stint still lasts.
+/// `None` is one nobody has measured, and never a nought.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Lasts {
+    pub fuel: Option<f64>,
+    pub tyres: Option<f64>,
+    pub clock: Option<f64>,
+}
+
+impl Lasts {
+    /// Whichever runs out first.
+    pub fn first(&self) -> Option<(Ends, f64)> {
+        [
+            (Ends::Fuel, self.fuel),
+            (Ends::Tyres, self.tyres),
+            (Ends::Clock, self.clock),
+        ]
+        .into_iter()
+        .filter_map(|(what, laps)| laps.map(|laps| (what, laps)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
 impl Facts {
+    /// How far what the car has now goes, at the rates the plan rests on. The
+    /// fuel is to an empty tank: what is kept in hand is the plan's business.
+    pub fn lasts(&self, now: &Reading) -> Lasts {
+        let over = |left: f64, each: Option<Known>| {
+            let each = each.map(|known| known.value).filter(|each| *each > 0.0)?;
+            (left.is_finite() && left >= 0.0).then(|| left / each)
+        };
+        let tread = now.car.tyre_wear.iter().copied().fold(f32::MAX, f32::min);
+        let measured = now.capabilities.tyre_wear && tread > 0.0 && tread <= 100.0;
+        let left_s = f64::from(now.session.session_time_left_ms) / 1000.0;
+        let ends = left_s > 0.0 && left_s <= super::LONGEST_MINUTES * 60.0;
+        Lasts {
+            fuel: over(f64::from(now.car.fuel_litres), self.burn_l),
+            tyres: over(
+                (f64::from(tread) - self.min_tyre_pct.value).max(0.0),
+                self.wear_pct.filter(|_| measured),
+            ),
+            clock: over(left_s, self.lap_s.filter(|_| ends)),
+        }
+    }
+
     /// The numbers the arithmetic runs on, or the first one missing.
     pub fn model(&self) -> Result<Model, Cannot> {
         let (length, _) = self.length.ok_or(Cannot::NoLength)?;

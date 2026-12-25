@@ -20,6 +20,7 @@
 
 use crate::games::registry::{self, Support};
 use crate::games::{GameId, assetto_corsa, assetto_corsa_competizione, rfactor2};
+use crate::i18n::{tr_fmt, translate};
 use std::path::PathBuf;
 
 /// The state of one thing a game needs.
@@ -119,7 +120,7 @@ fn bridge_destination() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn bridge_check() -> Check {
+fn bridge_check(ru: bool) -> Check {
     use crate::overlay::bridge;
     let found = bridge::installed_executable();
     let version = found.as_deref().and_then(bridge::version_in_executable);
@@ -127,62 +128,77 @@ fn bridge_check() -> Check {
         (Some(_), Some(v)) if v == bridge::BRIDGE_VERSION => Check {
             what: "Linux bridge",
             state: State::Ready,
-            detail: format!("wineshm {v}, which carries every game's telemetry out of Proton"),
+            detail: tr_fmt(
+                "wineshm {0}, which carries the telemetry out of Proton",
+                ru,
+                &[&v],
+            ),
         },
         (Some(_), v) => Check {
             what: "Linux bridge",
             state: State::Fixable,
-            detail: format!(
-                "wineshm {} is here and this build needs {} — it would be fetched",
-                v.as_deref().unwrap_or("of unknown version"),
-                bridge::BRIDGE_VERSION
-            ),
+            detail: match v.as_deref() {
+                Some(v) => tr_fmt(
+                    "wineshm {0} is here and this build needs {1}: it would be fetched",
+                    ru,
+                    &[v, bridge::BRIDGE_VERSION],
+                ),
+                None => tr_fmt(
+                    "wineshm here is of no known version and this build needs {0}: it would be fetched",
+                    ru,
+                    &[bridge::BRIDGE_VERSION],
+                ),
+            },
         },
         (None, _) => Check {
             what: "Linux bridge",
             state: State::Fixable,
-            detail: "not found — it carries the telemetry out of Proton, and would be fetched"
-                .to_string(),
+            detail: translate(
+                "not found: it carries the telemetry out of Proton, and would be fetched",
+                ru,
+            )
+            .to_string(),
         },
     }
 }
 
-fn ac_panel_check() -> Check {
+fn ac_panel_check(ru: bool) -> Check {
+    let said = |text| translate(text, ru).to_string();
     let report = crate::overlay::install::describe(None);
     if !report.csp_present {
         return Check {
             what: "In-game panel",
             state: State::Optional,
-            detail: "needs Custom Shaders Patch, which Content Manager or Pro Launcher installs; \
-                     not needed to drive"
-                .to_string(),
+            detail: said(
+                "needs Custom Shaders Patch, which Content Manager installs; not needed to drive",
+            ),
         };
     }
     match report.current {
         true => Check {
             what: "In-game panel",
             state: State::Ready,
-            detail: "installed and current".to_string(),
+            detail: said("installed and current"),
         },
         false => Check {
             what: "In-game panel",
             state: State::Fixable,
-            detail: "missing or older than this build — it would be installed".to_string(),
+            detail: said("missing or older than this build: it would be installed"),
         },
     }
 }
 
-fn rf2_plugin_checks() -> Vec<Check> {
+fn rf2_plugin_checks(ru: bool) -> Vec<Check> {
     use rfactor2::plugin::{self, Problem};
     let problems = plugin::problems_here();
     if problems.is_empty() {
         return vec![Check {
             what: "Telemetry plugin",
             state: State::Ready,
-            detail: format!(
-                "{}'s rF2 Shared Memory Map Plugin ({}), installed and switched on",
-                plugin::AUTHOR,
-                plugin::LICENCE
+            detail: tr_fmt(
+                "rF2 Shared Memory Map Plugin by {0} ({1}), installed and switched on",
+                ru,
+                &[plugin::AUTHOR, plugin::LICENCE],
             ),
         }];
     }
@@ -192,23 +208,25 @@ fn rf2_plugin_checks() -> Vec<Check> {
             what: "Telemetry plugin",
             state: State::Fixable,
             detail: match problem {
-                Problem::NotInstalled => format!(
-                    "not installed — {}'s rF2 Shared Memory Map Plugin, someone else's free \
-                     program ({}), would be downloaded from its author's link: {}",
-                    plugin::AUTHOR,
-                    plugin::LICENCE,
-                    plugin::HOME
+                Problem::NotInstalled => tr_fmt(
+                    "not installed: a free program by {0} ({1}), it would be downloaded from its author's link, {2}",
+                    ru,
+                    &[plugin::AUTHOR, plugin::LICENCE, plugin::HOME],
                 ),
-                other => format!("{} — it would be put right", other.describe()),
+                other => tr_fmt(
+                    "{0}: it would be put right",
+                    ru,
+                    &[translate(other.describe(), ru)],
+                ),
             },
         })
         .collect()
 }
 
-/// Ask every question, for every game.
-pub fn survey() -> Readiness {
+/// Ask every question, for every game. `ru` is the language of the answers.
+pub fn survey(ru: bool) -> Readiness {
     #[cfg(unix)]
-    let machine = vec![bridge_check()];
+    let machine = vec![bridge_check(ru)];
     #[cfg(not(unix))]
     let machine = Vec::new();
 
@@ -234,7 +252,7 @@ pub fn survey() -> Readiness {
                     checks.push(Check {
                         what: "Game",
                         state: State::Missing,
-                        detail: "not found in any Steam library".to_string(),
+                        detail: translate("not found in any Steam library", ru).to_string(),
                     });
                     return GameReadiness {
                         id: game.id,
@@ -245,8 +263,8 @@ pub fn survey() -> Readiness {
                 }
             }
             match game.id {
-                assetto_corsa::GAME_ID => checks.push(ac_panel_check()),
-                rfactor2::GAME_ID => checks.extend(rf2_plugin_checks()),
+                assetto_corsa::GAME_ID => checks.push(ac_panel_check(ru)),
+                rfactor2::GAME_ID => checks.extend(rf2_plugin_checks(ru)),
                 _ => {}
             }
             GameReadiness {
@@ -303,8 +321,8 @@ fn fetch_bridge(
 
 /// Put right everything [`survey`] called fixable. Blocking — downloads —
 /// so it belongs on a thread of its own.
-pub fn fix_all() -> Vec<Done> {
-    let now = survey();
+pub fn fix_all(ru: bool) -> Vec<Done> {
+    let now = survey(ru);
     let mut done = Vec::new();
 
     #[cfg(unix)]
@@ -319,7 +337,7 @@ pub fn fix_all() -> Vec<Done> {
             })
         });
         done.push(Done {
-            what: "Linux bridge".to_string(),
+            what: translate("Linux bridge", ru).to_string(),
             outcome,
         });
     }
@@ -330,14 +348,18 @@ pub fn fix_all() -> Vec<Done> {
                 use crate::overlay::install::{InstallOutcome, install};
                 let outcome = match install(None) {
                     Ok(InstallOutcome::Installed { updated }) => {
-                        Ok(format!("{updated} files of the in-game panel written"))
+                        Ok(tr_fmt("{0} files written", ru, &[&updated.to_string()]))
                     }
-                    Ok(InstallOutcome::AlreadyCurrent) => Ok("already current".to_string()),
-                    Ok(InstallOutcome::NoGameFound) => Err("no Assetto Corsa found".to_string()),
+                    Ok(InstallOutcome::AlreadyCurrent) => {
+                        Ok(translate("installed and current", ru).to_string())
+                    }
+                    Ok(InstallOutcome::NoGameFound) => {
+                        Err(translate("not found in any Steam library", ru).to_string())
+                    }
                     Err(e) => Err(e.to_string()),
                 };
                 done.push(Done {
-                    what: format!("{}: in-game panel", game.name),
+                    what: format!("{}: {}", game.name, translate("In-game panel", ru)),
                     outcome,
                 });
             }
@@ -346,20 +368,22 @@ pub fn fix_all() -> Vec<Done> {
                 let missing = plugin::problems_here().contains(&Problem::NotInstalled);
                 let outcome = if missing {
                     plugin::install_here().map(|()| {
-                        format!(
-                            "{}'s plugin {} downloaded from its author's link, installed and \
-                             switched on — restart rFactor 2 if it is running",
-                            plugin::AUTHOR,
-                            plugin::VERSION
+                        tr_fmt(
+                            "version {0} installed from its author's link and switched on: restart rFactor 2 if it is running",
+                            ru,
+                            &[plugin::VERSION],
                         )
                     })
                 } else {
                     plugin::settle_here()
-                        .map(|()| "switched on — restart rFactor 2 if it is running".to_string())
+                        .map(|()| {
+                            translate("switched on: restart rFactor 2 if it is running", ru)
+                                .to_string()
+                        })
                         .map_err(|e| e.to_string())
                 };
                 done.push(Done {
-                    what: format!("{}: telemetry plugin", game.name),
+                    what: format!("{}: {}", game.name, translate("Telemetry plugin", ru)),
                     outcome,
                 });
             }
@@ -377,7 +401,7 @@ mod tests {
     /// game added tomorrow is listed tomorrow without anybody touching this.
     #[test]
     fn every_game_in_the_registry_is_asked_about() {
-        let readiness = survey();
+        let readiness = survey(false);
         assert_eq!(readiness.games.len(), registry::GAMES.len());
         for (asked, known) in readiness.games.iter().zip(registry::GAMES) {
             assert_eq!(asked.id, known.id);
@@ -446,5 +470,23 @@ mod tests {
         assert!(game.ready());
         assert!(game.installed());
         assert!(!game.fixable());
+    }
+
+    /// What the first screen says, it says in the driver's language.
+    #[test]
+    fn the_answers_are_said_in_both_languages() {
+        let (english, russian) = (survey(false), survey(true));
+        let all = |of: &Readiness| -> Vec<Check> {
+            let games = of.games.iter().flat_map(|game| game.checks.clone());
+            of.machine.iter().cloned().chain(games).collect()
+        };
+        for (one, other) in all(&english).iter().zip(all(&russian)) {
+            assert_eq!(one.state, other.state);
+            // A path is a path in every language.
+            if !one.detail.starts_with(['/', 'C']) {
+                assert_ne!(one.detail, other.detail);
+            }
+            assert_ne!(translate(one.what, true), one.what);
+        }
     }
 }

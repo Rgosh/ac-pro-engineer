@@ -31,9 +31,11 @@
 //! hard enough anywhere.
 
 use crate::analyzer::TelemetryPoint;
+use crate::coach::Change;
 use crate::confidence::Evidence;
 use crate::corners::Decomposition;
 use crate::engineer::{Chain, Recommendation, Severity};
+use crate::i18n::{Translate, tr_fmt};
 
 /// Differences below these are the measurement, not the driver.
 ///
@@ -42,6 +44,8 @@ use crate::engineer::{Chain, Recommendation, Severity};
 /// metres in under a tenth — reporting a 3 m difference as a fault would fill
 /// the screen with corners nobody drove differently.
 pub const NOISE_M: f32 = 8.0;
+/// Two pedals let go of closer together than this were let go of together.
+const SAME_PLACE_M: f32 = 2.0;
 /// Peak deceleration, in g.
 pub const NOISE_G: f32 = 0.12;
 /// Trail length, in milliseconds.
@@ -88,6 +92,25 @@ pub enum Fault {
 }
 
 impl Fault {
+    pub const ALL: [Fault; 5] = [
+        Fault::Soft,
+        Fault::Early,
+        Fault::Released,
+        Fault::Trailed,
+        Fault::OverSlowed,
+    ];
+
+    /// What to do about it, by this much where it was measured.
+    fn change(self, by: Option<f32>) -> Change {
+        match self {
+            Fault::Soft => Change::BrakeHarder(by),
+            Fault::Early => Change::BrakeLater(by),
+            Fault::Released => Change::EaseOffTheBrake,
+            Fault::Trailed => Change::ReleaseSooner(by),
+            Fault::OverSlowed => Change::CarrySpeed(by),
+        }
+    }
+
     /// The short name a column header uses.
     pub fn label(self) -> &'static str {
         match self {
@@ -116,10 +139,13 @@ impl Fault {
 /// Every delta is `Option` because a corner taken flat in either lap has no
 /// braking to compare, and that is not a difference of zero — it is no answer,
 /// and a front end draws it as one.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AtCorner {
     /// The "7" in "T7", from [`crate::corners::Corner::number`].
     pub number: usize,
+    /// The part of the lap the corner is charged for, and its slowest point.
+    pub range: std::ops::Range<f32>,
+    pub apex: f32,
     /// What the whole section cost, in milliseconds. Positive is slower.
     pub delta_ms: i32,
     /// Of that, what went between entry and apex — the part braking owns.
@@ -146,8 +172,55 @@ pub struct AtCorner {
     pub peak_decel_g: Option<f32>,
     pub reference_decel_g: Option<f32>,
 
+    /// Where the pedal was let go, and where in the reference lap.
+    pub release: Option<f32>,
+    pub reference_release: Option<f32>,
+    /// Let go later than the reference, in metres. Positive is later.
+    pub release_delta_m: Option<f32>,
+
+    /// The slowest point of the corner, km/h.
+    pub min_speed: f32,
+    pub reference_min_speed: Option<f32>,
+
     /// The one thing wrong with this corner, if anything is.
     pub fault: Option<Fault>,
+}
+
+impl AtCorner {
+    /// What the brakes cost here: the part before the apex where the lap could
+    /// be split, and the corner whole where it could not.
+    pub fn braking_ms(&self) -> i32 {
+        self.entry_loss_ms.unwrap_or(self.delta_ms)
+    }
+
+    /// What to do differently with the pedal here, in the coach's own words:
+    /// see [`Change`]. `None` where nothing is wrong with it.
+    pub fn change(&self) -> Option<Change> {
+        let fault = self.fault?;
+        // By how much, where it is enough to say a number.
+        let by = match fault {
+            Fault::Soft => self.decel_delta_g.filter(|g| *g < 0.0),
+            Fault::Early => self.brake_delta_m.filter(|m| *m < -2.0),
+            Fault::Released => None,
+            Fault::Trailed => self
+                .trail_delta_ms
+                .filter(|ms| *ms > 0)
+                .map(|ms| ms as f32 / 1000.0),
+            Fault::OverSlowed => self.min_speed_delta.filter(|kmh| *kmh < -1.0),
+        };
+        Some(fault.change(by.map(f32::abs)))
+    }
+}
+
+/// One thing done with the pedal in several corners.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Habit {
+    pub fault: Fault,
+    /// What to do about it, by as much as it is out by on average.
+    pub change: Change,
+    /// Where, the dearest first.
+    pub corners: Vec<usize>,
+    pub cost_ms: i32,
 }
 
 /// Every braking zone of one lap, judged.
@@ -177,6 +250,47 @@ impl Report {
             .sum()
     }
 
+    /// The corner where the pedal cost the most, or `None` where it cost
+    /// nothing anywhere.
+    pub fn dearest(&self) -> Option<&AtCorner> {
+        self.corners
+            .iter()
+            .filter(|corner| corner.fault.is_some())
+            .max_by_key(|corner| corner.braking_ms())
+    }
+
+    /// What is done wrong in more than one place, or dearly in one, the
+    /// dearest first: the same ones [`Self::advice`] speaks of.
+    pub fn habits(&self) -> Vec<Habit> {
+        let mut found: Vec<Habit> = Fault::ALL
+            .into_iter()
+            .filter_map(|fault| {
+                let corners = self.showing(fault);
+                let cost_ms = self.cost_of(fault);
+                if cost_ms < WORTH_SAYING_MS {
+                    return None;
+                }
+                let by = match fault {
+                    Fault::Soft => mean_of(&corners, |corner| corner.decel_delta_g),
+                    Fault::Early => mean_of(&corners, |corner| corner.brake_delta_m),
+                    Fault::Released => None,
+                    Fault::Trailed => mean_of(&corners, |corner| {
+                        corner.trail_delta_ms.map(|ms| ms as f32 / 1000.0)
+                    }),
+                    Fault::OverSlowed => mean_of(&corners, |corner| corner.min_speed_delta),
+                };
+                Some(Habit {
+                    fault,
+                    change: fault.change(by.map(f32::abs)),
+                    corners: corners.iter().map(|corner| corner.number).collect(),
+                    cost_ms,
+                })
+            })
+            .collect();
+        found.sort_by_key(|habit| -habit.cost_ms);
+        found
+    }
+
     /// Everything braking cost this lap, in milliseconds.
     pub fn cost(&self) -> i32 {
         self.corners
@@ -186,22 +300,21 @@ impl Report {
             .sum()
     }
 
-    /// The findings, worst first.
+    /// The findings, worst first, in English.
+    pub fn advice(&self) -> Vec<Recommendation> {
+        self.advice_in(false)
+    }
+
+    /// The findings, worst first, in the language they are read in.
     ///
     /// One per fault rather than one per corner: six corners braked softly is
     /// one habit and one thing to work on, and printing it six times would bury
     /// the second habit under it.
-    pub fn advice(&self) -> Vec<Recommendation> {
-        let mut found: Vec<Recommendation> = [
-            Fault::Soft,
-            Fault::Early,
-            Fault::Released,
-            Fault::Trailed,
-            Fault::OverSlowed,
-        ]
-        .into_iter()
-        .filter_map(|fault| self.finding(fault))
-        .collect();
+    pub fn advice_in(&self, ru: bool) -> Vec<Recommendation> {
+        let mut found: Vec<Recommendation> = Fault::ALL
+            .into_iter()
+            .filter_map(|fault| self.finding(fault, ru))
+            .collect();
         // Negated rather than reversed, so two habits costing the same keep the
         // order they are checked in, which is the order of how much acting on
         // one explains the other.
@@ -211,7 +324,7 @@ impl Report {
 
     /// One fault turned into one finding, or `None` when it did not cost
     /// enough to be worth an evening.
-    fn finding(&self, fault: Fault) -> Option<Recommendation> {
+    fn finding(&self, fault: Fault, ru: bool) -> Option<Recommendation> {
         let corners = self.showing(fault);
         if corners.is_empty() {
             return None;
@@ -242,8 +355,15 @@ impl Report {
             .map(|corner| format!("T{}", corner.number))
             .collect::<Vec<_>>()
             .join(", ");
-        let cost = format!("{:.2} s", cost_ms as f32 / 1000.0);
-        let effect = format!("{cost} between entry and apex across {where_it_is}");
+        // The number first, whatever the language: `cost_in` reads it back.
+        let effect = tr_fmt(
+            "{0} s between entry and apex across {1}",
+            ru,
+            &[&format!("{:.2}", cost_ms as f32 / 1000.0), &where_it_is],
+        );
+        let whole = format!("{typical:.0}");
+        let g = format!("{typical:.2}");
+        let ms = format!("{:.0}", typical * 1000.0);
 
         let (message, action, cause, confirm) = match fault {
             Fault::Soft => {
@@ -252,58 +372,78 @@ impl Report {
                 let reached = mean_of(&corners, |corner| corner.peak_decel_g);
                 let theirs = mean_of(&corners, |corner| corner.reference_decel_g);
                 (
-                    "You are not asking the car for all the braking it has.".to_string(),
+                    "You are not asking the car for all the braking it has.",
                     match (reached, theirs) {
-                        (Some(mine), Some(reference)) => format!(
-                            "Press harder in the first moment of the pedal. You reach {mine:.2} g \
-                             where the reference reaches {reference:.2} g."
+                        (Some(mine), Some(reference)) => tr_fmt(
+                            "Press harder in the first moment of the pedal. You reach {0} g where the reference reaches {1} g.",
+                            ru,
+                            &[&format!("{mine:.2}"), &format!("{reference:.2}")],
                         ),
-                        _ => format!(
-                            "Press harder in the first moment of the pedal — about {typical:.2} g \
-                             more than you do now."
+                        _ => tr_fmt(
+                            "Press harder in the first moment of the pedal — about {0} g more than you do now.",
+                            ru,
+                            &[&g],
                         ),
                     },
-                    format!("initial brake pressure {typical:.2} g below what the car will take"),
-                    format!("peak deceleration in {where_it_is} next run"),
+                    tr_fmt(
+                        "initial brake pressure {0} g below what the car will take",
+                        ru,
+                        &[&g],
+                    ),
+                    tr_fmt("peak deceleration in {0} next run", ru, &[&where_it_is]),
                 )
             }
             Fault::Early => (
-                "You brake earlier than the reference and give the distance away.".to_string(),
-                format!(
-                    "Move the brake point about {typical:.0} m later in {where_it_is}. Do it one \
-                     corner at a time, not all of them at once."
+                "You brake earlier than the reference and give the distance away.",
+                tr_fmt(
+                    "Move the brake point about {0} m later in {1}. Do it one corner at a time, not all of them at once.",
+                    ru,
+                    &[&whole, &where_it_is],
                 ),
-                format!("brake point {typical:.0} m conservative"),
-                "the marker you brake at in those corners".to_string(),
+                tr_fmt("brake point {0} m conservative", ru, &[&whole]),
+                "the marker you brake at in those corners"
+                    .tr(ru)
+                    .to_string(),
             ),
             Fault::Released => (
-                "You come off the brake in one movement before the apex.".to_string(),
-                format!(
-                    "Bleed the pedal off toward the apex instead of lifting off it. The reference \
-                     is still braking {:.0} ms after you have finished.",
-                    typical * 1000.0
+                "You come off the brake in one movement before the apex.",
+                tr_fmt(
+                    "Bleed the pedal off toward the apex instead of lifting off it. The reference is still braking {0} ms after you have finished.",
+                    ru,
+                    &[&ms],
                 ),
-                "no trail, so the front unloads before the car has finished turning".to_string(),
-                "how long the pedal is held after peak pressure".to_string(),
+                "no trail, so the front unloads before the car has finished turning"
+                    .tr(ru)
+                    .to_string(),
+                "how long the pedal is held after peak pressure"
+                    .tr(ru)
+                    .to_string(),
             ),
             Fault::Trailed => (
-                "You stay on the brake well past the point the reference is off it.".to_string(),
-                format!(
-                    "Be done with the brake sooner — {:.0} ms of trail beyond the reference is \
-                     that long with the front tyre asked to slow and steer at once.",
-                    typical * 1000.0
+                "You stay on the brake well past the point the reference is off it.",
+                tr_fmt(
+                    "Be done with the brake sooner — {0} ms of trail beyond the reference is that long with the front tyre asked to slow and steer at once.",
+                    ru,
+                    &[&ms],
                 ),
-                format!("trail {:.0} ms longer than the reference", typical * 1000.0),
-                "where the pedal reaches zero, against the apex".to_string(),
+                tr_fmt("trail {0} ms longer than the reference", ru, &[&ms]),
+                "where the pedal reaches zero, against the apex"
+                    .tr(ru)
+                    .to_string(),
             ),
             Fault::OverSlowed => (
-                "Your braking matches the reference and your minimum speed does not.".to_string(),
-                format!(
-                    "The car had more mid-corner grip than you used. Carry about {typical:.0} km/h \
-                     more through {where_it_is}."
+                "Your braking matches the reference and your minimum speed does not.",
+                tr_fmt(
+                    "The car had more mid-corner grip than you used. Carry about {0} km/h more through {1}.",
+                    ru,
+                    &[&whole, &where_it_is],
                 ),
-                format!("minimum speed {typical:.0} km/h below the reference on matched braking"),
-                format!("minimum speed in {where_it_is}"),
+                tr_fmt(
+                    "minimum speed {0} km/h below the reference on matched braking",
+                    ru,
+                    &[&whole],
+                ),
+                tr_fmt("minimum speed in {0}", ru, &[&where_it_is]),
             ),
         };
 
@@ -317,7 +457,7 @@ impl Report {
             } else {
                 Severity::Info
             },
-            message,
+            message: message.tr(ru).to_string(),
             action,
             // Nothing to turn on the car. Braking is the driver, and offering a
             // setup value here would be the program inventing one.
@@ -372,21 +512,32 @@ pub fn look(
     let mut corners = Vec::with_capacity(decomposition.sections.len());
 
     for (index, section) in decomposition.sections.iter().enumerate() {
-        // Each corner owns the track to the next corner's entry, the same way
-        // `corners::decompose` charges it. Recomputed rather than stored, so
-        // there is one definition of a section and not two that can drift.
-        let section_end = decomposition
-            .sections
-            .get(index + 1)
-            .map(|next| next.corner.entry)
-            .unwrap_or(f32::MAX);
-
+        // The part of the lap `corners::decompose` charges it for: one
+        // definition of a section and not two that can drift.
         let entry_loss_ms = section
-            .inside(lap, reference, section_end)
+            .inside(lap, reference, decomposition.range(index))
             .map(|inside| inside.braking_ms);
 
+        let range = decomposition.range(index);
+        let release = section.corner.braking.map(|braking| braking.release);
+        let reference_release = section
+            .reference
+            .as_ref()
+            .and_then(|corner| corner.braking)
+            .map(|braking| braking.release);
         let mut at = AtCorner {
             number: section.corner.number,
+            // The last corner has the lap to its end.
+            range: range.start.clamp(0.0, 1.0)..range.end.clamp(0.0, 1.0),
+            apex: section.corner.apex,
+            release,
+            reference_release,
+            release_delta_m: release
+                .zip(reference_release)
+                .filter(|_| track_length_m > 0.0)
+                .map(|(mine, theirs)| (mine - theirs) * track_length_m),
+            min_speed: section.corner.min_speed,
+            reference_min_speed: section.reference.as_ref().map(|corner| corner.min_speed),
             delta_ms: section.delta_ms,
             entry_loss_ms,
             start: section.corner.braking.map(|braking| braking.start),
@@ -447,10 +598,20 @@ fn fault_in(corner: &AtCorner) -> Option<Fault> {
     if corner.brake_delta_m.is_some_and(|delta| delta < -NOISE_M) {
         return Some(Fault::Early);
     }
-    if corner.trail_delta_ms.is_some_and(|delta| delta < -NOISE_MS) {
+    // **How long the pedal was held says nothing on its own.** It is counted
+    // from the hardest press, and two presses with different shapes have their
+    // hardest moment in different places: a driver who let go at the very metre
+    // the reference did was told to let go four tenths sooner. Where the pedal
+    // was let go has to say the same.
+    let let_go = |later: f32| {
+        corner
+            .release_delta_m
+            .is_none_or(|metres| metres * later > SAME_PLACE_M)
+    };
+    if corner.trail_delta_ms.is_some_and(|delta| delta < -NOISE_MS) && let_go(-1.0) {
         return Some(Fault::Released);
     }
-    if corner.trail_delta_ms.is_some_and(|delta| delta > NOISE_MS) {
+    if corner.trail_delta_ms.is_some_and(|delta| delta > NOISE_MS) && let_go(1.0) {
         return Some(Fault::Trailed);
     }
     if corner
@@ -483,7 +644,7 @@ mod tests {
             brake_point: Some(brake_at),
             braking: Some(Braking {
                 start: brake_at,
-                release: brake_at + 0.015,
+                release: brake_at + 0.01 + trail_ms as f32 / 90_000.0,
                 duration_ms: 1_200,
                 peak_decel_g: decel,
                 peak_pressure: 0.9,
@@ -829,6 +990,81 @@ mod tests {
             advice[0].action.contains("brake point"),
             "the expensive habit comes first: {}",
             advice[0].action
+        );
+    }
+
+    /// The corner the pedal cost the most in is told by what it cost under
+    /// braking, and not by a corner that was lost on the way out.
+    #[test]
+    fn the_dearest_corner_is_the_dearest_on_the_brakes() {
+        let at = |number, delta_ms, entry_loss_ms, fault| AtCorner {
+            number,
+            delta_ms,
+            entry_loss_ms: Some(entry_loss_ms),
+            brake_delta_m: Some(-12.0),
+            fault,
+            ..AtCorner::default()
+        };
+        let report = Report {
+            corners: vec![
+                at(1, 400, 10, None),
+                at(2, 150, 120, Some(Fault::Early)),
+                at(3, 90, 210, Some(Fault::Early)),
+            ],
+        };
+        let dearest = report.dearest().expect("two are at fault");
+        assert_eq!((dearest.number, dearest.braking_ms()), (3, 210));
+        assert_eq!(dearest.change(), Some(Change::BrakeLater(Some(12.0))));
+
+        let habits = report.habits();
+        assert_eq!(habits.len(), 1);
+        assert_eq!((habits[0].cost_ms, habits[0].corners.len()), (330, 2));
+        assert_eq!(habits[0].change, Change::BrakeLater(Some(12.0)));
+        assert_eq!(habits.len(), report.advice().len());
+        assert!(Report::default().dearest().is_none());
+    }
+
+    /// The hardest press came sooner, so the pedal was held for longer after it;
+    /// it was let go at the same metre, and nobody is told to let go sooner.
+    #[test]
+    fn a_pedal_let_go_in_the_same_place_was_not_held_too_long() {
+        for trail in [100, 700] {
+            let mut mine = corner(1, 0.20, 1.2, trail, 80.5);
+            let theirs = corner(1, 0.20, 1.2, 400, 81.0);
+            if let (Some(mine), Some(theirs)) = (mine.braking.as_mut(), theirs.braking) {
+                mine.release = theirs.release;
+            }
+            let lap = lap_of(vec![section(mine, theirs, 100)]);
+            let report = look(&lap, &[], &[], TRACK_M);
+            assert_eq!(report.corners[0].fault, None, "{trail} ms");
+            // Without the length of the track there is only the clock.
+            let report = look(&lap, &[], &[], 0.0);
+            assert!(report.corners[0].fault.is_some());
+        }
+    }
+
+    /// Where the pedal was let go is metres where the track's length is known,
+    /// and no answer where it is not. The last corner ends with the lap.
+    #[test]
+    fn a_release_is_measured_against_the_reference() {
+        let mut mine = corner(1, 0.20, 1.2, 300, 80.0);
+        let theirs = corner(1, 0.20, 1.2, 300, 84.0);
+        if let (Some(mine), Some(theirs)) = (mine.braking.as_mut(), theirs.braking) {
+            mine.release = theirs.release + 10.0 / TRACK_M;
+        }
+        let lap = lap_of(vec![section(mine, theirs, 100)]);
+        let at = look(&lap, &[], &[], TRACK_M).corners.remove(0);
+        assert!(
+            at.release_delta_m.is_some_and(|m| (m - 10.0).abs() < 0.1),
+            "{:?}",
+            at.release_delta_m
+        );
+        assert_eq!((at.min_speed, at.reference_min_speed), (80.0, Some(84.0)));
+        assert_eq!(at.range.end, 1.0);
+        assert!(
+            look(&lap, &[], &[], 0.0).corners[0]
+                .release_delta_m
+                .is_none()
         );
     }
 }

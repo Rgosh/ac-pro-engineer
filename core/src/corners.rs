@@ -395,6 +395,34 @@ where
     Some(get(before) + factor * (get(after) - get(before)))
 }
 
+impl Corner {
+    /// Where this corner starts being driven: at the brakes, which come on
+    /// long before the load does, or at the load where nobody braked.
+    fn begins(&self) -> f32 {
+        self.brake_point.unwrap_or(self.entry).min(self.entry)
+    }
+}
+
+/// Where the part of the lap that belongs to each corner begins, for the
+/// corners of one lap in distance order.
+///
+/// **At the braking, and not where the car starts to turn.** Half of what a
+/// driver loses is lost on the brakes in a straight line. Charged to the
+/// corner before, as it was, a stop begun too early for T6 came out as a bad
+/// exit from T5, and the advice was to get on the power sooner in a corner
+/// that was driven perfectly. Never before the corner before it is over.
+pub fn begins(corners: &[Corner]) -> Vec<f32> {
+    let mut over = 0.0_f32;
+    corners
+        .iter()
+        .map(|corner| {
+            let from = corner.begins().max(over).min(corner.entry);
+            over = corner.exit;
+            from
+        })
+        .collect()
+}
+
 /// A run of samples that is one corner, before it is measured.
 struct Stretch {
     direction: Direction,
@@ -454,7 +482,10 @@ pub fn detect(trace: &[TelemetryPoint]) -> Vec<Corner> {
         stretches.push(open);
     }
 
-    let stretches = merge_and_filter(&stretches, trace);
+    let mut stretches = merge_and_filter(&stretches, trace);
+    for stretch in &mut stretches {
+        give_over(stretch, trace);
+    }
 
     stretches
         .iter()
@@ -492,6 +523,34 @@ fn merge_and_filter(stretches: &[Stretch], trace: &[TelemetryPoint]) -> Vec<Stre
 
     merged.retain(|stretch| distance_of(stretch.end) - distance_of(stretch.start) >= MIN_LENGTH);
     merged
+}
+
+/// End a corner where the brakes come on for the next one.
+///
+/// A fast bend that runs into a braking zone is still loaded while the car is
+/// being stopped for the corner after it. Measured to the end of the load, the
+/// bend had its slowest point at the very end of it, in somebody else's
+/// braking, and was charged for the first half of that braking: a stop begun
+/// eleven metres early for T4 was a tenth lost in T3, which was driven flat.
+///
+/// Told by the pedal: it came on well inside the corner and was still on when
+/// the load ended. A corner braked for on the way in is off the brakes long
+/// before it is over, and a lap that stops here says nothing either way.
+fn give_over(stretch: &mut Stretch, trace: &[TelemetryPoint]) {
+    let on = |index: usize| trace.get(index).is_some_and(|point| point.brake > BRAKE_ON);
+    if stretch.end + 1 >= trace.len() || !on(stretch.end) {
+        return;
+    }
+    let mut from = stretch.end;
+    while from > stretch.start && on(from - 1) {
+        from -= 1;
+    }
+    let (Some(first), Some(brakes)) = (trace.get(stretch.start), trace.get(from)) else {
+        return;
+    };
+    if brakes.distance - first.distance >= MIN_LENGTH {
+        stretch.end = from;
+    }
 }
 
 /// Measure one stretch into a [`Corner`].
@@ -734,8 +793,8 @@ impl CornerComparison {
     /// on the next lap.
     ///
     /// The three add up to the section's own delta by construction, because
-    /// they are the same clock read at four places: this corner's entry, its
-    /// apex, its exit, and where the next one begins. The last of those is why
+    /// they are the same clock read at four places: where this corner's
+    /// section begins, its apex, its exit, and where the next one begins. The last of those is why
     /// "exit" is worth the most on most corners — the straight that follows is
     /// charged here, which is where a bad exit is actually paid for.
     ///
@@ -746,21 +805,28 @@ impl CornerComparison {
         &self,
         lap: &[TelemetryPoint],
         reference: &[TelemetryPoint],
-        section_end: f32,
+        section: std::ops::Range<f32>,
     ) -> Option<Inside> {
         let theirs = self.reference.as_ref()?;
         // How far behind the reference this lap is at one place on the track.
-        let behind = |mine: f32, theirs: f32| -> Option<i32> {
-            Some(time_at(lap, mine)? - time_at(reference, theirs)?)
+        //
+        // **One place, and never each lap at its own apex**: those are two
+        // clocks read at two places, and the road between them is counted as
+        // time lost. A bend taken flat has its slowest point wherever the
+        // noise put it, and one of them was charged seven seconds that way.
+        let behind = |at: f32| -> Option<i32> {
+            let at = at.clamp(section.start, section.end);
+            Some(time_at(lap, at)? - time_at(reference, at)?)
         };
 
-        let at_entry = behind(self.corner.entry, theirs.entry)?;
-        let at_apex = behind(self.corner.apex, theirs.apex)?;
-        let at_exit = behind(self.corner.exit, theirs.exit)?;
-        let at_end = behind(section_end, section_end)?;
+        let at_start = behind(section.start)?;
+        // Where the two laps are apart by a few metres, half way between.
+        let at_apex = behind((self.corner.apex + theirs.apex) / 2.0)?;
+        let at_exit = behind((self.corner.exit + theirs.exit) / 2.0)?;
+        let at_end = behind(section.end)?;
 
         Some(Inside {
-            braking_ms: at_apex - at_entry,
+            braking_ms: at_apex - at_start,
             turning_ms: at_exit - at_apex,
             exit_ms: at_end - at_exit,
         })
@@ -783,7 +849,7 @@ impl CornerComparison {
 /// section's delta.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Inside {
-    /// Entry to apex: how the car was slowed and how late.
+    /// The brakes to the apex: how the car was slowed and how late.
     pub braking_ms: i32,
     /// Apex to exit: how much speed was carried through the middle.
     pub turning_ms: i32,
@@ -831,6 +897,26 @@ pub struct Decomposition {
 }
 
 impl Decomposition {
+    /// The part of the lap one of the sections is charged for: from where the
+    /// earlier of the two laps began braking for it to where the next begins.
+    pub fn range(&self, index: usize) -> std::ops::Range<f32> {
+        self.start(index).unwrap_or(f32::MAX)..self.start(index + 1).unwrap_or(f32::MAX)
+    }
+
+    fn start(&self, index: usize) -> Option<f32> {
+        let section = self.sections.get(index)?;
+        // The corner before is over where the earlier of the two laps left it,
+        // or a stop the other lap began sooner would be charged to it.
+        let over = index.checked_sub(1).map_or(0.0, |before| {
+            let before = &self.sections[before];
+            let theirs = before.reference.as_ref().map_or(f32::MAX, |one| one.exit);
+            before.corner.exit.min(theirs).max(before.corner.apex)
+        });
+        let theirs = section.reference.as_ref().map(Corner::begins);
+        let from = section.corner.begins().min(theirs.unwrap_or(f32::MAX));
+        Some(from.max(over).min(section.corner.entry))
+    }
+
     /// Only the corners that cost more than `threshold` seconds.
     ///
     /// This filter is the point of the whole decomposition. Twenty corners with
@@ -852,8 +938,8 @@ impl Decomposition {
 
 /// Match this lap's corners to a reference lap's and say where the time went.
 ///
-/// Each corner owns the track from its own entry to the next corner's entry, so
-/// the straight after a corner is charged to the corner that led onto it —
+/// Each corner owns the track from its own braking to the next corner's (see
+/// [`begins`]), so the straight after a corner is charged to the corner that led onto it —
 /// which is where a bad exit is actually paid for. Sections therefore tile the
 /// lap, and their deltas plus the opening add up to the lap's own delta rather
 /// than to some other number the reader has to reconcile.
@@ -875,36 +961,31 @@ pub fn decompose(
         mine - theirs
     };
 
-    let mut sections = Vec::with_capacity(corners.len());
-    for (index, corner) in corners.iter().enumerate() {
-        // To the next corner's entry, or to the line.
-        let section_end = corners
-            .get(index + 1)
-            .map(|next| next.entry)
-            .unwrap_or(f32::MAX);
-
-        sections.push(CornerComparison {
-            reference: match_corner(corner, reference_corners),
-            delta_ms: behind_at(section_end) - behind_at(corner.entry),
-            corner: corner.clone(),
-        });
-    }
-
-    let opening_ms = corners
-        .first()
-        .map(|first| behind_at(first.entry))
-        .unwrap_or(0);
-
-    Decomposition {
+    let mut split = Decomposition {
         total_ms: behind_at(f32::MAX),
-        sections,
-        opening_ms,
+        opening_ms: 0,
+        sections: corners
+            .iter()
+            .map(|corner| CornerComparison {
+                reference: match_corner(corner, reference_corners),
+                delta_ms: 0,
+                corner: corner.clone(),
+            })
+            .collect(),
+    };
+    for index in 0..split.sections.len() {
+        let range = split.range(index);
+        split.sections[index].delta_ms = behind_at(range.end) - behind_at(range.start);
     }
+    split.opening_ms = split.start(0).map_or(0, behind_at);
+    split
 }
 
 /// The reference lap's corner at the same place on the track, if it has one.
 ///
-/// Nearest apex within [`MATCH_WINDOW`], and the directions have to agree: two
+/// Nearest apex within [`MATCH_WINDOW`], or most of the same road: a bend taken
+/// at one speed all the way has its slowest point anywhere in it, and two laps
+/// flat through the same bend are the same corner. The directions have to agree: two
 /// corners that close together going opposite ways are a chicane, and matching
 /// its left to its right would report the difference between two different
 /// corners as a driver's mistake.
@@ -912,7 +993,12 @@ fn match_corner(corner: &Corner, candidates: &[Corner]) -> Option<Corner> {
     candidates
         .iter()
         .filter(|candidate| candidate.direction == corner.direction)
-        .filter(|candidate| (candidate.apex - corner.apex).abs() <= MATCH_WINDOW)
+        .filter(|candidate| {
+            let shared = candidate.exit.min(corner.exit) - candidate.entry.max(corner.entry);
+            let shorter = (candidate.exit - candidate.entry).min(corner.exit - corner.entry);
+            (candidate.apex - corner.apex).abs() <= MATCH_WINDOW
+                || (shorter > 0.0 && shared > shorter * 0.6)
+        })
         .min_by(|a, b| {
             (a.apex - corner.apex)
                 .abs()
@@ -1572,13 +1658,135 @@ mod tests {
         };
 
         let inside = comparison
-            .inside(&mine, &reference, 0.8)
+            .inside(&mine, &reference, 0.3..0.8)
             .expect("both laps reach these distances");
         assert_eq!(inside.total_ms(), 200, "the parts sum to the corner's loss");
         assert_eq!(inside.braking_ms, 0, "nothing was lost before the apex");
         assert_eq!(inside.turning_ms, 200, "it all went between apex and exit");
         assert_eq!(inside.exit_ms, 0);
         assert_eq!(inside.worst(), Some(("through the middle", 200)));
+    }
+
+    /// Two laps with the same clock lose nothing anywhere, wherever each of
+    /// them happened to be slowest.
+    #[test]
+    fn an_apex_somewhere_else_is_not_time_lost() {
+        let lap: Vec<TelemetryPoint> = (0..=10)
+            .map(|step| point(step as f32 / 10.0, step * 1_000, 200.0))
+            .collect();
+        let corner = |apex: f32| Corner {
+            entry: 0.3,
+            apex,
+            exit: 0.7,
+            ..bare_corner()
+        };
+        let comparison = CornerComparison {
+            corner: corner(0.65),
+            reference: Some(corner(0.35)),
+            delta_ms: 0,
+        };
+        let inside = comparison.inside(&lap, &lap, 0.3..0.8);
+        assert_eq!(inside, Some(Inside::default()));
+    }
+
+    /// **Time lost on the brakes belongs to the corner braked for.** Two
+    /// corners with a straight between them; the lap brakes too early for the
+    /// second, long before there is any load, and loses three tenths there.
+    #[test]
+    fn a_stop_begun_too_early_is_not_the_corner_before() {
+        let drive = |brakes_at: f32, lost_ms: i32| -> Vec<TelemetryPoint> {
+            (0..=1000)
+                .map(|step| {
+                    let at = step as f32 / 1000.0;
+                    let turning = (0.20..0.30).contains(&at) || (0.70..0.80).contains(&at);
+                    let lost = ((at - brakes_at) / (0.70 - brakes_at)).clamp(0.0, 1.0);
+                    TelemetryPoint {
+                        lat_g: if turning { 1.5 } else { 0.0 },
+                        brake: if (brakes_at..0.70).contains(&at) {
+                            0.9
+                        } else {
+                            0.0
+                        },
+                        ..point(
+                            at,
+                            step * 90 + (lost * lost_ms as f32) as i32,
+                            if turning { 90.0 } else { 220.0 },
+                        )
+                    }
+                })
+                .collect()
+        };
+        let (mine, theirs) = (drive(0.66, 300), drive(0.67, 0));
+        let split = decompose(&mine, &theirs, &detect(&mine), &detect(&theirs));
+        let lost: Vec<i32> = split.sections.iter().map(|one| one.delta_ms).collect();
+        assert_eq!(lost, [0, 300], "the exit of the first was perfect");
+        assert_eq!(split.opening_ms + lost.iter().sum::<i32>(), split.total_ms);
+        let inside = split.sections[1]
+            .inside(&mine, &theirs, split.range(1))
+            .expect("both laps have it");
+        assert_eq!(inside.worst(), Some(("braking", 300)));
+        assert_eq!(begins(&detect(&mine)), [0.20, 0.66]);
+    }
+
+    /// **A bend taken flat is not charged for the stop after it.** The load is
+    /// still on when the brakes come on for the next corner, which goes the
+    /// other way; the time is lost on those brakes.
+    #[test]
+    fn a_stop_begun_inside_a_fast_bend_belongs_to_the_corner_it_is_for() {
+        let drive = |brakes_at: f32, lost_ms: i32| -> Vec<TelemetryPoint> {
+            (0..=1000)
+                .map(|step| {
+                    let at = step as f32 / 1000.0;
+                    let lat_g = match at {
+                        at if (0.40..0.60).contains(&at) => 1.5,
+                        at if (0.62..0.72).contains(&at) => -1.5,
+                        _ => 0.0,
+                    };
+                    let slowed = ((at - brakes_at) / (0.66 - brakes_at)).clamp(0.0, 1.0);
+                    TelemetryPoint {
+                        lat_g,
+                        brake: f32::from((brakes_at..0.66).contains(&at)) * 0.9,
+                        ..point(
+                            at,
+                            step * 90 + (slowed * lost_ms as f32) as i32,
+                            250.0 - 160.0 * slowed,
+                        )
+                    }
+                })
+                .collect()
+        };
+        for (mine, theirs) in [(0.58, 0.59), (0.59, 0.58)] {
+            let earlier = f32::min(mine, theirs);
+            let (mine, theirs) = (drive(mine, 200), drive(theirs, 0));
+            let found = detect(&mine);
+            assert_eq!(found.len(), 2);
+            assert!(found[0].brake_point.is_none(), "taken flat");
+            assert!(found[0].min_speed > 249.0, "{}", found[0].min_speed);
+            let split = decompose(&mine, &theirs, &found, &detect(&theirs));
+            assert!((split.range(1).start - earlier).abs() < 1e-4);
+            assert!((0..=1).contains(&split.sections[0].delta_ms));
+            assert!(split.sections[1].delta_ms >= 199);
+        }
+    }
+
+    /// Flat through a bend both times, and quicker at the other end of it the
+    /// second: one corner and not two with nothing to say about either.
+    #[test]
+    fn a_bend_taken_flat_is_the_same_bend() {
+        let bend = |apex: f32, exit: f32| Corner {
+            entry: 0.40,
+            apex,
+            exit,
+            ..bare_corner()
+        };
+        let found = match_corner(&bend(0.40, 0.50), &[bend(0.495, 0.51)]);
+        assert!(found.is_some_and(|one| one.apex == 0.495));
+        // One that only touches it is the next one.
+        let next = Corner {
+            entry: 0.49,
+            ..bend(0.55, 0.60)
+        };
+        assert!(match_corner(&bend(0.40, 0.50), &[next]).is_none());
     }
 
     /// A corner with no culprit is not given one.
@@ -1603,7 +1811,7 @@ mod tests {
             reference: None,
             delta_ms: 200,
         };
-        assert!(comparison.inside(&trace, &trace, 0.8).is_none());
+        assert!(comparison.inside(&trace, &trace, 0.0..0.8).is_none());
     }
 
     /// One sample, for the three tests above.

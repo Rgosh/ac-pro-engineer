@@ -38,7 +38,8 @@
 //! interpolations — less than drawing one of the plots it sits beside.
 
 use crate::analyzer::TelemetryPoint;
-use crate::corners::{Corner, time_at};
+use crate::corners::{Corner, Direction, time_at};
+use crate::i18n::{Translate, tr_fmt};
 use serde::{Deserialize, Serialize};
 
 /// How much of the lap a trace may be missing at the line and still be said
@@ -62,6 +63,18 @@ const IMPLAUSIBLY_QUICK: f32 = 0.20;
 pub struct Section {
     /// The skeleton corner's number, so it can be named "T7" on screen.
     pub number: usize,
+    /// Where its apex is, as a share of the lap, so a screen can call it by the
+    /// circuit's own name.
+    #[serde(default)]
+    pub apex: f32,
+    /// Which way it goes, for a corner that nobody named. Nothing in a file
+    /// written before it was kept.
+    #[serde(default)]
+    pub direction: Option<Direction>,
+    /// What it took each lap that had a usable time through it: which lap, by
+    /// position in the laps handed in, and how many milliseconds.
+    #[serde(default)]
+    pub times: Vec<(usize, i32)>,
     /// How many laps had a usable time through it.
     pub laps: usize,
     /// The mean time through the section, in milliseconds.
@@ -103,6 +116,63 @@ impl Section {
     pub fn worth_practising(&self) -> bool {
         self.spread_ms >= 60 && self.laps >= 3
     }
+
+    /// What is different from lap to lap, the one to put right first: a brake
+    /// point that moves carries the speed in the middle along with it.
+    pub fn moves(&self, track_length_m: f32) -> Moves {
+        let metres = self.brake_spread.map(|spread| spread * track_length_m);
+        match metres.filter(|metres| *metres >= BRAKES_WANDER_M) {
+            Some(metres) => Moves::Braking(metres),
+            None if self.apex_spread >= APEX_WANDERS_KMH => Moves::Middle(self.apex_spread),
+            None => Moves::Unnamed,
+        }
+    }
+}
+
+/// How far the brake point has to wander before it is the reason, in metres.
+const BRAKES_WANDER_M: f32 = 8.0;
+/// And the slowest speed of a corner, in km/h.
+const APEX_WANDERS_KMH: f32 = 3.0;
+
+/// Why a corner takes a different time every lap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Moves {
+    /// The brakes come on in another place, by about this many metres.
+    Braking(f32),
+    /// The slowest speed differs, by about this many km/h.
+    Middle(f32),
+    /// Nothing measured moves much.
+    Unnamed,
+}
+
+impl Moves {
+    pub fn why(self, ru: bool) -> String {
+        match self {
+            Moves::Braking(metres) => tr_fmt(
+                "You brake for it in a different place each lap, by about {0} m.",
+                ru,
+                &[&format!("{metres:.0}")],
+            ),
+            Moves::Middle(kmh) => tr_fmt(
+                "Your speed in the middle changes by about {0} km/h.",
+                ru,
+                &[&format!("{kmh:.0}")],
+            ),
+            Moves::Unnamed => "You have driven it quicker than you usually do."
+                .tr(ru)
+                .to_string(),
+        }
+    }
+
+    /// What to do about it at the corner of this name.
+    pub fn act(self, corner: &str, ru: bool) -> String {
+        let what = match self {
+            Moves::Braking(_) => "Pick a mark before {0} and brake at it every lap",
+            Moves::Middle(_) => "Aim for the same speed through {0} every lap",
+            Moves::Unnamed => "Give {0} the next three laps",
+        };
+        tr_fmt(what, ru, &[corner])
+    }
 }
 
 /// A stint's worth of corners, and what the laps in it agree about.
@@ -111,6 +181,10 @@ pub struct Repeatability {
     pub sections: Vec<Section>,
     /// How many laps went into it.
     pub laps: usize,
+    /// What the game numbered them, in the order they were handed in. Empty
+    /// from [`measure`], which is handed bare traces.
+    #[serde(default)]
+    pub lap_numbers: Vec<i32>,
     /// What a lap made of this driver's own best corners would be worth, in
     /// milliseconds.
     ///
@@ -200,7 +274,10 @@ pub fn of_laps(laps: &[&crate::analyzer::LapData]) -> Option<(Repeatability, Vec
         .iter()
         .map(|lap| lap.telemetry_trace.as_slice())
         .collect();
-    let measured = measure(&traces, &skeleton).against(quickest.lap_time_ms);
+    let mut measured = measure(&traces, &skeleton).against(quickest.lap_time_ms);
+    // Here and not by the caller: which laps were left out as unreadable is
+    // known only here, and a lap counted by somebody else is another lap.
+    measured.lap_numbers = driven.iter().map(|lap| lap.lap_number).collect();
     Some((measured, skeleton))
 }
 
@@ -231,18 +308,16 @@ pub fn measure(laps: &[&[TelemetryPoint]], skeleton: &[Corner]) -> Repeatability
         return Repeatability::default();
     }
 
+    let begins = crate::corners::begins(skeleton);
     let mut sections = Vec::with_capacity(skeleton.len());
     let mut own_best_sum = 0i32;
 
     for (index, corner) in skeleton.iter().enumerate() {
-        // Each corner owns the track from its own entry to the next one's,
+        // Each corner owns the track from its own braking to the next one's,
         // exactly as `corners::decompose` charges it — so a bad exit is paid
         // for by the corner that led onto it, and the sections tile the lap.
-        let from = corner.entry;
-        let to = skeleton
-            .get(index + 1)
-            .map(|next| next.entry)
-            .unwrap_or(1.0);
+        let from = begins[index];
+        let to = begins.get(index + 1).copied().unwrap_or(1.0);
 
         // Which lap each time came from, so the quickest can be pointed at.
         let mut from_lap = Vec::with_capacity(laps.len());
@@ -313,6 +388,13 @@ pub fn measure(laps: &[&[TelemetryPoint]], skeleton: &[Corner]) -> Repeatability
         own_best_sum += best;
         sections.push(Section {
             number: corner.number,
+            apex: corner.apex,
+            direction: Some(corner.direction),
+            times: from_lap
+                .iter()
+                .copied()
+                .zip(times.iter().copied())
+                .collect(),
             laps: times.len(),
             mean_ms: mean(&times.iter().map(|ms| *ms as f32).collect::<Vec<_>>()) as i32,
             spread_ms: spread(&times.iter().map(|ms| *ms as f32).collect::<Vec<_>>()) as i32,
@@ -333,8 +415,8 @@ pub fn measure(laps: &[&[TelemetryPoint]], skeleton: &[Corner]) -> Repeatability
     // way `decompose` charges it separately.
     let opening_best = laps
         .iter()
-        .filter(|lap| covers(lap, 0.0, skeleton[0].entry))
-        .filter_map(|lap| time_at(lap, skeleton[0].entry))
+        .filter(|lap| covers(lap, 0.0, begins[0]))
+        .filter_map(|lap| time_at(lap, begins[0]))
         .min()
         .unwrap_or(0);
 
@@ -348,6 +430,7 @@ pub fn measure(laps: &[&[TelemetryPoint]], skeleton: &[Corner]) -> Repeatability
     Repeatability {
         sections,
         laps: laps.len(),
+        lap_numbers: Vec::new(),
         own_best_lap_ms: own_best_sum + opening_best,
         best_lap_ms,
     }
@@ -668,6 +751,46 @@ mod tests {
         let seven = &measured.sections[0];
         assert_eq!(seven.best_ms, 5_000);
         assert_eq!(seven.best_on, 0);
+    }
+
+    /// A file from before the direction was kept still opens, and says nothing
+    /// about it.
+    #[test]
+    fn an_older_file_has_no_direction() {
+        let old = r#"{"number":3,"laps":4,"mean_ms":0,"spread_ms":0,"best_ms":0,"best_on":0,
+            "to_gain_ms":0,"entry_spread":0.0,"apex_spread":0.0,"brake_spread":null}"#;
+        let old: Section = serde_json::from_str(old).expect("an old section");
+        assert_eq!((old.number, old.direction), (3, None));
+    }
+
+    /// One reason, the braking before the speed it takes along with it, and
+    /// none made up where nothing moves.
+    #[test]
+    fn the_reason_a_corner_varies_is_the_one_to_put_right_first() {
+        let both = Section {
+            brake_spread: Some(0.004),
+            apex_spread: 5.0,
+            ..Default::default()
+        };
+        assert_eq!(both.moves(5_000.0), Moves::Braking(20.0));
+        // Six metres is a driver who brakes at the same place.
+        let middle = Section {
+            brake_spread: Some(0.0012),
+            ..both.clone()
+        };
+        assert_eq!(middle.moves(5_000.0), Moves::Middle(5.0));
+        let neither = Section {
+            apex_spread: 1.0,
+            brake_spread: None,
+            ..both
+        };
+        assert_eq!(neither.moves(5_000.0), Moves::Unnamed);
+        for moves in [Moves::Braking(20.0), Moves::Middle(5.0), Moves::Unnamed] {
+            for ru in [false, true] {
+                assert!(moves.act("T7", ru).contains("T7"));
+                assert!(!moves.why(ru).contains('{'));
+            }
+        }
     }
 
     /// Nothing to measure is not a crash and not a row of zeros.

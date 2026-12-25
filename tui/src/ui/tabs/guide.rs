@@ -1,4 +1,5 @@
 use crate::AppState;
+use ac_core::i18n::Translate;
 use ratatui::{prelude::*, widgets::*};
 
 pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
@@ -17,14 +18,17 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         .constraints([Constraint::Percentage(20), Constraint::Percentage(80)])
         .split(inner);
 
+    let ru = app.config.language == ac_core::config::Language::Russian;
     let current_chapter = app.ui_state.guide_list_state.selected().unwrap_or(0);
 
-    render_toc(f, layout[0], &app.ui_state.guide_list_state);
-    render_content(f, layout[1], current_chapter);
+    render_toc(f, layout[0], &app.ui_state.guide_list_state, ru);
+    render_content(f, layout[1], current_chapter, ru);
 }
 
-fn render_toc(f: &mut Frame<'_>, area: Rect, state: &ListState) {
-    let block = Block::default().borders(Borders::RIGHT).title(" SECTIONS ");
+fn render_toc(f: &mut Frame<'_>, area: Rect, state: &ListState, ru: bool) {
+    let block = Block::default()
+        .borders(Borders::RIGHT)
+        .title(format!(" {} ", "SECTIONS".tr(ru)));
 
     // The list comes from the same place the chapters do, so a chapter added
     // to the core appears here without this file being touched — and the
@@ -33,7 +37,7 @@ fn render_toc(f: &mut Frame<'_>, area: Rect, state: &ListState) {
         .iter()
         .map(|chapter| {
             ListItem::new(Span::styled(
-                chapter.title,
+                chapter.title.tr(ru),
                 Style::default().fg(Color::White),
             ))
         })
@@ -53,7 +57,7 @@ fn render_toc(f: &mut Frame<'_>, area: Rect, state: &ListState) {
     f.render_stateful_widget(list, area, &mut state_clone);
 }
 
-fn render_content(f: &mut Frame<'_>, area: Rect, chapter: usize) {
+fn render_content(f: &mut Frame<'_>, area: Rect, chapter: usize, ru: bool) {
     // **The words come from `ac_core::guide` and the colours stay here.** The
     // chapters used to be written out in this file, which made the terminal
     // their owner — and a second front end drawing the same handbook would
@@ -62,11 +66,15 @@ fn render_content(f: &mut Frame<'_>, area: Rect, chapter: usize) {
     // tells two drivers different things.
     let text: Vec<Line<'_>> = ac_core::guide::CHAPTERS
         .get(chapter)
-        .map(|chapter| chapter.lines.iter().map(style).collect())
+        .map(|chapter| chapter.lines.iter().map(|line| style(line, ru)).collect())
         .unwrap_or_default();
 
     let paragraph = Paragraph::new(text)
-        .block(Block::default().borders(Borders::ALL).title(" CONTENT "))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(format!(" {} ", "CONTENT".tr(ru))),
+        )
         .wrap(Wrap { trim: false });
 
     f.render_widget(paragraph, area);
@@ -78,44 +86,48 @@ fn render_content(f: &mut Frame<'_>, area: Rect, chapter: usize) {
 /// not "yellow italic" — so this is where the terminal decides what its own
 /// emphasis looks like, and another front end decides differently without
 /// touching the writing.
-fn style(line: &ac_core::guide::Line) -> Line<'static> {
+fn style(line: &ac_core::guide::Line, ru: bool) -> Line<'static> {
     use ac_core::guide::Line as Source;
     match line {
         Source::H1(text) => Line::from(Span::styled(
-            *text,
+            text.tr(ru),
             Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
         )),
         Source::H2(text) => Line::from(Span::styled(
-            *text,
+            text.tr(ru),
             Style::default()
                 .fg(Color::Magenta)
                 .add_modifier(Modifier::BOLD),
         )),
-        Source::P(text) => Line::from(Span::styled(*text, Style::default().fg(Color::Gray))),
-        Source::Art(text) => Line::from(Span::styled(*text, Style::default().fg(Color::Green))),
-        Source::BadArt(text) => Line::from(Span::styled(*text, Style::default().fg(Color::Red))),
+        Source::P(text) => Line::from(Span::styled(text.tr(ru), Style::default().fg(Color::Gray))),
+        Source::Art(text) => {
+            Line::from(Span::styled(text.tr(ru), Style::default().fg(Color::Green)))
+        }
+        Source::BadArt(text) => {
+            Line::from(Span::styled(text.tr(ru), Style::default().fg(Color::Red)))
+        }
         Source::Secret(text) => Line::from(Span::styled(
-            format!("   [SECRET]: {text}"),
+            format!("   [{}]: {}", "SECRET".tr(ru), text.tr(ru)),
             Style::default()
                 .fg(Color::LightYellow)
                 .add_modifier(Modifier::ITALIC),
         )),
         Source::Warn(text) => Line::from(Span::styled(
-            format!("   [!] {text}"),
+            format!("   [!] {}", text.tr(ru)),
             Style::default().fg(Color::LightRed),
         )),
         Source::Crit(text) => Line::from(Span::styled(
-            format!("   [CRITICAL]: {text}"),
+            format!("   [{}]: {}", "CRITICAL".tr(ru), text.tr(ru)),
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
         )),
         Source::Fix(text) => Line::from(Span::styled(
-            format!("   [FIX]: {text}"),
+            format!("   [{}]: {}", "FIX".tr(ru), text.tr(ru)),
             Style::default().fg(Color::LightGreen),
         )),
         Source::Math(text) => Line::from(Span::styled(
-            format!("   [MATH]: {text}"),
+            format!("   [{}]: {}", "MATH".tr(ru), text.tr(ru)),
             Style::default()
                 .fg(Color::LightBlue)
                 .add_modifier(Modifier::ITALIC),

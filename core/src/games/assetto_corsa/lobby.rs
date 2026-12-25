@@ -394,7 +394,7 @@ fn split_details(name: &str) -> (&str, Option<u16>) {
 }
 
 /// A circuit's name without the patch's marker — see [`Listing::track_id`].
-pub(crate) fn without_the_marker(track: &str) -> &str {
+pub fn without_the_marker(track: &str) -> &str {
     match track.strip_prefix("csp/") {
         Some(rest) => rest.rsplit("../").next().unwrap_or(rest),
         None => track,

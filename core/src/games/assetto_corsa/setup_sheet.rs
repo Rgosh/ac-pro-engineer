@@ -205,6 +205,13 @@ pub fn read_values(text: &str) -> BTreeMap<String, f64> {
         .collect()
 }
 
+/// What somebody wrote down in a setup file; empty for nothing.
+pub fn notes(text: &str) -> String {
+    let said = sections(text).into_iter().find(|(key, _)| key == "NOTES");
+    said.and_then(|(_, fields)| fields.get("VALUE").map(|note| note.trim().to_string()))
+        .unwrap_or_default()
+}
+
 /// `original` with the adjustments in `values` changed — in the form each was
 /// read in — and everything else exactly as it was.
 ///
@@ -315,6 +322,42 @@ pub fn saved_under(car_dir: &Path) -> Vec<SavedSetup> {
         }
     }
     found.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+    found
+}
+
+/// A car with setups of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarSetups {
+    pub car: String,
+    pub setups: usize,
+    /// When the newest was saved, in seconds since 1970.
+    pub newest: u64,
+}
+
+/// The cars there are setups for, the one last worked on first.
+pub fn cars(configured_docs: Option<&Path>) -> Vec<CarSetups> {
+    super::setups::setups_root(configured_docs)
+        .map(|root| cars_under(&root))
+        .unwrap_or_default()
+}
+
+/// [`cars`], given the folder they are all in.
+pub fn cars_under(root: &Path) -> Vec<CarSetups> {
+    let Ok(folders) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<CarSetups> = folders
+        .flatten()
+        .filter_map(|folder| {
+            let setups = saved_under(&folder.path());
+            Some(CarSetups {
+                car: folder.file_name().to_string_lossy().into_owned(),
+                newest: setups.first()?.modified,
+                setups: setups.len(),
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| b.newest.cmp(&a.newest).then(a.car.cmp(&b.car)));
     found
 }
 
@@ -673,6 +716,31 @@ VERSION=0.2.11
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].folder, "ks_spa");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_car_is_listed_for_the_setups_it_has() {
+        let root = std::env::temp_dir().join(format!("acpe-cars-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("never_set_up/spa")).expect("a scratch folder");
+        for name in ["spa", "monza"] {
+            let folder = root.join("gt3").join(name);
+            std::fs::create_dir_all(&folder).expect("a scratch folder");
+            std::fs::write(folder.join("quali.ini"), "").expect("a setup");
+        }
+        let cars = cars_under(&root);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(cars.len(), 1);
+        assert_eq!((cars[0].car.as_str(), cars[0].setups), ("gt3", 2));
+    }
+
+    #[test]
+    fn what_somebody_wrote_down_is_read() {
+        assert_eq!(
+            notes("[NOTES]\nVALUE= wet only \n[FUEL]\nVALUE=3\n"),
+            "wet only"
+        );
+        assert_eq!(notes("[FUEL]\nVALUE=3\n"), "");
     }
 
     #[test]

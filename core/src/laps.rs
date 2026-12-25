@@ -74,6 +74,34 @@ impl Default for LapStore {
     }
 }
 
+/// What a saved lap says about itself, without the lap: everything but the
+/// trace, which is nearly all of the file and is written last.
+///
+/// For a list that wants the length of the circuit and the sectors of sixty
+/// laps and will draw none of them. `None` where the file is not a lap, or
+/// says something else first.
+pub fn heading(path: &Path) -> Option<LapData> {
+    use std::io::Read;
+    /// Many times what comes before the trace.
+    const ENOUGH: u64 = 32 * 1024;
+    let mut read = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(ENOUGH)
+        .read_to_end(&mut read)
+        .ok()?;
+    let said = String::from_utf8_lossy(&read);
+    let before = &said[..said.find("\"telemetry_trace\"")?];
+    // What follows the trace is the box it fits in, and there is no trace.
+    let whole = format!(
+        "{before}\"telemetry_trace\": [], \"bounds_min_x\": 0, \"bounds_max_x\": 0, \
+         \"bounds_min_y\": 0, \"bounds_max_y\": 0}}"
+    );
+    let mut lap: LapData = serde_json::from_str(&whole).ok()?;
+    lap.from_file = true;
+    Some(lap)
+}
+
 impl LapStore {
     /// The store this machine's user has, beside their settings and records.
     pub fn new() -> Self {
@@ -319,6 +347,24 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("make a scratch folder");
         dir
+    }
+
+    /// The length and the sectors, without the megabytes under them.
+    #[test]
+    fn a_heading_is_the_lap_without_its_trace() {
+        let store = LapStore::with_dir(scratch("heading"));
+        let mut one = lap("bmw_z4_gt3", "spa", 139_313);
+        one.sectors = [41_000, 60_000, 38_313];
+        one.track_length_m = 7_004.0;
+        let path = store.save(&one).expect("saved");
+        let read = heading(&path).expect("a lap has a heading");
+        assert_eq!((read.sectors, read.track_length_m), (one.sectors, 7_004.0));
+        assert!(read.telemetry_trace.is_empty());
+        for wrong in ["", "{}", "{\"telemetry_trace\": []}", "\u{0}\u{1}"] {
+            fs::write(&path, wrong).expect("written");
+            assert!(heading(&path).is_none(), "{wrong:?}");
+        }
+        assert!(heading(Path::new("/no/such/lap.json")).is_none());
     }
 
     #[test]

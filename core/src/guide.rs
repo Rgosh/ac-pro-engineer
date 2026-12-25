@@ -53,370 +53,450 @@ pub struct Chapter {
 /// Every chapter, in reading order.
 pub const CHAPTERS: [Chapter; 16] = [
     Chapter {
-        title: "1. Philosophy of Speed",
+        title: "1. Where speed comes from",
         lines: &[
-            Line::H1("1. THE PHILOSOPHY OF SPEED (BEYOND BASICS)"),
+            Line::H1("1. WHERE SPEED COMES FROM"),
             Line::Br,
-            Line::H2("THE 333HZ REALITY"),
+            Line::H2("FOUR SMALL PATCHES"),
             Line::P(
-                "Assetto Corsa is not a game. It is a physics integrator running at 333Hz. Every 3 milliseconds, the engine calculates the load on each tyre node.",
+                "Everything the car does goes through four patches of rubber, each about the size of a hand. Driving is deciding how they are loaded.",
             ),
             Line::P(
-                "To go fast, you must stop driving 'visually' and start driving 'mathematically'. You are managing 4 contact patches of rubber, each the size of a credit card.",
+                "Braking presses the front ones down, the throttle the rear ones, and turning the outside ones. A patch with more weight on it can do more.",
             ),
             Line::Br,
-            Line::H2("THE FRICTION CIRCLE (GG DIAGRAM)"),
-            Line::Art("^ Braking (1.5G)"),
-            Line::Art("|"),
-            Line::Art("Left <+> Right (Turning)"),
-            Line::Art("|"),
-            Line::Art("v Accel"),
+            Line::H2("THE FRICTION CIRCLE"),
+            Line::Art("        Braking"),
+            Line::Art("           |"),
+            Line::Art("Left ------+------ Right"),
+            Line::Art("           |"),
+            Line::Art("      Accelerating"),
             Line::Br,
-            Line::P("Most drivers treat inputs as binary switches. Pros treat them as a blend."),
+            Line::P(
+                "A tyre can slow the car, turn it or push it, or do two of them at once, but only so much in all. Drawn one against the other, the limit is a circle.",
+            ),
             Line::Secret(
-                "If you are Braking at 100%, you have 0% Grip left for Turning. To turn, you MUST release the brake. This blending is where 90% of lap time is found.",
+                "At full braking nothing is left to turn with. Let the brake go as you turn in, and the grip moves from slowing to turning.",
             ),
         ],
     },
     Chapter {
-        title: "2. Advanced Braking Physics",
+        title: "2. Braking",
         lines: &[
-            Line::H1("2. ADVANCED BRAKING PHYSICS & TRAIL BRAKING"),
+            Line::H1("2. BRAKING"),
             Line::Br,
-            Line::H2("THE 'SHARK FIN' TRACE"),
-            Line::Art("100% |   |\\     <-- Instant Attack"),
-            Line::Art("|   | \\    <-- Modulation Phase"),
-            Line::Art("|   |  \\   <-- Trail Braking into Apex"),
-            Line::Art("0% |___|___\\_______"),
+            Line::H2("WHAT A GOOD STOP LOOKS LIKE"),
+            Line::Art("100% |  |\\          hard at once"),
+            Line::Art("     |  | \\         less and less"),
+            Line::Art("     |  |  \\        a little down to the apex"),
+            Line::Art("  0% |__|___\\______"),
             Line::Br,
-            Line::H2("WHY THE RECTANGLE IS SLOW"),
-            Line::BadArt("100% |   |---|  <-- Holding max pressure too long"),
-            Line::BadArt("|   |   |  <-- Sudden release"),
-            Line::BadArt("0% |___|___|_______"),
             Line::P(
-                "Sudden release causes the front suspension to spring up (Rebound). This unloads the front tyres instantly.",
+                "Hard at once, while the car is fast and straight, then less and less as it slows and turns. Keeping a little brake down to the apex is called trail braking.",
+            ),
+            Line::Br,
+            Line::H2("WHY LETTING GO ALL AT ONCE IS SLOW"),
+            Line::BadArt("100% |  |----|     held at full too long"),
+            Line::BadArt("     |  |    |     and dropped"),
+            Line::BadArt("  0% |__|____|_____"),
+            Line::P(
+                "The front springs come up the moment the brake is let go, and the weight leaves the front tyres just when they have to turn the car.",
             ),
             Line::Warn(
-                "Result: Understeer. The car refuses to turn because you removed the weight from the front wheels.",
+                "What you feel is understeer: the wheel is turned and the car goes straight on.",
             ),
-            Line::Secret("Smooth release = Compressed springs = Turned in car."),
+            Line::Secret("Let go slowly, and the nose stays down and the car turns."),
+            Line::Br,
+            Line::H2("HOW HOT THE DISCS MAY GET"),
+            Line::P(
+                "This program's own numbers, for a GT3 car: it warns above 650 °C at the front and 500 °C at the rear. Every class has its own, and all of them stand in SETTINGS, ENGINEER.",
+            ),
         ],
     },
     Chapter {
-        title: "3. Traction & Differentials",
+        title: "3. The differential",
         lines: &[
-            Line::H1("3. TRACTION, DIFFERENTIALS & YAW"),
+            Line::H1("3. THE DIFFERENTIAL"),
             Line::Br,
-            Line::H2("DIFFERENTIAL TUNING (THE DARK ART)"),
-            Line::P("The Diff controls how the rear wheels rotate relative to each other."),
-            Line::Br,
-            Line::H2("POWER LOCK (ACCELERATION)"),
             Line::P(
-                "High Lock %: Wheels spin at same speed. Great traction, but pushes the nose wide (Understeer on exit).",
-            ),
-            Line::P(
-                "Low Lock %: Wheels spin independently. Car rotates easily, but inside wheel spins (One-tyre fire).",
+                "It decides how far the two driven wheels may turn at different speeds. In a corner the outside one has further to go.",
             ),
             Line::Br,
-            Line::H2("COAST LOCK (BRAKING/ENTRY)"),
-            Line::P("This is your 'Stability Control'."),
-            Line::Art("[High Coast Lock] -> Car wants to go straight. Stable braking."),
-            Line::Art("[Low Coast Lock]  -> Car rotates eagerly. Risk of spin on entry."),
-            Line::Fix("If you spin entering a corner: Increase Coast Lock or Preload."),
-            Line::Fix("If you can't hit the apex: Decrease Coast Lock."),
+            Line::H2("POWER: ON THE THROTTLE"),
+            Line::P(
+                "More lock: both wheels push together. There is more traction, and the car wants to run wide on the way out.",
+            ),
+            Line::P("Less lock: the car turns more easily, and the inside wheel may spin."),
+            Line::Br,
+            Line::H2("COAST: OFF THE THROTTLE"),
+            Line::P(
+                "More lock: steadier under braking and on the way in. Less lock: it turns in more eagerly, and the rear is looser.",
+            ),
+            Line::Fix("If the car spins on the way in: more coast lock, or more preload."),
+            Line::Fix("If it will not reach the apex: less coast lock."),
         ],
     },
     Chapter {
-        title: "4. Aero: Centers of Pressure",
+        title: "4. Wings and rake",
         lines: &[
-            Line::H1("4. AERODYNAMICS: CENTER OF PRESSURE (CoP)"),
+            Line::H1("4. WINGS AND RAKE"),
             Line::Br,
-            Line::H2("THE AERO SEESAW"),
-            Line::P("Think of your car as a seesaw balanced on the CoP."),
-            Line::Art("Front Wing       CoP        Rear Wing"),
-            Line::Art("|_____________A_____________|"),
-            Line::Art("^"),
+            Line::P(
+                "Air presses the car onto the road, and the faster it goes the harder. Where it presses matters as much as how hard: nearer the front or nearer the rear.",
+            ),
             Line::Br,
-            Line::H2("RAKE ANGLE (THE SECRET WEAPON)"),
-            Line::P("Rake is the angle of the floor. Rear Height - Front Height."),
-            Line::Art("/---\\"),
-            Line::Art("__/__|__\\__   <-- High Rake (Nose Down)"),
-            Line::Art("(O)_______(O)"),
+            Line::H2("THE BALANCE"),
+            Line::Art("Front wing    balance    Rear wing"),
+            Line::Art("|____________/\\____________|"),
+            Line::P(
+                "More front wing, and the front grips more in fast corners. More rear wing, and the rear does, but the car is slower on the straight.",
+            ),
+            Line::Fix(
+                "In slow corners the wings do little. There it is bars, springs and the differential.",
+            ),
+            Line::Br,
+            Line::H2("RAKE"),
+            Line::P("Rake is how much higher the rear of the car stands than the front."),
+            Line::Secret(
+                "Raising the rear a little moves the downforce forwards: less understeer in fast corners, without more front wing.",
+            ),
+            Line::Warn(
+                "Raise it too far, and the air under the car lets go. The rear loses its grip all at once.",
+            ),
+        ],
+    },
+    Chapter {
+        title: "5. Tyre temperature and pressure",
+        lines: &[
+            Line::H1("5. TYRE TEMPERATURE AND PRESSURE"),
+            Line::Br,
+            Line::P(
+                "Rubber grips when it is warm enough to bend into the road, and lets go again when it is too hot.",
+            ),
+            Line::Br,
+            Line::H2("ACROSS THE TREAD"),
+            Line::P(
+                "Some games measure the inner edge, the middle and the outer edge apart. The inner one is normally the warmest, because camber leans the tyre onto it.",
+            ),
+            Line::Art("Inner | Middle | Outer"),
+            Line::Art(" 95   |   90   |  82      as it should look, °C"),
+            Line::Br,
+            Line::Crit("The middle is hotter than both edges"),
+            Line::Fix("There is too much pressure. Lower it."),
+            Line::Crit("The outer edge is hotter than the inner one"),
+            Line::Fix("In corners the tyre rolls onto its outer edge. Use more negative camber."),
+            Line::Crit("The inner edge is far hotter than the rest"),
+            Line::Fix("Use less negative camber."),
+            Line::Br,
+            Line::H2("WHAT THIS PROGRAM CALLS RIGHT"),
+            Line::P(
+                "Its own numbers, for a GT3 car: 75 to 100 °C on the tread, and 27.5 psi with the tyre hot. It speaks up when less than 96 % of the tread is left, and says to change tyres at 85 %.",
+            ),
+            Line::P(
+                "Every class of car has its own, and yours stand in SETTINGS, ENGINEER. If you know better numbers for your car, type them there.",
+            ),
+        ],
+    },
+    Chapter {
+        title: "6. Springs",
+        lines: &[
+            Line::H1("6. SPRINGS"),
+            Line::Br,
+            Line::P("Springs hold the car up and decide how much it leans, dives and squats."),
+            Line::P(
+                "Softer ones let the tyre follow the road: more grip at that end, above all in slow corners. Stiffer ones hold the car at one height, which is what the wings need in fast ones.",
+            ),
+            Line::Br,
+            Line::H2("THE NUMBER IS NOT THE WHEEL"),
+            Line::P(
+                "The spring stands part of the way along an arm, so the wheel feels less of it than the number says. Two cars with the same springs are not equally stiff.",
+            ),
+            Line::Math("wheel rate = spring rate x (motion ratio)^2"),
             Line::Br,
             Line::Secret(
-                "Increasing Rake (lifting the rear) shifts Aero Balance FORWARD. This cures high-speed understeer without adding front wing drag.",
-            ),
-            Line::Warn(
-                "Too much Rake? The diffuser stalls (airflow detaches). You lose ALL rear grip instantly.",
+                "Softer springs at the front help against understeer. Softer ones at the rear help when the rear slides on the way out.",
             ),
         ],
     },
     Chapter {
-        title: "5. Tyre Molecular Dynamics",
+        title: "7. Dampers and packers",
         lines: &[
-            Line::H1("5. TYRE THERMODYNAMICS & HYSTERESIS"),
+            Line::H1("7. DAMPERS AND PACKERS"),
             Line::Br,
-            Line::H2("MOLECULAR FRICTION"),
+            Line::H2("BUMP AND REBOUND"),
             Line::P(
-                "Tyres don't just 'rub'. The rubber deforms into the asphalt pores. This deformation generates heat (Hysteresis).",
+                "Bump is how hard the wheel is held back on its way up, over a kerb or a bump. Rebound is the same on its way back down.",
             ),
-            Line::Br,
-            Line::H2("THE I/M/O MATRIX"),
-            Line::P("We monitor 3 zones: Inner, Middle, Outer."),
-            Line::Art("Inside | Middle | Outside"),
-            Line::Art("95°C  |  90°C  |  82°C   <-- Ideal Pattern"),
-            Line::Br,
             Line::P(
-                "Why is Inside hotter? Because of Negative Camber. We drive on the inside edge to prepare for the corner roll.",
+                "Too hard, and the wheel skips over the road. Too soft, and the car goes on rocking after the bump has passed.",
             ),
-            Line::Crit("If Middle > Inside: Over-inflation (Ballooning). Reduce Pressure."),
-            Line::Crit(
-                "If Outside > Inside: Positive Camber problem. You are rolling over the tyre. Increase Negative Camber immediately.",
-            ),
-        ],
-    },
-    Chapter {
-        title: "6. Suspension: Frequencies",
-        lines: &[
-            Line::H1("6. SUSPENSION: FREQUENCIES & MOTION RATIO"),
             Line::Br,
-            Line::H2("NATURAL FREQUENCY (HZ)"),
-            Line::P("Suspension stiffness is best measured in Hz, not N/mm."),
-            Line::P("GT3 Target: 2.5Hz Front / 3.0Hz Rear."),
-            Line::Br,
-            Line::H2("THE MOTION RATIO TRAP"),
+            Line::H2("PACKERS"),
             Line::P(
-                "Real cars have leverage. A 200 N/mm spring on the car might only be 150 N/mm at the wheel.",
+                "Packers are spacers that stop the suspension before the floor of the car meets the road.",
             ),
-            Line::Math("Wheel_Rate = Spring_Rate * (Motion_Ratio)^2"),
-            Line::Secret("Stiff Front Springs = Stable Aero Platform but Understeer."),
-            Line::Secret("Soft Rear Springs = Great Traction but unstable Diffuser height."),
-        ],
-    },
-    Chapter {
-        title: "7. Dampers: Histograms",
-        lines: &[
-            Line::H1("7. DAMPERS: HISTOGRAMS & PACKERS"),
-            Line::Br,
-            Line::H2("BUMP VS REBOUND"),
-            Line::P("Bump: Controls how fast the wheel moves UP (hitting a bump)."),
-            Line::P("Rebound: Controls how fast the wheel moves DOWN (returning to track)."),
-            Line::Br,
-            Line::H2("PACKERS (BUMP STOPS)"),
-            Line::P("These are rubber pucks that stop the suspension travel physically."),
-            Line::Art("[ Chassis ]"),
-            Line::Art("|"),
-            Line::Art("[===] <-- Packer (Gap Limiter)"),
-            Line::Art("(Spring)"),
-            Line::Br,
             Line::Secret(
-                "Use Packers to stop the car from scraping the floor at high speed, while keeping soft springs for slow corners. This is the 'Third Spring' trick.",
+                "With them a car can have soft springs for the slow corners and still keep its height on a fast straight.",
             ),
         ],
     },
     Chapter {
-        title: "8. FFB: Pneumatic Trail",
+        title: "8. What the wheel tells you",
         lines: &[
-            Line::H1("8. FFB: PNEUMATIC TRAIL & SELF ALIGNMENT"),
+            Line::H1("8. WHAT THE WHEEL TELLS YOU"),
             Line::Br,
-            Line::H2("WHY STEERING GOES LIGHT"),
             Line::P(
-                "Force Feedback is generated by 'Pneumatic Trail' - the distance between the tyre's contact patch center and the actual grip forces.",
+                "The force in the steering comes from the front tyres: they try to run straight, and the wheel pulls against your hands.",
             ),
             Line::Br,
-            Line::Art("Grip Force |      /--\\"),
-            Line::Art("|     /    \\"),
-            Line::Art("|____/______\\___"),
-            Line::Art("Slip Angle |   6°   10°"),
+            Line::H2("WHY IT GOES LIGHT"),
+            Line::Art("pull |     /--\\"),
+            Line::Art("     |    /    \\"),
+            Line::Art("     |___/______\\____  how far the tyre is turned"),
             Line::Br,
             Line::P(
-                "At peak grip (6°), force is highest. Beyond the limit (10°+), pneumatic trail collapses. The steering goes light.",
+                "The further the tyre is turned, the harder it pulls, up to about where it grips best. Past that the pull falls away before the grip does.",
             ),
             Line::Warn(
-                "If the wheel goes light mid-corner, DO NOT turn more. You are understeering. Straighten the wheel slightly to regain grip.",
+                "If the wheel goes light in the middle of a corner, do not turn it further. The front tyres are sliding: straighten it a little and wait.",
+            ),
+            Line::Br,
+            Line::H2("CLIPPING"),
+            Line::P(
+                "When the force asked for is more than the motor can give, everything above the limit feels the same. That is clipping, and a lower FFB gain ends it.",
             ),
         ],
     },
     Chapter {
-        title: "9. Fuel Strategy Math",
+        title: "9. Fuel",
         lines: &[
-            Line::H1("9. RACE STRATEGY: FUEL MATH"),
+            Line::H1("9. FUEL"),
             Line::Br,
-            Line::H2("WEIGHT PENALTY"),
-            Line::P("10L of Fuel = ~7.5kg. In a GT3 car, 10kg costs 0.1s per lap."),
-            Line::P("Starting with 100L vs 50L is a 0.5s per lap difference."),
+            Line::P(
+                "Fuel is weight. A full tank makes the car slower everywhere and harder on its tyres, so take what the race needs and a little over. How much that is, the program works out from your own laps.",
+            ),
+            Line::P(
+                "By this program's own rule 1 L is kept in hand at the flag. Another number can be set in SETTINGS.",
+            ),
             Line::Br,
-            Line::H2("LIFT AND COAST (L&C)"),
-            Line::P("The most efficient way to save fuel without losing time."),
-            Line::Art("Throttle | ____"),
-            Line::Art("|     \\"),
-            Line::Art("|      \\_______"),
-            Line::Art("| Full | Coast | Brake |"),
-            Line::Br,
+            Line::H2("LIFT AND COAST"),
+            Line::P(
+                "The cheapest way to save: lift before the braking point, roll, then brake as usual.",
+            ),
+            Line::Art("throttle |____"),
+            Line::Art("         |    \\____________"),
+            Line::Art("          full   coast   brake"),
             Line::Fix(
-                "Lift 100m before the braking zone. Coast. Then brake normally. Saves 0.5L per lap.",
+                "Lift a little before the place you brake at, and brake where you always do.",
+            ),
+            Line::Secret(
+                "The ends of the longest straights give the most: the last metres there burn the most fuel for the least time.",
             ),
         ],
     },
     Chapter {
-        title: "10. Ghost Data Analysis",
+        title: "10. Comparing two laps",
         lines: &[
-            Line::H1("10. GHOST DATA ANALYSIS"),
+            Line::H1("10. COMPARING TWO LAPS"),
             Line::Br,
-            Line::H2("READING THE DELTA"),
-            Line::P("Enable Ghost Mode [C] in Analysis Tab."),
-            Line::Br,
-            Line::H2("CASE A: THE OVERSLOW"),
-            Line::BadArt("Speed |   /--\\  (Ghost)"),
-            Line::BadArt("|  /    \\"),
-            Line::BadArt("| /__    \\ (You)"),
-            Line::BadArt("|/   \\____\\"),
             Line::P(
-                "You braked too much and your mid-corner speed is 10km/h lower. Trust the aero.",
+                "Laps are compared by place and not by the clock: the same metre of the same corner, once on each lap.",
             ),
             Line::Br,
-            Line::H2("CASE B: THE LATE THROTTLE"),
+            Line::H2("SLOWED TOO MUCH"),
+            Line::BadArt("speed |  \\    /--  the other lap"),
+            Line::BadArt("      |   \\__/  /-- you"),
+            Line::BadArt("      |     \\__/"),
             Line::P(
-                "Ghost is at 100% throttle 20 meters before you. Setup issue: Rear instability or too much Diff Power Lock.",
+                "The lowest point of your line is under the other one, and you stay slower down the whole next straight. Brake a little less and carry the speed in.",
+            ),
+            Line::Br,
+            Line::H2("LATE ON THE THROTTLE"),
+            Line::P(
+                "The lines part after the apex: the other lap is at full throttle earlier. Go on the throttle once, when the car already points out of the corner.",
+            ),
+            Line::Secret(
+                "Look for where the difference starts to grow, not for where it is largest.",
             ),
         ],
     },
     Chapter {
-        title: "11. Setup: Car Layouts (FR/MR)",
+        title: "11. Where the engine is",
         lines: &[
-            Line::H1("11. CAR LAYOUTS: FR vs MR vs RR"),
+            Line::H1("11. WHERE THE ENGINE IS"),
             Line::Br,
-            Line::H2("FR (FRONT ENGINE) - e.g. AMG, BMW M4"),
-            Line::P("Heavy front. Engine acts as a pendulum."),
-            Line::Warn("Characteristics: Stable, but prone to Understeer. Tyres wear evenly."),
-            Line::Fix("Needs stiffer rear springs to help rotation. Use kerbs aggressively."),
+            Line::H2("AT THE FRONT"),
+            Line::P(
+                "Steady under braking and on the throttle, and slower to turn. It tends to run wide.",
+            ),
+            Line::Fix("Give it time to turn: a slower way in, and an early and straight way out."),
             Line::Br,
-            Line::H2("MR (MID ENGINE) - e.g. Ferrari 296, Audi R8"),
-            Line::P("Weight is central. Low polar moment of inertia."),
-            Line::Warn("Characteristics: Extremely agile. Turns fast. Prone to Snap Oversteer."),
-            Line::Fix("Needs high Aero Rake. Smooth inputs required."),
+            Line::H2("IN THE MIDDLE"),
+            Line::P("Turns the quickest of the three, and lets go the quickest."),
+            Line::Fix(
+                "Be smooth with the wheel and the pedals: the rear answers every sharp movement.",
+            ),
             Line::Br,
-            Line::H2("RR (REAR ENGINE) - e.g. Porsche 911"),
-            Line::P("Engine is behind the rear axle."),
+            Line::H2("BEHIND THE REAR WHEELS"),
+            Line::P("The most traction on the way out, and a light nose on the way in."),
+            Line::Fix(
+                "Keep a little brake on into the corner, so the front stays loaded, and do not lift in the middle of it.",
+            ),
+            Line::Br,
+            Line::H2("KERBS"),
+            Line::P(
+                "A low kerb can be driven over and makes the corner wider. A high one lifts the car off its tyres. Learn which is which on a slow lap.",
+            ),
+        ],
+    },
+    Chapter {
+        title: "12. Driving in the rain",
+        lines: &[
+            Line::H1("12. DRIVING IN THE RAIN"),
+            Line::Br,
+            Line::P(
+                "A wet road has less grip, and every movement has to be slower: the brake, the wheel and the throttle.",
+            ),
+            Line::Br,
+            Line::H2("THE CAR IN THE WET"),
+            Line::Fix(
+                "Soften the anti-roll bars and the springs: the car has to lean to find grip.",
+            ),
+            Line::Fix("Raise the car a little, so that the floor does not ride on the water."),
+            Line::Fix("Use more wing. The straights are slower anyway, and grip is worth more."),
+            Line::Br,
+            Line::H2("THE LINE IN THE WET"),
+            Line::P(
+                "The line everybody drives is covered in rubber, and in the wet that is the slippery part. Try driving beside it.",
+            ),
             Line::Warn(
-                "Characteristics: Massive traction (squat). Fronts are light (Understeer entry).",
+                "Water stands in the same places every lap. Cross them straight and off the brake.",
+            ),
+        ],
+    },
+    Chapter {
+        title: "13. What to change: turning",
+        lines: &[
+            Line::H1("13. WHAT TO CHANGE: TURNING"),
+            Line::Br,
+            Line::P("One change at a time, the first one first, and a few laps before the next."),
+            Line::Br,
+            Line::Crit("It runs wide in slow corners: understeer"),
+            Line::Fix("1. A softer front anti-roll bar."),
+            Line::Fix("2. Softer front springs."),
+            Line::Fix("3. More negative camber at the front."),
+            Line::Br,
+            Line::Crit("The rear slides on the way out: oversteer"),
+            Line::Fix("1. A softer rear anti-roll bar, or softer rear springs."),
+            Line::Fix("2. A slightly lower rear."),
+            Line::Fix("3. More traction control, where the car has it."),
+            Line::Br,
+            Line::Crit("It is slow to change direction"),
+            Line::Fix("1. Stiffer anti-roll bars at both ends."),
+            Line::Fix("2. A little toe-out at the front."),
+        ],
+    },
+    Chapter {
+        title: "14. What to change: braking and bumps",
+        lines: &[
+            Line::H1("14. WHAT TO CHANGE: BRAKING AND BUMPS"),
+            Line::Br,
+            Line::Crit("The front wheels are locking"),
+            Line::Fix("1. Move the brake bias to the rear, one step at a time."),
+            Line::Fix("2. Less brake pressure, where the car has it."),
+            Line::Br,
+            Line::Crit("The rear is restless under braking"),
+            Line::Fix("1. Move the brake bias to the front."),
+            Line::Fix("2. More coast lock in the differential."),
+            Line::Br,
+            Line::Crit("The floor hits the road on the straight: bottoming"),
+            Line::Fix("1. More packers, if the car is right everywhere else."),
+            Line::Fix("2. A higher ride height, or stiffer springs."),
+        ],
+    },
+    Chapter {
+        title: "15. When no numbers arrive",
+        lines: &[
+            Line::H1("15. WHEN NO NUMBERS ARRIVE"),
+            Line::Br,
+            Line::P(
+                "The program reads what the game publishes. While it says that it is waiting, nothing is being published, or it cannot be seen from here.",
             ),
             Line::Fix(
-                "Brake LATE and DEEP to keep weight on the nose. Soft rear springs for max traction.",
+                "Start the game and get into a car on the track. In the menus there is nothing to read.",
             ),
-        ],
-    },
-    Chapter {
-        title: "12. Setup: Rain Engineering",
-        lines: &[
-            Line::H1("12. RAIN ENGINEERING (WET SETUP)"),
+            Line::Fix("Check that the game chosen here is the one that is running."),
+            Line::P(
+                "In Assetto Corsa and Competizione there is nothing to switch on. rFactor 2 needs a plugin.",
+            ),
             Line::Br,
-            Line::H2("THE GOLDEN RULES OF RAIN"),
-            Line::P("Water reduces friction coefficient (mu) from 1.0 to 0.7 or less."),
-            Line::Br,
-            Line::H2("1. SOFTEN EVERYTHING"),
-            Line::Fix("Disconnect Anti-Roll Bars (Set to 0 or 1). Soften Springs by 2 clicks."),
-            Line::P("Why? The car needs to lean to find grip. A stiff car will slide instantly."),
-            Line::Br,
-            Line::H2("2. RAISE THE CAR"),
-            Line::Fix("Increase Ride Height by +5mm to +10mm."),
-            Line::P("Why? Prevents aquaplaning (the floor hitting the water layer)."),
-            Line::Br,
-            Line::H2("3. MAX WING"),
-            Line::Fix("Set Rear Wing to Maximum."),
-            Line::P("Drag doesn't matter in rain (you are slower anyway). Downforce is life."),
-        ],
-    },
-    Chapter {
-        title: "13. Setup Troubleshooting A",
-        lines: &[
-            Line::H1("13. SETUP TROUBLESHOOTING MATRIX (A)"),
-            Line::Br,
-            Line::Crit("PROBLEM: Car pushes straight (Understeer) in slow corners."),
-            Line::Fix("1. Soften Front Anti-Roll Bar."),
-            Line::Fix("2. Soften Front Springs."),
-            Line::Fix("3. Increase Front Camber (more negative)."),
-            Line::Br,
-            Line::Crit("PROBLEM: Car spins (Oversteer) on corner exit."),
-            Line::Fix("1. Soften Rear Springs."),
-            Line::Fix("2. Decrease Rear Ride Height."),
-            Line::Fix("3. Increase Traction Control (TC2)."),
-            Line::Br,
-            Line::Crit("PROBLEM: Car feels sluggish/lazy to change direction."),
-            Line::Fix("1. Stiffen ALL Anti-Roll Bars."),
-            Line::Fix("2. Increase Front Toe-Out (Negative Toe)."),
-        ],
-    },
-    Chapter {
-        title: "14. Setup Troubleshooting B",
-        lines: &[
-            Line::H1("14. SETUP TROUBLESHOOTING MATRIX (B)"),
-            Line::Br,
-            Line::Crit("PROBLEM: Locking Front Wheels under braking."),
-            Line::Fix("1. Move Brake Bias REARWARD (-1%)."),
-            Line::Fix("2. Stiffen Front Springs (prevent diving)."),
-            Line::Br,
-            Line::Crit("PROBLEM: Unstable Rear under braking (Dancing rear)."),
-            Line::Fix("1. Move Brake Bias FORWARD (+1%)."),
-            Line::Fix("2. Increase Diff Coast Lock."),
-            Line::Br,
-            Line::Crit("PROBLEM: Bottoming out on straights (Sparks)."),
+            Line::H2("Linux and Steam Deck"),
+            Line::P(
+                "The game runs inside Proton, and its numbers stay in there. A small bridge, wineshm.exe, carries them out.",
+            ),
+            Line::Fix("1. Keep wineshm.exe in the folder with the program."),
             Line::Fix(
-                "1. Increase Packers (Bump Stops). Do NOT just raise ride height if aero is good.",
+                "2. Install protontricks, and not as a Flatpak: a Flatpak has its own /dev/shm, and the numbers land where nothing can see them.",
             ),
-            Line::Fix("2. Stiffen Fast Bump Dampers."),
-        ],
-    },
-    Chapter {
-        title: "15. Connection Issues",
-        lines: &[
-            Line::H1("15. CONNECTION ISSUES & SHARED MEMORY"),
-            Line::Br,
-            Line::Warn("STATUS: 'WAITING FOR THE SIMULATOR'"),
-            Line::P("The application cannot read the game's telemetry pages."),
-            Line::Br,
-            Line::H2("THERE IS NOTHING TO SWITCH ON"),
-            Line::P(
-                "Both games publish their shared memory whenever they run. Content Manager has no 'Shared Memory' setting to tick — earlier versions of this guide said it had, and they were wrong.",
-            ),
-            Line::Br,
-            Line::H2("WINDOWS"),
-            Line::P(
-                "Start the game and load a session; the pages are read directly. Check GAME: < ... > on the launcher names the game you are running.",
-            ),
-            Line::Br,
-            Line::H2("LINUX & STEAM DECK"),
-            Line::P(
-                "The game runs inside the Proton prefix, so its pages exist only in there. wineshm.exe mirrors them out to /dev/shm. Without it there is no telemetry on this side at all — for the tabs as much as for the overlay.",
-            ),
-            Line::Fix("1. Keep wineshm.exe in the folder with the application."),
-            Line::Fix("2. Press START. The bridge is started and stopped with the game."),
             Line::Fix(
-                "3. protontricks must be installed, and NOT as a Flatpak: a Flatpak has its own /dev/shm and the pages land where nothing can see them.",
-            ),
-            Line::Br,
-            Line::P(
-                "Proof it is through: the game's telemetry pages appear under /dev/shm within a second of the bridge starting.",
+                "3. Press START on the first screen. The bridge is started and stopped with the game.",
             ),
         ],
     },
     Chapter {
-        title: "16. Technical Support",
+        title: "16. When a lap is not kept",
         lines: &[
-            Line::H1("16. TECHNICAL SUPPORT"),
+            Line::H1("16. WHEN A LAP IS NOT KEPT"),
             Line::Br,
-            Line::H2("SETUP DOWNLOADS FAILED?"),
-            Line::P("If pressing [D] does nothing:"),
-            Line::P("1. Go to game -> Setup -> Save a dummy setup (e.g. 'test')."),
             Line::P(
-                "2. This forces AC to create the folder structure in 'Documents/Assetto Corsa/setups'.",
+                "A lap that left the track is not counted by the game, and it is never used as your best one.",
             ),
-            Line::P("3. Try downloading again."),
+            Line::P(
+                "A lap that began in the pits or was not finished has no time, so there is nothing to compare.",
+            ),
             Line::Br,
-            Line::H2("INVALID LAPS"),
-            Line::P(
-                "If telemetry is not saving: You likely cut the track. Invalid laps are discarded to prevent bad data in the Ghost system.",
-            ),
+            Line::H2("A SETUP DOES NOT DOWNLOAD"),
+            Line::P("The game makes the folder for setups the first time you save one."),
+            Line::Fix("Save any setup in the game once, then try again."),
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A number in the handbook is the one the program judges by**, and not
+    /// one from a book: whoever changes the table is told here to change the
+    /// sentence too.
+    #[test]
+    fn the_numbers_are_the_ones_the_program_goes_by() {
+        let said = |chapter: usize| -> String {
+            CHAPTERS[chapter]
+                .lines
+                .iter()
+                .map(|line| match line {
+                    Line::P(text) => *text,
+                    _ => "",
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let gt3 = crate::games::CarClass::Gt3
+            .window()
+            .expect("GT3 is in the table");
+        let settings = crate::config::AppConfig::default();
+        let (low, high) = gt3.tyre_c;
+        for (chapter, wanted) in [
+            (1, format!("{:.0} °C at the front", gt3.brake_front_max_c)),
+            (1, format!("{:.0} °C at the rear", gt3.brake_rear_max_c)),
+            (4, format!("{low:.0} to {high:.0} °C")),
+            (4, format!("{} psi", gt3.hot_pressure_psi)),
+            (4, format!("{:.0} % of", settings.alerts.wear_warning)),
+            (4, format!("at {:.0} %", settings.alerts.wear_critical)),
+            (8, format!("{:.0} L is kept", settings.fuel_safety_margin)),
+        ] {
+            assert!(said(chapter).contains(&wanted), "{wanted}");
+        }
+    }
+}

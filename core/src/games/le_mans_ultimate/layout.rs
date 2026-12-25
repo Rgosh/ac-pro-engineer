@@ -1,12 +1,16 @@
 //! Where LMU's one page keeps the structs it shares with rFactor 2.
 //!
-//! Computed from the header's declarations at its packing of 4. The structs
-//! themselves are `rfactor2::layout`'s: 1888 bytes of telemetry, 584 of
-//! scoring, 548 of session, 260 a wheel, in both games.
+//! Printed by the compiler from the header the game ships in
+//! `Support/SharedMemoryInterface` (24 December 2026), not from a capture yet:
+//! each of these, and every offset of `rfactor2::layout`'s this game shares,
+//! 80 in all, was asked for with `offsetof`. The structs themselves are
+//! `rfactor2::layout`'s: 1888 bytes of telemetry, 584 of scoring, 548 of
+//! session, 260 a wheel, in both games.
 
-/// The mapping and its size: the events, the paths, the scoring and the
-/// telemetry, one after another.
-pub const PAGE: (&str, usize) = ("LMU_Data", 324_820);
+/// The mapping and its size. **To the byte**: a bridge started before the game
+/// creates it, and the game maps its own whole struct or nothing. The events,
+/// the paths, the scoring and the telemetry, one after another.
+pub const PAGE: (&str, usize) = ("LMU_Data", 324_824);
 
 pub const MAX_VEHICLES: usize = 104;
 

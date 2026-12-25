@@ -75,6 +75,48 @@ pub fn scan_folders(
     found
 }
 
+/// A section of the file and the field it is read into.
+const FIELDS: [(&str, &str); 38] = [
+    ("FUEL", "fuel"),
+    ("FRONT_BIAS", "brake_bias"),
+    ("ENGINE_LIMITER", "engine_limiter"),
+    ("PRESSURE_LF", "pressure_lf"),
+    ("PRESSURE_RF", "pressure_rf"),
+    ("PRESSURE_LR", "pressure_lr"),
+    ("PRESSURE_RR", "pressure_rr"),
+    ("WING_1", "wing_1"),
+    ("WING_2", "wing_2"),
+    ("CAMBER_LF", "camber_lf"),
+    ("CAMBER_RF", "camber_rf"),
+    ("CAMBER_LR", "camber_lr"),
+    ("CAMBER_RR", "camber_rr"),
+    ("TOE_OUT_LF", "toe_lf"),
+    ("TOE_OUT_RF", "toe_rf"),
+    ("TOE_OUT_LR", "toe_lr"),
+    ("TOE_OUT_RR", "toe_rr"),
+    ("SPRING_RATE_LF", "spring_lf"),
+    ("SPRING_RATE_RF", "spring_rf"),
+    ("SPRING_RATE_LR", "spring_lr"),
+    ("SPRING_RATE_RR", "spring_rr"),
+    ("ROD_LENGTH_LF", "rod_length_lf"),
+    ("ROD_LENGTH_RF", "rod_length_rf"),
+    ("ROD_LENGTH_LR", "rod_length_lr"),
+    ("ROD_LENGTH_RR", "rod_length_rr"),
+    ("ARB_FRONT", "arb_front"),
+    ("ARB_REAR", "arb_rear"),
+    ("DAMP_BUMP_LF", "damp_bump_lf"),
+    ("DAMP_BUMP_RF", "damp_bump_rf"),
+    ("DAMP_BUMP_LR", "damp_bump_lr"),
+    ("DAMP_BUMP_RR", "damp_bump_rr"),
+    ("DAMP_REBOUND_LF", "damp_rebound_lf"),
+    ("DAMP_REBOUND_RF", "damp_rebound_rf"),
+    ("DAMP_REBOUND_LR", "damp_rebound_lr"),
+    ("DAMP_REBOUND_RR", "damp_rebound_rr"),
+    ("DIFF_POWER", "diff_power"),
+    ("DIFF_COAST", "diff_coast"),
+    ("FINAL_RATIO", "final_ratio"),
+];
+
 fn scan_single_folder(folder: &Path, source: &str, car_id: &str, list: &mut Vec<CarSetup>) {
     if !folder.exists() {
         return;
@@ -175,6 +217,11 @@ fn scan_single_folder(folder: &Path, source: &str, car_id: &str, list: &mut Vec<
                 gears,
                 words: None,
                 figures: Vec::new(),
+                unsaid: FIELDS
+                    .iter()
+                    .filter(|(section, _)| conf.section(Some(*section)).is_none())
+                    .map(|(_, field)| field.to_string())
+                    .collect(),
             });
         }
     }
@@ -203,29 +250,92 @@ pub fn generate_ini_content(s: &CarSetup) -> String {
             sanitize_ini_value(&s.notes)
         ));
     }
-    out.push_str(&format!(
-        "[FUEL]\nVALUE={}\n\n[FRONT_BIAS]\nVALUE={}\n\n[ENGINE_LIMITER]\nVALUE={}\n\n",
-        s.fuel, s.brake_bias, s.engine_limiter
-    ));
-    out.push_str(&format!("[PRESSURE_LF]\nVALUE={}\n[PRESSURE_RF]\nVALUE={}\n[PRESSURE_LR]\nVALUE={}\n[PRESSURE_RR]\nVALUE={}\n\n", s.pressure_lf, s.pressure_rf, s.pressure_lr, s.pressure_rr));
-    out.push_str(&format!(
-        "[WING_1]\nVALUE={}\n[WING_2]\nVALUE={}\n\n",
-        s.wing_1, s.wing_2
-    ));
-    out.push_str(&format!("[CAMBER_LF]\nVALUE={}\n[CAMBER_RF]\nVALUE={}\n[CAMBER_LR]\nVALUE={}\n[CAMBER_RR]\nVALUE={}\n", s.camber_lf, s.camber_rf, s.camber_lr, s.camber_rr));
-    out.push_str(&format!("[TOE_OUT_LF]\nVALUE={}\n[TOE_OUT_RF]\nVALUE={}\n[TOE_OUT_LR]\nVALUE={}\n[TOE_OUT_RR]\nVALUE={}\n\n", s.toe_lf, s.toe_rf, s.toe_lr, s.toe_rr));
-    out.push_str(&format!("[SPRING_RATE_LF]\nVALUE={}\n[SPRING_RATE_RF]\nVALUE={}\n[SPRING_RATE_LR]\nVALUE={}\n[SPRING_RATE_RR]\nVALUE={}\n", s.spring_lf, s.spring_rf, s.spring_lr, s.spring_rr));
-    out.push_str(&format!("[ROD_LENGTH_LF]\nVALUE={}\n[ROD_LENGTH_RF]\nVALUE={}\n[ROD_LENGTH_LR]\nVALUE={}\n[ROD_LENGTH_RR]\nVALUE={}\n", s.rod_length_lf, s.rod_length_rf, s.rod_length_lr, s.rod_length_rr));
-    out.push_str(&format!(
-        "[ARB_FRONT]\nVALUE={}\n[ARB_REAR]\nVALUE={}\n\n",
-        s.arb_front, s.arb_rear
-    ));
-    out.push_str(&format!("[DAMP_BUMP_LF]\nVALUE={}\n[DAMP_BUMP_RF]\nVALUE={}\n[DAMP_BUMP_LR]\nVALUE={}\n[DAMP_BUMP_RR]\nVALUE={}\n", s.damp_bump_lf, s.damp_bump_rf, s.damp_bump_lr, s.damp_bump_rr));
-    out.push_str(&format!("[DAMP_REBOUND_LF]\nVALUE={}\n[DAMP_REBOUND_RF]\nVALUE={}\n[DAMP_REBOUND_LR]\nVALUE={}\n[DAMP_REBOUND_RR]\nVALUE={}\n\n", s.damp_rebound_lf, s.damp_rebound_rf, s.damp_rebound_lr, s.damp_rebound_rr));
-    out.push_str(&format!(
-        "[DIFF_POWER]\nVALUE={}\n[DIFF_COAST]\nVALUE={}\n[FINAL_RATIO]\nVALUE={}\n",
-        s.diff_power, s.diff_coast, s.final_ratio
-    ));
+    // What the file never said is left out: AC keeps its own value for it, and
+    // a zero in its place would be a spring at its softest.
+    let mut group = |settings: &[(&str, &str, i64)]| {
+        for (section, field, value) in settings {
+            if s.says(field) {
+                out.push_str(&format!("[{section}]\nVALUE={value}\n"));
+            }
+        }
+        out.push('\n');
+    };
+    group(&[
+        ("FUEL", "fuel", s.fuel.into()),
+        ("FRONT_BIAS", "brake_bias", s.brake_bias.into()),
+        ("ENGINE_LIMITER", "engine_limiter", s.engine_limiter.into()),
+    ]);
+    group(&[
+        ("PRESSURE_LF", "pressure_lf", s.pressure_lf.into()),
+        ("PRESSURE_RF", "pressure_rf", s.pressure_rf.into()),
+        ("PRESSURE_LR", "pressure_lr", s.pressure_lr.into()),
+        ("PRESSURE_RR", "pressure_rr", s.pressure_rr.into()),
+    ]);
+    group(&[
+        ("WING_1", "wing_1", s.wing_1.into()),
+        ("WING_2", "wing_2", s.wing_2.into()),
+    ]);
+    group(&[
+        ("CAMBER_LF", "camber_lf", s.camber_lf.into()),
+        ("CAMBER_RF", "camber_rf", s.camber_rf.into()),
+        ("CAMBER_LR", "camber_lr", s.camber_lr.into()),
+        ("CAMBER_RR", "camber_rr", s.camber_rr.into()),
+    ]);
+    group(&[
+        ("TOE_OUT_LF", "toe_lf", s.toe_lf.into()),
+        ("TOE_OUT_RF", "toe_rf", s.toe_rf.into()),
+        ("TOE_OUT_LR", "toe_lr", s.toe_lr.into()),
+        ("TOE_OUT_RR", "toe_rr", s.toe_rr.into()),
+    ]);
+    group(&[
+        ("SPRING_RATE_LF", "spring_lf", s.spring_lf.into()),
+        ("SPRING_RATE_RF", "spring_rf", s.spring_rf.into()),
+        ("SPRING_RATE_LR", "spring_lr", s.spring_lr.into()),
+        ("SPRING_RATE_RR", "spring_rr", s.spring_rr.into()),
+    ]);
+    group(&[
+        ("ROD_LENGTH_LF", "rod_length_lf", s.rod_length_lf.into()),
+        ("ROD_LENGTH_RF", "rod_length_rf", s.rod_length_rf.into()),
+        ("ROD_LENGTH_LR", "rod_length_lr", s.rod_length_lr.into()),
+        ("ROD_LENGTH_RR", "rod_length_rr", s.rod_length_rr.into()),
+    ]);
+    group(&[
+        ("ARB_FRONT", "arb_front", s.arb_front.into()),
+        ("ARB_REAR", "arb_rear", s.arb_rear.into()),
+    ]);
+    group(&[
+        ("DAMP_BUMP_LF", "damp_bump_lf", s.damp_bump_lf.into()),
+        ("DAMP_BUMP_RF", "damp_bump_rf", s.damp_bump_rf.into()),
+        ("DAMP_BUMP_LR", "damp_bump_lr", s.damp_bump_lr.into()),
+        ("DAMP_BUMP_RR", "damp_bump_rr", s.damp_bump_rr.into()),
+    ]);
+    group(&[
+        (
+            "DAMP_REBOUND_LF",
+            "damp_rebound_lf",
+            s.damp_rebound_lf.into(),
+        ),
+        (
+            "DAMP_REBOUND_RF",
+            "damp_rebound_rf",
+            s.damp_rebound_rf.into(),
+        ),
+        (
+            "DAMP_REBOUND_LR",
+            "damp_rebound_lr",
+            s.damp_rebound_lr.into(),
+        ),
+        (
+            "DAMP_REBOUND_RR",
+            "damp_rebound_rr",
+            s.damp_rebound_rr.into(),
+        ),
+    ]);
+    group(&[
+        ("DIFF_POWER", "diff_power", s.diff_power.into()),
+        ("DIFF_COAST", "diff_coast", s.diff_coast.into()),
+        ("FINAL_RATIO", "final_ratio", s.final_ratio.into()),
+    ]);
     for (i, g) in s.gears.iter().enumerate() {
         out.push_str(&format!("[INTERNAL_GEAR_{}]\nVALUE={}\n", i + 2, g));
     }
@@ -271,6 +381,38 @@ mod tests {
             1,
             "the whole injected string stays on the single notes line"
         );
+    }
+
+    /// **What a file does not say is not a zero.** A setup in the cloud
+    /// without springs was saved to the game with every spring at nought.
+    #[test]
+    fn a_setting_the_cloud_never_said_is_not_written() {
+        let json = r#"{"name":"quali","source":"","fuel":40,"camber_lf":-30,"toe_lf":0}"#;
+        let json = serde_json::from_str(json).expect("json");
+        let setup = CarSetup::from_json(json).expect("a setup");
+        let ini = generate_ini_content(&setup);
+        for there in [
+            "[FUEL]\nVALUE=40",
+            "[CAMBER_LF]\nVALUE=-30",
+            "[TOE_OUT_LF]\nVALUE=0",
+        ] {
+            assert!(ini.contains(there), "{there} in {ini}");
+        }
+        for missing in [
+            "SPRING_RATE",
+            "ROD_LENGTH",
+            "WING",
+            "CAMBER_RF",
+            "DIFF_POWER",
+        ] {
+            assert!(!ini.contains(missing), "{missing} in {ini}");
+        }
+        // One made here has every field, and all of them are written.
+        let whole = generate_ini_content(&CarSetup::default());
+        assert!(whole.contains("[SPRING_RATE_RR]\nVALUE=0"));
+        let written = whole.lines().filter(|line| line.starts_with('['));
+        let known = FIELDS.map(|(section, _)| format!("[{section}]"));
+        assert!(written.eq(known.iter().map(String::as_str)));
     }
 
     #[test]

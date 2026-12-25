@@ -1333,7 +1333,7 @@ mod tests {
     #[test]
     fn a_drafted_game_is_given_its_own_pages() {
         for (app_id, wanted) in [
-            (crate::games::le_mans_ultimate::APP_ID, "LMU_Data:324820"),
+            (crate::games::le_mans_ultimate::APP_ID, "LMU_Data:324824"),
             (crate::games::automobilista2::APP_ID, "$pcars2$:20700"),
             (crate::games::iracing::APP_ID, "IRSDKMemMapFileName:1191936"),
             (

@@ -199,6 +199,8 @@ pub struct Engineer {
     pub driving_style: DrivingStyle,
     pub wizard_phase: WizardPhase,
     pub wizard_problem: WizardProblem,
+    /// The moment this is, where it is not the wall's: see [`Engineer::at`].
+    held_at: Option<Instant>,
     alert_timers: HashMap<String, (Instant, Instant)>,
     /// Whether the car is warming up after standing — see [`crate::rejoin`].
     rejoin: crate::rejoin::Rejoin,
@@ -465,6 +467,42 @@ pub fn judged_hot_pressure(
         .then(|| hot_pressure(config, class, own, wheel))
 }
 
+/// [`pressure_window`], by the rule of [`judged_tyre_window`]: a band the
+/// driver typed, or one centred on a target somebody can stand behind.
+pub fn judged_pressure_window(
+    config: &AppConfig,
+    class: CarClass,
+    own: Option<(f32, f32)>,
+    unproven: bool,
+    wheel: usize,
+) -> Option<(f32, f32)> {
+    (!pressure_band_untouched(&config.alerts)
+        || judged_hot_pressure(config, class, own, unproven, wheel).is_some())
+    .then(|| pressure_window(config, class, own, wheel))
+}
+
+/// The tyre temperature a game actually measures, for one wheel.
+///
+/// The mean of the tread where the game publishes the tread, and the core
+/// where it does not. **Off the capabilities rather than off the numbers**:
+/// `Car::avg_tyre_temp_c` falls back when the tread reads zero, which is the
+/// right rule for drawing a screen and the wrong one for a verdict — a game
+/// that says it measures no tread must not have its tread fields judged,
+/// whatever happens to be in them.
+pub fn judged_tyre_temp(car: &Car, can: &Capabilities, wheel: usize) -> f32 {
+    if wheel >= 4 {
+        return 0.0;
+    }
+    if can.tyre_edge_temps {
+        (car.tyre_temp_inner_c[wheel]
+            + car.tyre_temp_middle_c[wheel]
+            + car.tyre_temp_outer_c[wheel])
+            / 3.0
+    } else {
+        car.tyre_core_temp_c[wheel]
+    }
+}
+
 /// The brake ceiling for one corner, front or rear.
 ///
 /// Per axle, because that is how brakes work: the recording this project pins
@@ -586,6 +624,154 @@ pub fn pressure_window(
     (target - half, target + half)
 }
 
+/// What each tyre should be at once it is working, in psi, front left first.
+///
+/// `grip` is the track's, where the game measures it: a green track needs a
+/// little more pressure to reach the same working range. A game that publishes
+/// none leaves zero, which would add the full 0.3 psi to every lap of every
+/// session for a condition nobody measured.
+///
+/// **Per corner, because the target is.** A GT3 runs one figure at both ends
+/// and a touring car does not. **No target, no advice**: `None` where neither
+/// this car nor its driver says what it wants.
+pub(crate) fn pressure_targets(
+    config: &AppConfig,
+    class: CarClass,
+    own: Option<(f32, f32)>,
+    unproven: bool,
+    grip: Option<f32>,
+) -> Option<[f32; 4]> {
+    let green = grip.map_or(0.0, |grip| (1.0 - grip.clamp(0.80, 1.0)) * 1.5);
+    let nobody_said =
+        (0..4).any(|i| judged_hot_pressure(config, class, own, unproven, i).is_none());
+    let alerts = &config.alerts;
+    match nobody_said {
+        // A band the driver typed is one to be outside of whatever the class.
+        true if pressure_band_untouched(alerts) => None,
+        true => Some([(alerts.tyre_pressure_min + alerts.tyre_pressure_max) / 2.0; 4]),
+        false => Some(std::array::from_fn(|i| {
+            hot_pressure(config, class, own, i) + green
+        })),
+    }
+}
+
+/// The finding for tyres on one side of what they should be at; `None` for no
+/// tyres.
+pub(crate) fn pressure_finding(
+    config: &AppConfig,
+    component: String,
+    corners: &[usize],
+    inflate: bool,
+    psi: &[f32; 4],
+    target: &[f32; 4],
+) -> Option<Recommendation> {
+    if corners.is_empty() {
+        return None;
+    }
+    let ru = config.language == crate::config::Language::Russian;
+    // Units, at last. The temperature analyser has gone through the
+    // formatter since it was written; this one printed raw psi, so anyone
+    // working in bar read their pressures in one unit on the Dashboard and
+    // another in the advice about them.
+    let formatter = config.formatter();
+
+    let average = corners.iter().map(|i| psi[*i]).sum::<f32>() / corners.len() as f32;
+    // The group's target, which is one number when the group is one
+    // axle and the mean of two when a finding spans both.
+    let optimal_pressure = corners.iter().map(|i| target[*i]).sum::<f32>() / corners.len() as f32;
+    let difference = (average - optimal_pressure).abs();
+
+    Some(Recommendation {
+        component,
+        category: "Pressure".tr(ru).to_string(),
+        // A pressure a full unit off the target changes how the car
+        // turns; half of one is a setup working as intended.
+        severity: if difference > 2.5 {
+            Severity::Warning
+        } else {
+            Severity::Info
+        },
+        message: format!(
+            "{} {}: {} ({} {})",
+            Engineer::corner_phrase(corners, ru),
+            "pressure".tr(ru),
+            formatter.format_pressure(average),
+            "target".tr(ru),
+            formatter.format_pressure(optimal_pressure)
+        ),
+        action: if inflate {
+            "Inflate".tr(ru)
+        } else {
+            "Deflate".tr(ru)
+        }
+        .to_string(),
+        parameters: corners
+            .iter()
+            .map(|i| Parameter {
+                name: CORNER_NAMES[*i].to_string(),
+                current: psi[*i],
+                target: target[*i],
+                unit: formatter.pressure_symbol().to_string(),
+            })
+            .collect(),
+        confidence: 0.9,
+        // Hot pressure is not something the driver sets. It is the cold
+        // setting plus whatever the tyre has been made to absorb, so the
+        // cause is on one side of that and the fix is on the other —
+        // which is exactly what makes this worth stating rather than
+        // printing a number against a target.
+        chain: Some(Chain {
+            cause: if inflate {
+                "the tyre is not building enough heat to reach the window"
+            } else {
+                "the tyre is building more pressure than the cold setting allows for"
+            }
+            .tr(ru)
+            .to_string(),
+            effect: format!(
+                "{} {} ({} {})",
+                Engineer::corner_phrase(corners, ru),
+                formatter.format_pressure(average),
+                "target".tr(ru),
+                formatter.format_pressure(optimal_pressure)
+            ),
+            confirm: tr_fmt(
+                "the hot pressure on {0} after two laps at pace: {1} is the target",
+                ru,
+                &[
+                    &Engineer::corner_phrase_mid(corners, ru),
+                    &formatter.format_pressure(optimal_pressure),
+                ],
+            ),
+            // One observation per corner in the group, each a live
+            // reading rather than an average — so two corners agreeing
+            // is Medium and all four are High, which is the right shape
+            // for a measurement this direct.
+            evidence: crate::confidence::Evidence::from_values(
+                corners.iter().map(|i| psi[*i] - target[*i]),
+            ),
+        }),
+    })
+}
+
+/// Pad thickness, in mm, at which a stop is worth planning.
+pub(crate) const PAD_WARNING_MM: f32 = 12.0;
+/// ...and at which it stops being a plan.
+pub(crate) const PAD_CRITICAL_MM: f32 = 8.0;
+/// Discs wear far more slowly and from a much narrower range.
+pub(crate) const DISC_WARNING_MM: f32 = 29.0;
+pub(crate) const DISC_CRITICAL_MM: f32 = 27.5;
+
+/// Whether this wheel is locked under the brakes this instant.
+pub fn locking(car: &Car, wheel: usize) -> bool {
+    car.speed_kmh > 30.0 && car.brake > 0.1 && car.wheel_slip[wheel].abs() > 0.2
+}
+
+/// Whether this wheel is spinning under power this instant.
+pub fn spinning(car: &Car, wheel: usize) -> bool {
+    car.speed_kmh < 120.0 && car.throttle > 0.3 && car.wheel_slip[wheel] > 0.15
+}
+
 impl Engineer {
     pub fn new(config: &AppConfig) -> Self {
         info!("Engineer module initialized.");
@@ -601,6 +787,7 @@ impl Engineer {
             driving_style: DrivingStyle::new(),
             wizard_phase: WizardPhase::Entry,
             wizard_problem: WizardProblem::Understeer,
+            held_at: None,
             alert_timers: HashMap::new(),
             rejoin: crate::rejoin::Rejoin::default(),
         }
@@ -829,7 +1016,7 @@ impl Engineer {
 
         self.stats.total_frames += ticks_norm;
 
-        if car.force_feedback.abs() > 0.98 {
+        if crate::force::is_cut(car.force_feedback) {
             self.stats.ffb_clip_frames += ticks_norm;
         }
 
@@ -846,7 +1033,7 @@ impl Engineer {
 
         // **Exactly zero on all four is a game that publishes no travel**, not
         // a car on its bump stops: BeamNG sends none, and its drivers were told
-        // "Chassis bottoming out!" a second into every session. One corner at
+        // "The car is bottoming out" a second into every session. One corner at
         // zero still counts.
         if car.suspension_travel.iter().any(|travel| *travel != 0.0) {
             for i in 0..4 {
@@ -971,17 +1158,15 @@ impl Engineer {
             self.stats.last_lap_count = current_laps;
         }
 
-        if car.speed_kmh > 30.0 {
-            if (car.wheel_slip[0].abs() > 0.2 || car.wheel_slip[1].abs() > 0.2) && car.brake > 0.1 {
-                self.stats.lockup_frames_front += ticks_norm;
-            }
-            if (car.wheel_slip[2].abs() > 0.2 || car.wheel_slip[3].abs() > 0.2) && car.brake > 0.1 {
-                self.stats.lockup_frames_rear += ticks_norm;
-            }
+        if locking(car, 0) || locking(car, 1) {
+            self.stats.lockup_frames_front += ticks_norm;
+        }
+        if locking(car, 2) || locking(car, 3) {
+            self.stats.lockup_frames_rear += ticks_norm;
         }
 
         for i in 0..4 {
-            if car.wheel_slip[i] > 0.15 && car.throttle > 0.3 && car.speed_kmh < 120.0 {
+            if spinning(car, i) {
                 self.stats.wheel_spin_frames += ticks_norm;
             }
         }
@@ -1148,8 +1333,19 @@ impl Engineer {
         self.stats.fuel_consumption_rate = 0.0;
     }
 
+    /// The next readings are of this moment, for a stint that is replayed
+    /// faster than it was driven: a rule that waits a second for a finding to
+    /// hold would otherwise answer differently on every run of the same lap.
+    pub fn at(&mut self, moment: Instant) {
+        self.held_at = Some(moment);
+    }
+
+    fn now(&self) -> Instant {
+        self.held_at.unwrap_or_else(Instant::now)
+    }
+
     fn check_hysteresis(&mut self, key: &str, active: bool) -> bool {
-        let now = Instant::now();
+        let now = self.now();
         if active {
             let first_seen = if let Some(&(first, _)) = self.alert_timers.get(key) {
                 first
@@ -1178,7 +1374,7 @@ impl Engineer {
     ) -> Vec<Recommendation> {
         let mut recommendations = Vec::new();
 
-        self.analyze_rejoin(Instant::now(), car, session, &mut recommendations);
+        self.analyze_rejoin(self.now(), car, session, &mut recommendations);
 
         // **Drifting is not a fault.** Every rule below that is about grip —
         // the balance counters, the tyres' temperature and wear, camber,
@@ -1263,7 +1459,7 @@ impl Engineer {
                 component: "Suspension".tr(ru).to_string(),
                 category: "Bottoming".tr(ru).to_string(),
                 severity: Severity::Critical,
-                message: "Chassis bottoming out!".tr(ru).to_string(),
+                message: "The car is bottoming out".tr(ru).to_string(),
                 action: "Increase ride height or stiffness".tr(ru).to_string(),
                 parameters: vec![],
                 confidence: 0.95,
@@ -1330,7 +1526,7 @@ impl Engineer {
                     category: "Rake Loss".to_string(),
                     severity: Severity::Warning,
                     message: tr_fmt(
-                        "Rear dropping too much at high speed (-{0}mm)",
+                        "The rear sinks too far at speed (−{0} mm)",
                         ru,
                         &[&format!("{rake_loss:.1}")],
                     ),
@@ -1478,7 +1674,7 @@ impl Engineer {
         let ru = self.is_ru();
         let clip_ratio = self.stats.ffb_clip_ratio();
 
-        let is_clipping = clip_ratio > 0.05 && car.speed_kmh > 10.0;
+        let is_clipping = clip_ratio > crate::force::TOO_OFTEN && car.speed_kmh > 10.0;
 
         if self.check_hysteresis("ffb_clip", is_clipping) && is_clipping {
             recs.push(Recommendation {
@@ -1610,41 +1806,13 @@ impl Engineer {
 
         let class_name = compound_band(&compound_name);
 
-        // A green track needs a little more pressure to reach the same
-        // working range, and this is where that is added. It is gated,
-        // because a game that publishes no grip figure leaves zero — which
-        // clamps to 0.80 and adds the full 0.3 psi to the target on every lap
-        // of every session, for a condition nobody measured. Competizione is
-        // that game: it says how the track *is* by name instead.
-        let grip_compensation = if self.capabilities.track_grip {
-            (1.0 - session.surface_grip.clamp(0.80, 1.0)) * 1.5
-        } else {
-            0.0
-        };
-        // **Per corner, because the target is.** A GT3 runs the same figure at
-        // both ends and a touring car does not, and the front axle of a car
-        // whose driver has typed a front number of their own has nothing to do
-        // with what the rear should be at. The grip allowance is the same at
-        // all four: it is a property of the track, not of the axle.
-        //
-        // **No target, no advice.** A band the driver typed is one to be
-        // outside of whatever the class is; without it and without a figure
-        // for this car there is nothing to be over or under.
+        let grip = self.capabilities.track_grip.then_some(session.surface_grip);
         let unproven = self.capabilities.windows_unproven;
-        let nobody_said = (0..4).any(|i| {
-            judged_hot_pressure(&self.config, self.car_class, self.car_tyres, unproven, i).is_none()
-        });
-        let typed_band = !pressure_band_untouched(&self.config.alerts);
-        if nobody_said && !typed_band {
+        let Some(target) =
+            pressure_targets(&self.config, self.car_class, self.car_tyres, unproven, grip)
+        else {
             return;
-        }
-        let target: [f32; 4] = std::array::from_fn(|i| {
-            if nobody_said {
-                let alerts = &self.config.alerts;
-                return (alerts.tyre_pressure_min + alerts.tyre_pressure_max) / 2.0;
-            }
-            hot_pressure(&self.config, self.car_class, self.car_tyres, i) + grip_compensation
-        });
+        };
 
         let mut low: Vec<usize> = Vec::new();
         let mut high: Vec<usize> = Vec::new();
@@ -1667,104 +1835,16 @@ impl Engineer {
             }
         }
 
-        // Units, at last. The temperature analyser has gone through the
-        // formatter since it was written; this one printed raw psi, so anyone
-        // working in bar read their pressures in one unit on the Dashboard and
-        // another in the advice about them.
-        let formatter = self.config.formatter();
-
-        let mut push = |corners: &[usize], inflate: bool| {
-            if corners.is_empty() {
-                return;
-            }
-            let average = corners
-                .iter()
-                .map(|i| car.tyre_pressure_psi[*i])
-                .sum::<f32>()
-                / corners.len() as f32;
-            // The group's target, which is one number when the group is one
-            // axle and the mean of two when a finding spans both.
-            let optimal_pressure =
-                corners.iter().map(|i| target[*i]).sum::<f32>() / corners.len() as f32;
-            let difference = (average - optimal_pressure).abs();
-
-            recs.push(Recommendation {
-                component: tr_fmt("Tyres ({0})", ru, &[class_name]),
-                category: "Pressure".tr(ru).to_string(),
-                // A pressure a full unit off the target changes how the car
-                // turns; half of one is a setup working as intended.
-                severity: if difference > 2.5 {
-                    Severity::Warning
-                } else {
-                    Severity::Info
-                },
-                message: format!(
-                    "{} {}: {} ({} {})",
-                    Self::corner_phrase(corners, ru),
-                    "pressure".tr(ru),
-                    formatter.format_pressure(average),
-                    "target".tr(ru),
-                    formatter.format_pressure(optimal_pressure)
-                ),
-                action: if inflate {
-                    "Inflate".tr(ru)
-                } else {
-                    "Deflate".tr(ru)
-                }
-                .to_string(),
-                parameters: corners
-                    .iter()
-                    .map(|i| Parameter {
-                        name: CORNER_NAMES[*i].to_string(),
-                        current: car.tyre_pressure_psi[*i],
-                        target: target[*i],
-                        unit: formatter.pressure_symbol().to_string(),
-                    })
-                    .collect(),
-                confidence: 0.9,
-                // Hot pressure is not something the driver sets. It is the cold
-                // setting plus whatever the tyre has been made to absorb, so the
-                // cause is on one side of that and the fix is on the other —
-                // which is exactly what makes this worth stating rather than
-                // printing a number against a target.
-                chain: Some(Chain {
-                    cause: if inflate {
-                        "the tyre is not building enough heat to reach the window"
-                    } else {
-                        "the tyre is building more pressure than the cold setting allows for"
-                    }
-                    .tr(ru)
-                    .to_string(),
-                    effect: format!(
-                        "{} {} ({} {})",
-                        Self::corner_phrase(corners, ru),
-                        formatter.format_pressure(average),
-                        "target".tr(ru),
-                        formatter.format_pressure(optimal_pressure)
-                    ),
-                    confirm: tr_fmt(
-                        "the hot pressure on {0} after two laps at pace: {1} is the target",
-                        ru,
-                        &[
-                            &Self::corner_phrase_mid(corners, ru),
-                            &formatter.format_pressure(optimal_pressure),
-                        ],
-                    ),
-                    // One observation per corner in the group, each a live
-                    // reading rather than an average — so two corners agreeing
-                    // is Medium and all four are High, which is the right shape
-                    // for a measurement this direct.
-                    evidence: crate::confidence::Evidence::from_values(
-                        corners
-                            .iter()
-                            .map(|i| car.tyre_pressure_psi[*i] - target[*i]),
-                    ),
-                }),
-            });
-        };
-
-        push(&low, true);
-        push(&high, false);
+        for (corners, inflate) in [(&low, true), (&high, false)] {
+            recs.extend(pressure_finding(
+                &self.config,
+                tr_fmt("Tyres ({0})", ru, &[class_name]),
+                corners,
+                inflate,
+                &car.tyre_pressure_psi,
+                &target,
+            ));
+        }
     }
 
     fn analyze_tyre_wear(&mut self, car: &Car, recs: &mut Vec<Recommendation>) {
@@ -1781,7 +1861,7 @@ impl Engineer {
 
         let warning_threshold = self.config.alerts.wear_warning;
         // Its own threshold, not `warning - 2`. That derivation made a tyre at
-        // 93.9 % life a CRITICAL "WORN OUT" with the default settings, which is
+        // 93.9 % life a CRITICAL "worn out" with the default settings, which is
         // a tyre most of the way through its first stint.
         let critical_threshold = self
             .config
@@ -1824,7 +1904,7 @@ impl Engineer {
             let where_ = Self::corner_phrase(corners, ru);
             let where_low = Self::corner_phrase_mid(corners, ru);
             let what = if severity == Severity::Critical {
-                "WORN OUT"
+                "worn out"
             } else {
                 "high wear"
             }
@@ -1840,7 +1920,7 @@ impl Engineer {
                     "{where_}: {what}, {}",
                     tr_fmt("{0}% left", ru, &[&format!("{lowest:.0}")])
                 ),
-                action: "Box / Careful".tr(ru)
+                action: "Go easy on the tyres until the stop".tr(ru)
                 .to_string(),
                 // **No parameters, because tyre life is not a setting.**
                 //
@@ -2097,26 +2177,9 @@ impl Engineer {
         push(&too_little, true);
     }
 
-    /// The tyre temperature this game actually measures, per wheel.
-    ///
-    /// The mean of the tread where the game publishes the tread, and the core
-    /// where it does not. **Off the capabilities rather than off the numbers**:
-    /// `Car::avg_tyre_temp_c` falls back when the tread reads zero, which is
-    /// the right rule for drawing a screen and the wrong one for a verdict —
-    /// a game that says it measures no tread must not have its tread fields
-    /// judged, whatever happens to be in them.
+    /// See the free function of this name.
     fn judged_tyre_temp(&self, car: &Car, wheel: usize) -> f32 {
-        if wheel >= 4 {
-            return 0.0;
-        }
-        if self.capabilities.tyre_edge_temps {
-            (car.tyre_temp_inner_c[wheel]
-                + car.tyre_temp_middle_c[wheel]
-                + car.tyre_temp_outer_c[wheel])
-                / 3.0
-        } else {
-            car.tyre_core_temp_c[wheel]
-        }
+        judged_tyre_temp(car, &self.capabilities, wheel)
     }
 
     fn analyze_tyre_temperature(&mut self, car: &Car, recs: &mut Vec<Recommendation>) {
@@ -2174,11 +2237,12 @@ impl Engineer {
         };
 
         if !cold.is_empty() {
-            let average = cold
+            // The coldest of them and not their mean: a mean is a number no
+            // wheel on any screen shows.
+            let worst = cold
                 .iter()
                 .map(|i| self.judged_tyre_temp(car, *i))
-                .sum::<f32>()
-                / cold.len() as f32;
+                .fold(f32::MAX, f32::min);
             recs.push(Recommendation {
                 component: "Tyres".tr(ru).to_string(),
                 category: "Temperature".tr(ru).to_string(),
@@ -2187,9 +2251,9 @@ impl Engineer {
                     "{} {}: {} ({measured})",
                     Self::corner_phrase(&cold, ru),
                     "COLD".tr(ru),
-                    formatter.format_temp(average)
+                    formatter.format_temp(worst)
                 ),
-                action: "Warm tyres".tr(ru).to_string(),
+                action: "Warm the tyres".tr(ru).to_string(),
                 parameters: vec![],
                 confidence: 0.95,
                 chain: Some(Chain {
@@ -2199,7 +2263,7 @@ impl Engineer {
                     effect: format!(
                         "{} {} ({} {})",
                         Self::corner_phrase(&cold, ru),
-                        formatter.format_temp(average),
+                        formatter.format_temp(worst),
                         "window from".tr(ru),
                         formatter.format_temp(min_temp)
                     ),
@@ -2220,11 +2284,10 @@ impl Engineer {
         }
 
         if !hot.is_empty() {
-            let average = hot
+            let worst = hot
                 .iter()
                 .map(|i| self.judged_tyre_temp(car, *i))
-                .sum::<f32>()
-                / hot.len() as f32;
+                .fold(f32::MIN, f32::max);
             recs.push(Recommendation {
                 component: "Tyres".tr(ru).to_string(),
                 category: "Overheat".tr(ru).to_string(),
@@ -2232,10 +2295,10 @@ impl Engineer {
                 message: format!(
                     "{} {}: {} ({measured})",
                     Self::corner_phrase(&hot, ru),
-                    "OVERHEATING".tr(ru),
-                    formatter.format_temp(average)
+                    "overheating".tr(ru),
+                    formatter.format_temp(worst)
                 ),
-                action: "Cool tyres".tr(ru).to_string(),
+                action: "Cool the tyres".tr(ru).to_string(),
                 parameters: vec![],
                 confidence: 0.95,
                 // Deliberately vague about the mechanism, because there are
@@ -2251,7 +2314,7 @@ impl Engineer {
                     effect: format!(
                         "{} {} ({} {})",
                         Self::corner_phrase(&hot, ru),
-                        formatter.format_temp(average),
+                        formatter.format_temp(worst),
                         "window to".tr(ru),
                         formatter.format_temp(max_temp)
                     ),
@@ -2316,10 +2379,10 @@ impl Engineer {
             message: format!(
                 "{} {}: {}",
                 Self::corner_phrase(&cooking, ru),
-                "brakes cooking".tr(ru),
+                "brakes overheating".tr(ru),
                 formatter.format_temp(hottest)
             ),
-            action: "Move bias / Cool down".tr(ru).to_string(),
+            action: "Let the brakes cool".tr(ru).to_string(),
             parameters: vec![],
             confidence: 1.0,
             chain: Some(Chain {
@@ -2365,14 +2428,6 @@ impl Engineer {
     /// is invented from nothing: they are the numbers the game's own dash
     /// treats as low.
     fn analyze_brake_wear(&mut self, car: &Car, recs: &mut Vec<Recommendation>) {
-        /// Pad thickness, in mm, at which a stop is worth planning.
-        const PAD_WARNING_MM: f32 = 12.0;
-        /// ...and at which it stops being a plan.
-        const PAD_CRITICAL_MM: f32 = 8.0;
-        /// Discs wear far more slowly and from a much narrower range.
-        const DISC_WARNING_MM: f32 = 29.0;
-        const DISC_CRITICAL_MM: f32 = 27.5;
-
         let ru = self.is_ru();
 
         // The same guard the tyre-wear rule needs, for the same reason: a
@@ -2429,7 +2484,7 @@ impl Engineer {
             let what = if disc {
                 "disc thin".tr(ru)
             } else if is_critical {
-                "PADS DONE".tr(ru)
+                "pads worn out".tr(ru)
             } else {
                 "pads low".tr(ru)
             };
@@ -2500,7 +2555,7 @@ impl Engineer {
 
         if total_lockups > 20 {
             let current_bias_str = if let Some(s) = setup {
-                tr_fmt(" (NOW: {0}%)", ru, &[&s.brake_bias.to_string()])
+                tr_fmt(" (now {0} %)", ru, &[&s.brake_bias.to_string()])
             } else {
                 "".to_string()
             };
@@ -2510,8 +2565,12 @@ impl Engineer {
                     component: "Brakes".tr(ru).to_string(),
                     category: "Bias".tr(ru).to_string(),
                     severity: Severity::Warning,
-                    message: tr_fmt("FRONT Locking detected{0}", ru, &[&current_bias_str]),
-                    action: "Move Bias REARWARDS".tr(ru).to_string(),
+                    message: tr_fmt(
+                        "The front wheels lock under braking{0}",
+                        ru,
+                        &[&current_bias_str],
+                    ),
+                    action: "Move the brake bias rearwards".tr(ru).to_string(),
                     parameters: vec![],
                     confidence: 0.85,
                     // Evidence left empty on purpose, and it is not laziness.
@@ -2545,8 +2604,12 @@ impl Engineer {
                     component: "Brakes".tr(ru).to_string(),
                     category: "Bias".tr(ru).to_string(),
                     severity: Severity::Critical,
-                    message: tr_fmt("REAR Locking (Danger!){0}", ru, &[&current_bias_str]),
-                    action: "Move Bias FORWARDS".tr(ru).to_string(),
+                    message: tr_fmt(
+                        "The rear wheels lock under braking{0}",
+                        ru,
+                        &[&current_bias_str],
+                    ),
+                    action: "Move the brake bias forwards".tr(ru).to_string(),
                     parameters: vec![],
                     confidence: 0.95,
                     chain: Some(Chain {
@@ -2580,7 +2643,9 @@ impl Engineer {
                 component: "Driving".tr(ru).to_string(),
                 category: "Time Loss".tr(ru).to_string(),
                 severity: Severity::Info,
-                message: "Excessive Coasting".tr(ru).to_string(),
+                message: "Much coasting: neither throttle nor brake"
+                    .tr(ru)
+                    .to_string(),
                 action: "Keep throttle or brake".tr(ru).to_string(),
                 parameters: vec![],
                 confidence: 0.7,
@@ -2703,7 +2768,7 @@ impl Engineer {
                 category: "Overdriving".tr(ru).to_string(),
                 severity: Severity::Warning,
                 message: tr_fmt(
-                    "Steering over-rotated by {0}°! Tyres sliding.",
+                    "The wheel is turned {0}° too far, and the tyres slide",
                     ru,
                     &[&format!("{excess:.0}")],
                 ),
@@ -2769,11 +2834,11 @@ impl Engineer {
                 category: "Fuel".tr(ru).to_string(),
                 severity: Severity::Critical,
                 message: tr_fmt(
-                    "FUEL LOW: {0} laps",
+                    "Fuel left for {0} laps",
                     ru,
                     &[&format!("{:.1}", self.stats.fuel_laps_remaining)],
                 ),
-                action: "BOX BOX BOX".to_string(),
+                action: "Box now".tr(ru).to_string(),
                 parameters: vec![],
                 confidence: 1.0,
                 chain: None,
@@ -2816,8 +2881,12 @@ impl Engineer {
                         component: "Strategy".tr(ru).to_string(),
                         category: "Race Finish".tr(ru).to_string(),
                         severity: Severity::Warning,
-                        message: tr_fmt("Short {0} L", ru, &[&format!("{:.1}", fuel_diff.abs())]),
-                        action: "Save Fuel / Box".tr(ru).to_string(),
+                        message: tr_fmt(
+                            "{0} L short of the finish",
+                            ru,
+                            &[&format!("{:.1}", fuel_diff.abs())],
+                        ),
+                        action: "Save fuel or stop".tr(ru).to_string(),
                         parameters: vec![Parameter {
                             name: "Need".to_string(),
                             current: car.fuel_litres,
@@ -3053,6 +3122,22 @@ mod tests {
     use super::{Engineer, Severity, WizardProblem, hot_pressure, pressure_window};
     use crate::config::{AppConfig, PressureUnit};
     use crate::games::{Capabilities, Car, CarClass, Session};
+
+    /// A stint played back faster than it was driven is judged by its own
+    /// clock: a finding that has held for a second of it has held.
+    #[test]
+    fn a_replayed_stint_is_judged_by_its_own_clock() {
+        let mut engineer = Engineer::new(&AppConfig::default());
+        let start = std::time::Instant::now();
+        engineer.at(start);
+        assert!(!engineer.check_hysteresis("hot", true));
+        engineer.at(start + std::time::Duration::from_millis(900));
+        assert!(!engineer.check_hysteresis("hot", true));
+        engineer.at(start + std::time::Duration::from_millis(1_100));
+        assert!(engineer.check_hysteresis("hot", true));
+        engineer.at(start + std::time::Duration::from_millis(4_000));
+        assert!(!engineer.check_hysteresis("hot", false));
+    }
 
     /// Age every alert timer past the one-second hold, so a test does not have
     /// to sleep through it.
@@ -3771,6 +3856,32 @@ mod tests {
             );
         }
 
+        /// **The number is one a driver can find.** Two fronts at 108 and 102
+        /// were reported as 105, which no table on any screen had in it.
+        #[test]
+        fn hot_tyres_are_given_the_hottest_of_them() {
+            let config = AppConfig::default();
+            let car = Car {
+                speed_kmh: 180.0,
+                tyre_core_temp_c: [131.0, 121.0, 90.0, 90.0],
+                ..Default::default()
+            };
+            let mut engineer = Engineer::new(&config);
+            engineer.update_capabilities(Capabilities {
+                tyre_edge_temps: false,
+                ..Capabilities::all()
+            });
+            age_the_alerts(&mut engineer);
+            drive(&mut engineer, &car, 120);
+            age_the_alerts(&mut engineer);
+            let advice = engineer.analyze_live(&car, &Session::default(), None);
+            let hot = advice
+                .iter()
+                .find(|rec| rec.category == "Overheat" && rec.component == "Tyres")
+                .expect("two tyres over any window");
+            assert!(hot.message.contains("131"), "{}", hot.message);
+        }
+
         /// A game that measures the core and not the tread still gets a
         /// temperature verdict — on the core, and saying so.
         ///
@@ -4446,7 +4557,7 @@ mod tests {
 
     /// The threshold that made the engineer cry wolf. `wear_warning - 2` meant
     /// a tyre at 93.9 % life — most of the way through a first stint — came
-    /// back as CRITICAL "WORN OUT".
+    /// back as CRITICAL "worn out".
     #[test]
     fn a_tyre_most_of_the_way_through_a_stint_is_not_critical() {
         let config = AppConfig::default();
@@ -4578,7 +4689,7 @@ mod tests {
 
         // Four distinct problems. Ungrouped this was sixteen lines, and the
         // four the overlay publishes were all about tyre temperature.
-        for expected in ["pressure", "WORN OUT", "brakes cooking", "OVERHEATING"] {
+        for expected in ["pressure", "worn out", "brakes overheating", "overheating"] {
             assert!(
                 recs.iter().any(|rec| rec.message.contains(expected)),
                 "'{expected}' did not survive into the top of the list: {:?}",

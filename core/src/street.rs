@@ -28,7 +28,9 @@
 //! built on guesses rewards whatever the guess got wrong. Speed, distance,
 //! time and contact are measured, and that is what this scores.
 
+use crate::engineer::{Chain, Recommendation, Severity};
 use crate::games::Car;
+use crate::i18n::{Translate, tr_fmt};
 
 /// Speed that starts a run, km/h.
 pub const START_KMH: f32 = 100.0;
@@ -240,11 +242,11 @@ impl Session {
         )
     }
 
-    /// What the runs say, when there are enough of them: a driver who ends
+    /// What the runs say, when there are [`ENOUGH`] of them: a driver who ends
     /// most runs in a car is pushing past what the traffic allows.
-    pub fn advice(&self) -> Option<String> {
+    pub fn advice(&self, ru: bool) -> Option<Recommendation> {
         let recent: Vec<&Run> = self.runs.iter().rev().take(10).collect();
-        if recent.len() < 5 {
+        if recent.len() < ENOUGH {
             return None;
         }
         let hits = recent
@@ -252,14 +254,39 @@ impl Session {
             .filter(|r| r.ending == Ending::Contact)
             .count();
         (hits * 2 > recent.len()).then(|| {
-            format!(
-                "{hits} of your last {} runs ended in contact. The multiplier is worth \
-                 more than the last 20 km/h: a run kept clean at 180 outscores one lost at 240.",
-                recent.len()
-            )
+            let numbers = [hits.to_string(), recent.len().to_string()];
+            Recommendation {
+                component: "STREET".tr(ru).to_string(),
+                category: "Street".to_string(),
+                severity: Severity::Warning,
+                message: tr_fmt(
+                    "Runs that ended in contact: {0} of the last {1}",
+                    ru,
+                    &[&numbers[0], &numbers[1]],
+                ),
+                action: "Give up the last 20 km/h: a run kept clean at 180 outscores one lost \
+                         at 240"
+                    .tr(ru)
+                    .to_string(),
+                parameters: Vec::new(),
+                confidence: 0.7,
+                chain: Some(Chain {
+                    cause: "a hit keeps nothing, and the multiplier starts again from one"
+                        .tr(ru)
+                        .to_string(),
+                    effect: String::new(),
+                    confirm: "how many of your next five runs end in contact"
+                        .tr(ru)
+                        .to_string(),
+                    evidence: Default::default(),
+                }),
+            }
         })
     }
 }
+
+/// Runs it takes before anything is said about them.
+pub const ENOUGH: usize = 5;
 
 #[cfg(test)]
 mod tests {
@@ -371,6 +398,7 @@ mod tests {
                 ..Default::default()
             };
         }
-        assert!(tracker.session.advice().is_some());
+        let said = tracker.session.advice(false).expect("six hits of six");
+        assert!(said.message.contains("6 of the last 6"), "{}", said.message);
     }
 }

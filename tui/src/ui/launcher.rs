@@ -871,7 +871,7 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
         lines.push(Line::from(vec![
             Span::styled(sign, Style::default().fg(colour)),
             Span::styled(
-                format!("{}: ", check.what),
+                format!("{}: ", check.what.tr_lang(lang)),
                 Style::default().fg(Color::Gray),
             ),
             Span::styled(check.detail.clone(), dim),
@@ -911,7 +911,7 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
         ];
         if let Some(check) = first_wrong.filter(|_| game.installed()) {
             spans.push(Span::styled(
-                format!(" — {}: {}", check.what, check.detail),
+                format!(" — {}: {}", check.what.tr_lang(lang), check.detail),
                 dim,
             ));
         }

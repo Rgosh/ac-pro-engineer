@@ -5,9 +5,9 @@
 //! too, in [`WORDS`], because the window has no dictionary and the plan has
 //! to read as one thing in one language.
 
-use super::live::{Call, Verdict};
+use super::live::{Call, Live, Verdict};
 use super::solve::{Cost, Saving};
-use super::{Cannot, Change, Confidence, Doubt, Earliest, Kind, Latest, Source, Stop, Sure};
+use super::{Cannot, Change, Confidence, Doubt, Earliest, Kind, Latest, Plan, Source, Stop, Sure};
 use crate::i18n::{Translate, tr_fmt};
 
 fn litres(value: f64) -> String {
@@ -126,7 +126,35 @@ impl Source {
     }
 }
 
+impl Source {
+    /// The same in a word, for a column beside the number.
+    pub fn brief(self, ru: bool) -> String {
+        match self {
+            Source::Game => "the game".tr(ru).to_string(),
+            Source::Driven(laps) => tr_fmt("your laps: {0}", ru, &[&laps.to_string()]),
+            Source::Typed => "you".tr(ru).to_string(),
+            Source::Settings => "settings".tr(ru).to_string(),
+            Source::Assumed => "assumed".tr(ru).to_string(),
+        }
+    }
+}
+
 impl Cannot {
+    /// What has to be answered first, as a question or as few words.
+    pub fn ask(&self, ru: bool) -> &'static str {
+        crate::i18n::translate(
+            match self {
+                Cannot::NoLength => "How long is the race?",
+                Cannot::NoFuelPerLap => "How much fuel does a lap use?",
+                Cannot::NoLapTime => "How long is a lap?",
+                Cannot::NoTank => "How big is the tank?",
+                Cannot::Over => "The race is over",
+                _ => "This race cannot be driven on these numbers",
+            },
+            ru,
+        )
+    }
+
     /// The whole sentence, from "cannot plan because".
     pub fn say(&self, ru: bool) -> String {
         let why = match self {
@@ -296,7 +324,94 @@ impl Confidence {
     }
 }
 
+/// The first letter as a sentence starts.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+impl Plan {
+    /// The plan in one line: how many stops, and on which laps.
+    pub fn headline(&self, ru: bool) -> String {
+        let lap = |at: usize| {
+            let stop = self.stops.get(at);
+            stop.map_or_else(String::new, |stop| stop.lap.to_string())
+        };
+        match self.stops.len() {
+            0 => "No stop: drive to the flag".tr(ru).to_string(),
+            1 => tr_fmt("Stop once, at the end of lap {0}", ru, &[&lap(0)]),
+            2 => tr_fmt("Stop twice, on laps {0} and {1}", ru, &[&lap(0), &lap(1)]),
+            many => tr_fmt(
+                "Stops: {0}, the first on lap {1}",
+                ru,
+                &[&many.to_string(), &lap(0)],
+            ),
+        }
+    }
+
+    /// What to do before the start and at the first stop.
+    pub fn how(&self, ru: bool) -> String {
+        let start = tr_fmt("Start with {0} L.", ru, &[&litres(self.fuel_l)]);
+        match (self.stops.first(), self.stops.len()) {
+            (None, _) => start,
+            (Some(stop), 1) => format!(
+                "{start} {}",
+                tr_fmt("At the stop: {0}.", ru, &[&stop.work(ru)])
+            ),
+            (Some(stop), _) => format!(
+                "{start} {}",
+                tr_fmt("At the first stop: {0}.", ru, &[&stop.work(ru)])
+            ),
+        }
+    }
+}
+
+impl Live {
+    /// What happens next, in one line.
+    pub fn headline(&self, ru: bool) -> String {
+        match (self.next, self.laps_to_stop()) {
+            (Some(_), Some(0 | 1)) => "Box at the end of this lap".tr(ru).to_string(),
+            (Some(stop), _) => tr_fmt("Box at the end of lap {0}", ru, &[&stop.lap.to_string()]),
+            (None, _) if self.stops_done == 0 => "No stop: drive to the flag".tr(ru).to_string(),
+            (None, _) => "No more stops: drive to the flag".tr(ru).to_string(),
+        }
+    }
+
+    /// What to do there, and which other laps would do as well.
+    pub fn how(&self, ru: bool) -> Option<String> {
+        let stop = self.next?;
+        let work = capital(&stop.work(ru));
+        let (from, to) = (stop.window.earliest, stop.window.latest);
+        let from = from.max(self.laps_done + 1);
+        Some(match from >= to {
+            true => tr_fmt("{0}. It cannot wait for another lap.", ru, &[&work]),
+            false => tr_fmt(
+                "{0}. Any lap from {1} to {2} will do.",
+                ru,
+                &[&work, &from.to_string(), &to.to_string()],
+            ),
+        })
+    }
+}
+
 impl Stop {
+    /// "add 61.0 L, new tyres"
+    pub fn work(&self, ru: bool) -> String {
+        tr_fmt(
+            match (fuelled(self.add_l), self.tyres) {
+                (true, true) => "add {0} L, new tyres",
+                (true, false) => "add {0} L, keep the tyres",
+                (false, true) => "new tyres, no fuel",
+                (false, false) => "through the pits, no fuel and no tyres",
+            },
+            ru,
+            &[&litres(self.add_l)],
+        )
+    }
+
     /// "Lap 24: add 61.0 L, new tyres, 55 s"
     pub fn say(&self, ru: bool) -> String {
         tr_fmt(

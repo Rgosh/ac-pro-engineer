@@ -274,9 +274,120 @@ impl TrackData {
     }
 }
 
+/// How a circuit rises and falls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Relief {
+    /// From the lowest place to the highest.
+    pub climb_m: f32,
+    pub up: Slope,
+    pub down: Slope,
+}
+
+/// The steepest stretch one way. Nought for a circuit without one.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Slope {
+    /// Metres of height for a hundred along the road, never negative.
+    pub percent: f32,
+    /// The middle of it, as a share of the lap.
+    pub at: f32,
+}
+
+/// What a slope is measured over: long enough that a kerb the line runs over
+/// is not a hill.
+const SLOPE_M: f32 = 60.0;
+
+/// The hills, off the track's own line. `None` where that line is too short or
+/// is not a line of real numbers.
+pub fn relief(line: &[LinePoint]) -> Option<Relief> {
+    let sound = |one: &LinePoint| one.y.is_finite() && one.metres.is_finite();
+    let length = line.last()?.metres;
+    if line.len() < 32 || !line.iter().all(sound) || length < 4.0 * SLOPE_M {
+        return None;
+    }
+    let (low, high) = line
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), one| {
+            (low.min(one.y), high.max(one.y))
+        });
+    let (mut up, mut down) = (Slope::default(), Slope::default());
+    let mut end = 0;
+    for one in line {
+        while end < line.len() && line[end].metres - one.metres < SLOPE_M {
+            end += 1;
+        }
+        let Some(ahead) = line.get(end) else { break };
+        let percent = (ahead.y - one.y) / (ahead.metres - one.metres) * 100.0;
+        let at = (ahead.metres + one.metres) * 0.5 / length;
+        if percent > up.percent {
+            up = Slope { percent, at };
+        }
+        if -percent > down.percent {
+            let percent = -percent;
+            down = Slope { percent, at };
+        }
+    }
+    Some(Relief {
+        climb_m: high - low,
+        up,
+        down,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Level, then 6 m up over 100 m, level, and down again twice as gently.
+    fn hilly() -> Vec<LinePoint> {
+        let height = |metres: f32| match metres {
+            ..300.0 => 10.0,
+            300.0..400.0 => 10.0 + (metres - 300.0) * 0.06,
+            400.0..600.0 => 16.0,
+            600.0..800.0 => 16.0 - (metres - 600.0) * 0.03,
+            _ => 10.0,
+        };
+        (0..=200)
+            .map(|step| {
+                let metres = step as f32 * 5.0;
+                LinePoint {
+                    x: metres,
+                    y: height(metres),
+                    z: 0.0,
+                    metres,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_hill_is_measured_both_ways_and_placed() {
+        let found = relief(&hilly()).expect("a line with a hill in it");
+        assert!((found.climb_m - 6.0).abs() < 0.01, "{found:?}");
+        assert!((found.up.percent - 6.0).abs() < 0.05, "{found:?}");
+        assert!((0.3..0.4).contains(&found.up.at), "{found:?}");
+        assert!((found.down.percent - 3.0).abs() < 0.05, "{found:?}");
+        assert!((0.6..0.8).contains(&found.down.at), "{found:?}");
+    }
+
+    #[test]
+    fn a_line_that_is_not_one_has_no_hills() {
+        assert_eq!(relief(&[]), None);
+        assert_eq!(relief(&hilly()[..20]), None);
+        let mut broken = hilly();
+        broken[70].y = f32::NAN;
+        assert_eq!(relief(&broken), None);
+        let mut nowhere = hilly();
+        for one in &mut nowhere {
+            one.metres = 0.0;
+        }
+        assert_eq!(relief(&nowhere), None);
+        let level: Vec<_> = hilly()
+            .into_iter()
+            .map(|one| LinePoint { y: 3.0, ..one })
+            .collect();
+        let flat = relief(&level).expect("a level circuit is a circuit");
+        assert_eq!((flat.climb_m, flat.up.percent), (0.0, 0.0));
+    }
 
     #[test]
     fn a_section_that_wraps_the_line_still_holds_both_ends() {
@@ -360,6 +471,24 @@ impl CarData {
             .iter()
             .copied()
             .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Brake horsepower against revs, worked out from the torque where the car
+    /// ships only that. Empty for a car that says nothing of its engine.
+    pub fn power_curve(&self) -> Vec<(f32, f32)> {
+        // Newton-metres times revs a minute, over this, is brake horsepower.
+        const TO_BHP: f32 = 7_120.8;
+        let known = |curve: &[(f32, f32)]| curve.iter().any(|(_, value)| *value > 0.0);
+        if known(&self.power) {
+            return self.power.clone();
+        }
+        if !known(&self.torque) {
+            return Vec::new();
+        }
+        self.torque
+            .iter()
+            .map(|(revs, torque)| (*revs, revs * torque / TO_BHP))
+            .collect()
     }
 
     /// The revs it makes most power at, which is not the same place and is the

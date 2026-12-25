@@ -402,6 +402,27 @@ pub fn car_data(id: &str, car: &str) -> crate::track::CarData {
     }
 }
 
+/// What the game itself calls a car, where it is installed and says so. One
+/// small file, unlike [`car_data`], which reads the model too.
+pub fn car_name(id: &str, car: &str) -> Option<String> {
+    let install = install_of(id)?;
+    let name = crate::games::assetto_corsa::tracks::read_car_card(&install, car).name;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The same of a circuit, or of one layout of it.
+pub fn circuit_name(id: &str, circuit: &str, layout: &str) -> Option<String> {
+    crate::games::assetto_corsa::tracks::read_circuit_name(&install_of(id)?, circuit, layout)
+}
+
+/// Where the one game that keeps such names is.
+fn install_of(id: &str) -> Option<std::path::PathBuf> {
+    (by_id(id)?.id == super::assetto_corsa::GAME_ID)
+        .then(|| crate::games::assetto_corsa::paths::ac_install_root(None))
+        .flatten()
+}
+
 /// Every game this build can actually read, in the order they are offered.
 pub fn selectable() -> Vec<&'static Game> {
     playable().collect()

@@ -251,6 +251,31 @@ impl RecordManager {
         .map(|rec| rec.time_ms)
     }
 
+    /// What a lap here is measured against when it is not one of the driver's
+    /// own: the table this program comes with, or an estimate where the length
+    /// of the circuit is known. `None` rather than a round number made of
+    /// nothing.
+    pub fn against(
+        &self,
+        car_id: &str,
+        track_name: &str,
+        track_config: &str,
+        track_len_m: f32,
+    ) -> Option<(i32, crate::bests::Origin)> {
+        // This layout and no other: the time of the long one is nothing to
+        // measure a lap of the short one by.
+        let key = format!("{car_id}|{track_name}|{track_config}");
+        if let Some(ms) = self.static_db.get(&key) {
+            return Some((*ms, crate::bests::Origin::Table));
+        }
+        (track_len_m > 0.0).then(|| {
+            (
+                self.calculate_theoretical_time_guess(car_id, track_len_m),
+                crate::bests::Origin::Estimate,
+            )
+        })
+    }
+
     pub fn get_or_calculate_record(
         &mut self,
         car_id: &str,

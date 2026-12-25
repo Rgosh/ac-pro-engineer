@@ -174,7 +174,7 @@ fn render_advice(f: &mut Frame<'_>, area: Rect, app: &AppState, report: &Report,
         .border_style(Style::default().fg(app.ui_state.get_color(&theme.border)))
         .title(" WHAT TO WORK ON ".tr(is_ru).to_string());
 
-    let advice = report.advice();
+    let advice = report.advice_in(is_ru);
     if advice.is_empty() {
         f.render_widget(
             Paragraph::new(

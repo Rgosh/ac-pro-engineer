@@ -17,8 +17,10 @@ pub mod games;
 pub mod advice_order;
 pub mod analyzer;
 pub mod atomic_file;
+pub mod bests;
 pub mod braking;
 pub mod broadcast;
+pub mod case;
 pub mod checksum;
 pub mod coach;
 pub mod confidence;
@@ -36,6 +38,8 @@ pub mod engineer;
 /// not — see the module note.
 pub mod first_hour;
 pub mod followup;
+/// The force a wheel was sent over a lap, and how much of it was cut.
+pub mod force;
 pub mod glossary;
 pub mod grip;
 pub mod guide;
@@ -71,6 +75,7 @@ pub mod ring_buffer;
 pub mod rivals;
 pub mod session_info;
 pub mod session_report;
+pub mod setup_advice;
 pub mod setup_compare;
 pub mod setup_manager;
 pub mod setup_words;
@@ -88,5 +93,7 @@ pub mod track;
 /// Whether this process is a test, which must not speak or be seen.
 pub mod under_test;
 pub mod updater;
+/// The four wheels now: every number against its norm, and one answer.
+pub mod wheels;
 
 pub use ring_buffer::RingBuffer;

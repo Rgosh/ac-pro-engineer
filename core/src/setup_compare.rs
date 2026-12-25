@@ -438,9 +438,13 @@ fn shown(key: &str, unit: &'static str, adjustment: Option<&Adjustment>, read: f
     let (number, unit) = match (form, adjustment) {
         (Some(Form::Click | Form::Steps), _) if key != "ENGINE_LIMITER" => (read, "clicks"),
         (Some(form), Some(adjustment)) => (adjustment.as_value(read, form), unit),
-        // Without the car's sheet a camber is still known to be in tenths,
-        // and nothing else is known to be in anything.
+        // Without the car's sheet a camber is still known to be in tenths, and
+        // the rest is known to be in something only where the number could not
+        // be a place in a list.
         _ if key.starts_with("CAMBER") && read.abs() > 15.0 => (read / 10.0, unit),
+        _ if key.starts_with("PRESSURE_") && (15.0..=60.0).contains(&read) => (read, unit),
+        _ if key == "FRONT_BIAS" && (40.0..=85.0).contains(&read) => (read, unit),
+        _ if key == "FUEL" => (read, unit),
         _ => (read, ""),
     };
     let text = match key.starts_with("CAMBER") {
@@ -491,13 +495,24 @@ fn travel(adjustment: &Adjustment, unit: &'static str, from: f64, to: f64) -> Op
 /// numbers are then shown as the file has them and in no unit.
 pub fn compare(sheet: Option<&[Adjustment]>, from: &str, to: &str) -> Comparison {
     let (from, to) = (read_values(from), read_values(to));
-    compare_values(sheet, &from, &to)
+    compare_values(sheet, &from, &to, false)
 }
 
+/// Every setting of one setup, in the lines and the order a comparison has:
+/// `from` and `to` are the same, and `travel` is where the setting stands.
+pub fn contents(sheet: Option<&[Adjustment]>, text: &str) -> Vec<Change> {
+    let read = read_values(text);
+    let mut lines = compare_values(sheet, &read, &read, true).changes;
+    lines.iter_mut().for_each(|line| line.up = None);
+    lines
+}
+
+/// `everything` is the ones both agree on too.
 fn compare_values(
     sheet: Option<&[Adjustment]>,
     from: &BTreeMap<String, f64>,
     to: &BTreeMap<String, f64>,
+    everything: bool,
 ) -> Comparison {
     let mut out = Comparison::default();
     // A family's changes, a wheel each; whatever is not a wheel's is alone.
@@ -515,7 +530,9 @@ fn compare_values(
         let is = shown(key, unit, adjustment, *is);
         if (was.number - is.number).abs() < 1e-6 {
             out.same += 1;
-            continue;
+            if !everything {
+                continue;
+            }
         }
         match wheel {
             Some(wheel) => {
@@ -640,7 +657,8 @@ fn wing(name: String) -> String {
 /// What is different between two setups a game saved in its own words —
 /// rFactor 2's and Le Mans Ultimate's.
 ///
-/// The names are the file's: which of them mean what changes from car to car.
+/// The values are the file's own words. So are the names of the settings this
+/// program has no word for.
 pub fn compare_words(from: &SetupWords, to: &SetupWords) -> Comparison {
     let mut out = Comparison::default();
     let diffs = from.differences(to);
@@ -656,44 +674,114 @@ pub fn compare_words(from: &SetupWords, to: &SetupWords) -> Comparison {
             out.only_one_says += 1;
             continue;
         };
-        let place = match diff.section.as_str() {
-            "FRONTLEFT" => Place::FrontLeft,
-            "FRONTRIGHT" => Place::FrontRight,
-            "REARLEFT" => Place::RearLeft,
-            "REARRIGHT" => Place::RearRight,
-            _ => Place::Car,
-        };
-        // Both sides of an axle saying the same is one line. The file lists
-        // left and then right, so the one to join is already here.
-        let other_side = match place {
-            Place::FrontRight => Some((Place::FrontLeft, Place::Front)),
-            Place::RearRight => Some((Place::RearLeft, Place::Rear)),
-            _ => None,
-        };
-        let key = format!("{}/{}", diff.section, diff.name);
-        if let Some((left, both)) = other_side
-            && let Some(line) = out.changes.iter_mut().find(|line| {
-                line.place == left && line.name == diff.name && line.from == was && line.to == is
-            })
-        {
-            line.place = both;
-            line.keys.push(key);
-            continue;
-        }
-        out.changes.push(Change {
-            group: Group::Other,
-            place,
-            name: diff.name,
-            means: None,
-            from: was,
-            to: is,
-            unit: "",
-            up: None,
-            travel: None,
-            keys: vec![key],
-        });
+        worded(&mut out.changes, &diff.section, diff.name, was, is);
     }
+    in_order(&mut out.changes);
     out
+}
+
+/// [`contents`] of a setup saved in the game's own words.
+pub fn contents_words(setup: &SetupWords) -> Vec<Change> {
+    let mut lines = Vec::new();
+    for one in setup.applying() {
+        let (was, is) = (one.words.clone(), one.words.clone());
+        worded(&mut lines, &one.section, one.name().to_string(), was, is);
+    }
+    in_order(&mut lines);
+    lines
+}
+
+/// The settings both games have, by rFactor 2's name for each, and the end of
+/// the car that is in the name itself. Only what the same word means on any
+/// car: what is not here keeps the name its file gives it.
+const WORDED: &[(&str, Place, &str)] = &[
+    ("Pressure", Place::Car, "PRESSURE"),
+    ("RearBrake", Place::Car, "FRONT_BIAS"),
+    ("BrakePressure", Place::Car, "BRAKE_POWER_MULT"),
+    ("FW", Place::Car, "WING_1"),
+    ("RW", Place::Car, "WING_2"),
+    ("FrontAntiSway", Place::Front, "ARB_FRONT"),
+    ("RearAntiSway", Place::Rear, "ARB_REAR"),
+    ("Spring", Place::Car, "SPRING_RATE"),
+    ("RideHeight", Place::Car, "ROD_LENGTH"),
+    ("Camber", Place::Car, "CAMBER"),
+    ("FrontToeIn", Place::Front, "TOE_OUT"),
+    ("RearToeIn", Place::Rear, "TOE_OUT"),
+    ("SlowBump", Place::Car, "DAMP_BUMP"),
+    ("SlowRebound", Place::Car, "DAMP_REBOUND"),
+    ("FastBump", Place::Car, "DAMP_FAST_BUMP"),
+    ("FastRebound", Place::Car, "DAMP_FAST_REBOUND"),
+    ("DiffPower", Place::Car, "DIFF_POWER"),
+    ("DiffCoast", Place::Car, "DIFF_COAST"),
+    ("DiffPreload", Place::Car, "DIFF_PRELOAD"),
+    ("RevLimit", Place::Car, "ENGINE_LIMITER"),
+    ("AntilockBrakeSystemMap", Place::Car, "ABS"),
+    ("TractionControlMap", Place::Car, "TRACTION_CONTROL"),
+    ("Fuel", Place::Car, "FUEL"),
+];
+
+/// In the order a garage is walked through; what nobody here has a word for
+/// stays as its file lists it, last.
+fn in_order(lines: &mut [Change]) {
+    lines.sort_by_key(|line| line.group);
+}
+
+/// One more line in the game's words. Both sides of an axle saying the same is
+/// one line: the file lists left and then right, so the one to join is already
+/// there.
+fn worded(lines: &mut Vec<Change>, section: &str, name: String, was: String, is: String) {
+    let place = match section {
+        "FRONTLEFT" => Place::FrontLeft,
+        "FRONTRIGHT" => Place::FrontRight,
+        "REARLEFT" => Place::RearLeft,
+        "REARRIGHT" => Place::RearRight,
+        _ => Place::Car,
+    };
+    let other_side = match place {
+        Place::FrontRight => Some((Place::FrontLeft, Place::Front)),
+        Place::RearRight => Some((Place::RearLeft, Place::Rear)),
+        _ => None,
+    };
+    let key = format!("{section}/{name}");
+    let same_as = WORDED.iter().find(|(theirs, ..)| *theirs == name);
+    let known = same_as.and_then(|(_, _, key)| KNOWN.iter().find(|known| known.key == *key));
+    let name = match (known, name.strip_prefix("Gear")) {
+        (Some(known), _) if known.key == "WING_1" => "Front wing".to_string(),
+        (Some(known), _) if known.key == "WING_2" => "Rear wing".to_string(),
+        (Some(known), _) => known.name.to_string(),
+        (None, Some(gear)) if gear.parse::<u8>().is_ok() => format!("Gear {gear}"),
+        _ => name,
+    };
+    let place = match same_as {
+        Some((_, end, _)) if place == Place::Car => *end,
+        _ => place,
+    };
+    let gear = name.starts_with("Gear ");
+    if let Some((left, both)) = other_side
+        && let Some(line) = lines.iter_mut().find(|line| {
+            line.place == left && line.name == name && line.from == was && line.to == is
+        })
+    {
+        line.place = both;
+        line.keys.push(key);
+        return;
+    }
+    lines.push(Change {
+        group: match known {
+            Some(known) => known.group,
+            None if gear => Group::Drivetrain,
+            None => Group::Other,
+        },
+        place,
+        name,
+        means: known.map(|known| known.means).or(gear.then_some(GEAR)),
+        from: was,
+        to: is,
+        unit: "",
+        up: None,
+        travel: None,
+        keys: vec![key],
+    });
 }
 
 /// A setup with the engineer's changes in it, ready to be saved beside the

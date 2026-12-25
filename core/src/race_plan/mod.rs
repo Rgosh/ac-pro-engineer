@@ -267,6 +267,42 @@ pub struct Plan {
     pub borderline: bool,
 }
 
+impl Plan {
+    /// Whether the two are one race to the driver: the same laps, the same
+    /// stops on them, and the same fuel to a litre.
+    pub fn drives_like(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 0.5;
+        self.laps == other.laps
+            && near(self.fuel_l, other.fuel_l)
+            && self.stops.len() == other.stops.len()
+            && self.stops.iter().zip(&other.stops).all(|(one, two)| {
+                one.lap == two.lap
+                    && one.tyres == two.tyres
+                    && near(one.leave_with_l, two.leave_with_l)
+            })
+    }
+
+    /// The tank from here to the flag, corner by corner: the lap and the
+    /// litres, twice at a stop — as the car comes in and as it leaves.
+    ///
+    /// `stops` are this plan's own, or what [`live::Live::ahead`] makes of
+    /// them once a race is running.
+    pub fn fuel_line(&self, stops: &[Stop]) -> Vec<(u32, f64)> {
+        let mut line = Vec::with_capacity(stops.len() * 2 + 2);
+        let (mut lap, mut litres) = (self.from_lap, self.fuel_l);
+        line.push((lap, litres));
+        for stop in stops {
+            litres -= self.burn_l * f64::from(stop.lap.saturating_sub(lap));
+            line.push((stop.lap, litres.max(0.0)));
+            (lap, litres) = (stop.lap, stop.leave_with_l);
+            line.push((lap, litres));
+        }
+        litres -= self.burn_l * f64::from(self.laps.saturating_sub(lap));
+        line.push((self.laps, litres.max(0.0)));
+        line
+    }
+}
+
 /// Why there is no plan. Every one of these is a sentence in [`say`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cannot {
@@ -347,7 +383,47 @@ pub struct Plans {
     pub confidence: Confidence,
 }
 
+/// What a plan costs against the quickest one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Behind {
+    /// The same stops, or the same time to a second.
+    Nothing,
+    Seconds(f64),
+    /// In a race to a clock a slower plan may drive fewer laps, and then the
+    /// seconds to the flag are of two different races and say nothing.
+    Laps(u32),
+}
+
 impl Plans {
+    /// What `plan` costs against the quickest. **By laps first**: a race to a
+    /// clock is won by going further and not by finishing sooner.
+    pub fn behind(&self, plan: &Plan) -> Behind {
+        let Some(quickest) = self.of(Kind::Fastest) else {
+            return Behind::Nothing;
+        };
+        if plan.laps != quickest.laps {
+            return Behind::Laps(quickest.laps.abs_diff(plan.laps));
+        }
+        let seconds = plan.total_s - quickest.total_s;
+        match seconds >= 0.5 {
+            true => Behind::Seconds(seconds),
+            false => Behind::Nothing,
+        }
+    }
+
+    /// The plans a driver could tell apart, the quickest first. The fewest
+    /// stops and the safest are often the quickest one over again, and three
+    /// lines saying one thing are not a choice.
+    pub fn apart(&self) -> Vec<&Plan> {
+        let mut out: Vec<&Plan> = Vec::with_capacity(self.plans.len());
+        for plan in &self.plans {
+            if !out.iter().any(|one| one.drives_like(plan)) {
+                out.push(plan);
+            }
+        }
+        out
+    }
+
     pub fn of(&self, kind: Kind) -> Option<&Plan> {
         self.plans.iter().find(|plan| plan.kind == kind)
     }

@@ -321,7 +321,7 @@ mod tests {
                 ("acevo_pmf_static", 208)
             ]
         );
-        assert_eq!(pages_of(2_399_420), [("LMU_Data", 324_820)]);
+        assert_eq!(pages_of(2_399_420), [("LMU_Data", 324_824)]);
         assert_eq!(pages_of(266_410), [("IRSDKMemMapFileName", 1_191_936)]);
         assert_eq!(pages_of(1_066_890), [("$pcars2$", 20_700)]);
         assert_eq!(pages_of(244_210), [], "not a draft's to say");

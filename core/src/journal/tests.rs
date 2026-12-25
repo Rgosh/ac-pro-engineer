@@ -116,6 +116,21 @@ fn early_into_one() -> Vec<LapData> {
         .collect()
 }
 
+/// A lap whose trace cannot be read is left out, and the laps after it keep
+/// their own numbers.
+#[test]
+fn a_time_through_a_corner_names_the_lap_it_was_driven_on() {
+    let mut laps = early_into_one();
+    laps[1].telemetry_trace.clear();
+    let found = crate::repeatability::of_session(&laps).expect("four laps can be read");
+    assert_eq!(found.lap_numbers, [1, 3, 4, 5]);
+    let first = &found.sections[0];
+    assert!((first.apex - CORNERS[0].0).abs() < 0.01, "{}", first.apex);
+    assert_eq!(first.times.len(), 4);
+    let (on, ms) = first.times[first.best_on];
+    assert_eq!((found.lap_numbers[on], ms), (1, first.best_ms));
+}
+
 fn page(laps: &[LapData]) -> Session {
     summarise(&place(), laps, Capabilities::default()).expect("laps were timed")
 }
@@ -154,6 +169,10 @@ fn the_plan_asks_for_what_the_coach_asks_for() {
         let task = plan.tasks.first().expect("a corner that keeps coming back");
         assert_eq!(task.corner, Some(said.corner));
         assert_eq!(task.what, said.instruction);
+        // Shorter, and still the same instruction.
+        assert_eq!(task.title, said.instruction);
+        assert!(task.short.chars().count() < task.title.chars().count());
+        assert_eq!(task.seen, Some((3, 3)));
     }
 }
 
@@ -175,6 +194,8 @@ fn an_out_lap_and_a_cut_lap_are_listed_and_not_counted() {
     let page = page(&laps);
     assert_eq!((page.laps, page.racing_laps), (7, 5));
     assert_eq!(page.times.len(), 7);
+    let counted = page.times.iter().filter(|lap| page.counts(lap)).count();
+    assert_eq!(counted, page.racing_laps);
     assert_eq!(page.best_ms, Some(laps[0].lap_time_ms));
     assert_eq!(page.typical_ms, Some(laps[1].lap_time_ms));
 }
@@ -235,6 +256,7 @@ fn a_steady_fall_is_an_improvement_of_the_right_size() {
         trend(&falling, &EXACT[..6]),
         Trend::Better {
             by_ms: 504,
+            spread_ms: 19,
             over: 6
         }
     );
@@ -244,6 +266,7 @@ fn a_steady_fall_is_an_improvement_of_the_right_size() {
         trend(&rising, &EXACT[..6]),
         Trend::Worse {
             by_ms: 504,
+            spread_ms: 19,
             over: 6
         }
     );
@@ -426,6 +449,7 @@ fn the_check_in_the_plan_is_the_rule_that_ends_it() {
     let mut sessions = vec![session("x", vec![corner(1, 0.2, 80.0, 200)]); 3];
     let read = plan::read(&Journal::of(sessions.clone()), &at("x"), false);
     assert!(read.2.tasks[0].check.contains("0.10 s"), "{:?}", read.2);
+    assert_eq!(read.2.tasks[0].done, "under 0.10 s, two sessions running");
     sessions.extend(vec![session("x", vec![corner(1, 0.2, 80.0, 100)]); 2]);
     let after = plan::read(&Journal::of(sessions), &at("x"), false);
     assert_eq!(after.0.fixed.len(), 1);
@@ -444,6 +468,22 @@ fn the_plan_is_three_things_at_most_and_the_dearest_first() {
     let numbers: Vec<_> = plan.tasks.iter().map(|task| task.corner).collect();
     assert_eq!(numbers, [Some(6), Some(5), Some(4)]);
     assert_eq!(plan.instead, None);
+}
+
+/// What one evening was lost in: the dear ones, and none that is not worth a
+/// word.
+#[test]
+fn a_session_names_only_the_corners_that_cost_it() {
+    let page = session(
+        "x",
+        vec![
+            corner(1, 0.2, 80.0, WORTH_MS),
+            corner(2, 0.4, 80.0, WORTH_MS - 1),
+            corner(3, 0.6, 80.0, 200),
+        ],
+    );
+    let named: Vec<usize> = page.costly().iter().map(|one| one.number).collect();
+    assert_eq!(named, [3, 1]);
 }
 
 /// Laps all over the place are something to work on, once.
@@ -610,8 +650,16 @@ fn every_phrase_on_the_screens_has_its_russian() {
             spread_ms: 2,
             over: 5,
         },
-        Trend::Better { by_ms: 9, over: 5 },
-        Trend::Worse { by_ms: 9, over: 5 },
+        Trend::Better {
+            by_ms: 9,
+            spread_ms: 2,
+            over: 5,
+        },
+        Trend::Worse {
+            by_ms: 9,
+            spread_ms: 2,
+            over: 5,
+        },
     ] {
         assert_ne!(trend.pace(true), trend.pace(false));
         assert_ne!(trend.steadiness(true), trend.steadiness(false));
