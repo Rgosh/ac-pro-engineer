@@ -6,7 +6,9 @@
 //! file none of that is true of anything.
 
 use super::structs::{AcGraphics, AcPhysics, AcStatic};
-use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionKind, Status};
+use crate::games::reading::{
+    Car, FL, Fixed, Name, RL, Reading, Session, SessionKind, Status, leaning_in,
+};
 
 /// AC's tread temperatures, put on the car's own inner/outer scale.
 ///
@@ -16,10 +18,9 @@ use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionK
 /// edge on the right of the car is the outer edge on the left. Passed through
 /// as named, every left-hand tyre had its two shoulders the wrong way round.
 ///
-/// This is the same property of Assetto Corsa that
-/// [`Engineer::camber_degrees`] already compensates for — it negates the
-/// right-hand corners because the same setting reads -0.023 rad on the left
-/// and +0.021 on the right. A quantity that has a direction across the car is
+/// This is the same property of Assetto Corsa that [`leaning_in`] already
+/// compensates for — it negates the right-hand corners because the same
+/// setting reads -0.023 rad on the left and +0.021 on the right. A quantity that has a direction across the car is
 /// mirrored between the sides; the camber reader knew and this one did not.
 ///
 /// What it cost, and it is not a display fault: every camber verdict is inner
@@ -35,8 +36,6 @@ use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionK
 ///
 /// Competizione needs none of this: it publishes zeros for all three, which
 /// `Capabilities::tyre_edge_temps` already says.
-///
-/// [`Engineer::camber_degrees`]: crate::engineer::Engineer::camber_degrees
 fn tread_across_the_car(inner: [f32; 4], outer: [f32; 4]) -> ([f32; 4], [f32; 4]) {
     let (mut inner, mut outer) = (inner, outer);
     for wheel in [FL, RL] {
@@ -105,7 +104,7 @@ impl From<&AcPhysics> for Car {
             // Not published by this game; `brake_wear` says so.
             brake_pad_mm: [0.0; 4],
             brake_disc_mm: [0.0; 4],
-            camber_rad: p.camber_rad,
+            camber_rad: leaning_in(p.camber_rad),
             suspension_travel: p.suspension_travel,
             ride_height_m: p.ride_height,
 

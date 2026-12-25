@@ -250,8 +250,9 @@ playable since then**; the pages are in `tests_suite/src/assetto_corsa_evo_pages
   place counts from nought, `padLife` is metres of pad and `discLife` repeats it,
   the longitudinal g is the third of the three and not the second.
 - The static page is written once for an event. Its session is number 0,
-  "Practice", in the qualifying and in the race after it. A race has
-  `total_lap` above nought and `lights_on` at −1.
+  "Practice", in the qualifying and in the race after it. A race of
+  laps has `total_lap` above nought; `lights_on` is −1 in it and stays so in the
+  practice of an event begun again, so it says nothing.
 - Published and always nought: tyre wear, the number of tyres off the track, the
   gaps ahead and behind, and the tread's temperatures on the physics page. The
   graphics page has those, as the left edge and the right one of every tyre and

@@ -2091,23 +2091,15 @@ impl Engineer {
         push(&worn, Severity::Warning);
     }
 
-    /// The camber a wheel is running, in degrees, in the car's frame rather
-    /// than the wheel's own.
+    /// The camber a wheel is running, in degrees: below nought the top of the
+    /// tyre leans in, on either side of the car.
     ///
-    /// AC publishes `camberRAD` per wheel, and the two sides mirror each other:
-    /// an abarth500 sitting in the pits with the same setting on both front
-    /// wheels reads -0.023 rad on the left and +0.021 on the right. Negating
-    /// the right-hand corners puts all four on one scale, where negative means
-    /// the top of the tyre leans in — which is what a driver means by camber.
-    /// Public because the probe prints it beside the tread it explains: the
-    /// mirrored sign is the kind of thing a second copy gets wrong.
+    /// Nothing is turned here. A game that mirrors the sides is put right by
+    /// its reader; turning them here as well had the front pair of an rFactor 2
+    /// car, which does not, average out at nought.
+    /// Public because the probe prints it beside the tread it explains.
     pub fn camber_degrees(car: &Car, corner: usize) -> f32 {
-        let sign = if corner == 1 || corner == 3 {
-            -1.0
-        } else {
-            1.0
-        };
-        car.camber_rad[corner].to_degrees() * sign
+        car.camber_rad[corner].to_degrees()
     }
 
     /// Cornering ticks needed before the camber average is worth publishing.
@@ -4428,9 +4420,9 @@ mod tests {
             tyre_temp_outer_c: [94.0; 4],
             camber_rad: [
                 (-1.5f32).to_radians(),
-                1.5f32.to_radians(),
                 (-1.5f32).to_radians(),
-                1.5f32.to_radians(),
+                (-1.5f32).to_radians(),
+                (-1.5f32).to_radians(),
             ],
             ..Default::default()
         };
@@ -4596,28 +4588,25 @@ mod tests {
         }
     }
 
-    /// AC reports camber in each wheel's own frame, so the two sides mirror.
-    /// Reading them raw makes a symmetric car look like it has +1.5° on the
-    /// right, which is a car about to spin rather than a normal setup.
+    /// Turned once, by the reader of a game that mirrors the sides, and not
+    /// again here: rFactor 2 reads below nought on all four as it is.
     #[test]
     fn the_two_sides_of_the_car_report_camber_on_one_scale() {
-        let car = Car {
-            camber_rad: [
-                (-1.3f32).to_radians(),
-                1.3f32.to_radians(),
-                (-2.0f32).to_radians(),
-                2.0f32.to_radians(),
-            ],
+        let mirrored = [-1.3f32, 1.3, -2.0, 2.0].map(f32::to_radians);
+        let assetto = Car {
+            camber_rad: crate::games::reading::leaning_in(mirrored),
             ..Default::default()
         };
-        for corner in 0..4 {
-            assert!(
-                Engineer::camber_degrees(&car, corner) < 0.0,
-                "corner {corner} reads positive on a car with negative camber"
-            );
+        let rfactor = Car {
+            camber_rad: [-1.3f32, -1.3, -2.0, -2.0].map(f32::to_radians),
+            ..Default::default()
+        };
+        for car in [assetto, rfactor] {
+            for (corner, camber) in [-1.3, -1.3, -2.0, -2.0].into_iter().enumerate() {
+                let read = Engineer::camber_degrees(&car, corner);
+                assert!((read - camber).abs() < 0.01, "corner {corner}: {read}");
+            }
         }
-        assert!((Engineer::camber_degrees(&car, 0) + 1.3).abs() < 0.01);
-        assert!((Engineer::camber_degrees(&car, 1) + 1.3).abs() < 0.01);
     }
 
     /// Four corners of one problem used to be four recommendations, which is

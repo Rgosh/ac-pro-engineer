@@ -3,7 +3,7 @@
 use super::layout::{fixed as fx, graphics as gx, physics as ph};
 use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::page::{f32_at, f32s_at, i32_at, text_at, u8_at, u32_at};
-use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status};
+use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status, leaning_in};
 
 /// Every name on these pages is 33 bytes, terminator included.
 const NAME: usize = 33;
@@ -17,12 +17,14 @@ fn status_of(raw: i32) -> Status {
     }
 }
 
-/// **A race is told by its laps, or its start lights.** The page with the session's number and name
+/// **A race is told by its laps.** The page with the session's number and name
 /// is written when the event is loaded and never again: all through a race
 /// weekend it says number 0, "Practice". So a qualifying session after a
-/// practice reads as practice, which asks the engineer for the same things.
+/// practice reads as practice, which asks the engineer for the same things —
+/// and so does a race against the clock, which nothing here tells apart. The
+/// start lights do not: they stay as the last race left them.
 fn session_kind_of(g: &[u8], s: &[u8]) -> SessionKind {
-    if i32_at(g, gx::TOTAL_LAPS) > 0 || i32_at(g, gx::START_LIGHTS) != 0 {
+    if i32_at(g, gx::TOTAL_LAPS) > 0 {
         return SessionKind::Race;
     }
     let name = text_at(s, fx::SESSION_NAME, NAME).to_ascii_lowercase();
@@ -30,6 +32,7 @@ fn session_kind_of(g: &[u8], s: &[u8]) -> SessionKind {
     match i32_at(s, fx::SESSION) {
         _ if is("practice") || is("warm") => SessionKind::Practice,
         _ if is("quali") => SessionKind::Qualifying,
+        _ if is("race") => SessionKind::Race,
         0 => SessionKind::TimeAttack,
         1 => SessionKind::Race,
         2 => SessionKind::HotStint,
@@ -79,7 +82,7 @@ fn car_of(p: &[u8], g: &[u8]) -> Car {
         tyre_temp_outer_c: tread(|left| if left { 0 } else { 2 }),
         brake_temp_c: f32s_at(p, ph::BRAKE_TEMP),
         brake_pad_mm: f32s_at::<4>(p, ph::PAD).map(|metres| metres * 1000.0),
-        camber_rad: f32s_at(p, ph::CAMBER),
+        camber_rad: leaning_in(f32s_at(p, ph::CAMBER)),
         suspension_travel: f32s_at(p, ph::SUSPENSION_TRAVEL),
         ride_height_m: f32s_at(p, ph::RIDE_HEIGHT),
         brake_bias: f32_at(p, ph::BRAKE_BIAS),
@@ -374,7 +377,7 @@ pub mod tests {
                 wheel_load: wheels(11.0),
                 tyre_pressure_psi: wheels(21.0),
                 tyre_core_temp_c: wheels(31.0),
-                camber_rad: wheels(41.0),
+                camber_rad: leaning_in(wheels(41.0)),
                 suspension_travel: wheels(51.0),
                 brake_temp_c: wheels(61.0),
                 brake_pad_mm: [0.03f32, 0.029, 0.028, 0.027].map(|metres| metres * 1000.0),
@@ -512,18 +515,16 @@ pub mod tests {
             ]
         );
         assert_eq!(
-            ["Practice", "Qualifying", "Warmup"].map(|name| session(&g, 0, name)),
+            ["Practice", "Qualifying", "Warmup", "Race"].map(|name| session(&g, 0, name)),
             [
                 SessionKind::Practice,
                 SessionKind::Qualifying,
-                SessionKind::Practice
+                SessionKind::Practice,
+                SessionKind::Race
             ]
         );
-        for (race, value) in [(gx::TOTAL_LAPS, 10i32), (gx::START_LIGHTS, -1)] {
-            put(&mut g, race, value.to_le_bytes());
-            assert_eq!(session(&g, 0, "Practice"), SessionKind::Race);
-            put(&mut g, race, 0i32.to_le_bytes());
-        }
+        put(&mut g, gx::TOTAL_LAPS, 10i32.to_le_bytes());
+        assert_eq!(session(&g, 0, "Practice"), SessionKind::Race);
     }
 
     /// An empty slot in the list has the id of a player who is not in it.

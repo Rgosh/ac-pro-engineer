@@ -69,6 +69,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **rFactor 2: the camber the advice names.** The game gives the same sign on
+  both sides of the car and Assetto Corsa mirrors them; the program turned the
+  right-hand wheels in both, so for a pair of wheels it named a camber near
+  nought. Every screen now has one scale: below nought the top of the tyre leans
+  in, on all four. Assetto Corsa's saved laps are put right as they are opened.
 - **The gear in the overlay was one too low.**
 - **A lap joined halfway is not kept.** Opened in the last corners of a lap,
   the program took the game's time for a whole one, and with it a record, the

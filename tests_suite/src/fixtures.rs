@@ -74,9 +74,9 @@ impl TelemetrySessionFixture {
                     tyre_temp_outer_c: [inner + 4.0; 4],
                     camber_rad: [
                         (-1.5f32).to_radians(),
-                        1.5f32.to_radians(),
+                        (-1.5f32).to_radians(),
                         (-2.2f32).to_radians(),
-                        2.2f32.to_radians(),
+                        (-2.2f32).to_radians(),
                     ],
                     // Fuel consumption
                     fuel_litres: (50.0 - total_time * 0.02).max(1.0),

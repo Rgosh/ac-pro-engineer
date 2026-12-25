@@ -78,9 +78,6 @@ pub mod graphics {
     pub const TIME_LEFT_MS: usize = 2_476 + 48;
     /// Nought outside a race.
     pub const TOTAL_LAPS: usize = 2_476 + 68;
-    /// How many start lights are lit; −1 before and after them, all through a
-    /// race, and nought in a session that has none.
-    pub const START_LIGHTS: usize = 2_476 + 76;
     pub const DRIVER_NAME: usize = 3_020;
     pub const DRIVER_SURNAME: usize = 3_053;
     pub const CAR_MODEL: usize = 3_086;

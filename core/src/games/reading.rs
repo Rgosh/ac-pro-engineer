@@ -269,6 +269,9 @@ pub struct Car {
     pub brake_pad_mm: [f32; 4],
     /// Brake disc thickness left, in millimetres, per wheel. Same gate.
     pub brake_disc_mm: [f32; 4],
+    /// Camber, on one scale for all four wheels: below nought the top of the
+    /// tyre leans in towards the car. A game that mirrors the two sides is put
+    /// right by its reader, with [`leaning_in`].
     pub camber_rad: [f32; 4],
     pub suspension_travel: [f32; 4],
     /// Front and rear, in metres.
@@ -651,6 +654,19 @@ impl Reading {
         }
         self
     }
+}
+
+/// The camber of a game that has the two sides mirrored, on the program's own
+/// scale.
+///
+/// Assetto Corsa and AC EVO publish the lean in the world's sense: an
+/// abarth500 in the pits with the same setting on both front wheels reads
+/// -0.023 rad on the left and +0.021 on the right. rFactor 2 and Le Mans
+/// Ultimate need none of this: theirs is outwards on either side already.
+pub fn leaning_in(mirrored: [f32; 4]) -> [f32; 4] {
+    let [front_left, front_right, rear_left, rear_right] = mirrored;
+    // From nought, so that a game with none has 0 on the right and not -0.
+    [front_left, 0.0 - front_right, rear_left, 0.0 - rear_right]
 }
 
 #[cfg(test)]

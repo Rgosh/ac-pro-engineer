@@ -131,7 +131,18 @@ fn is_an_old_rfactor2_lap(lap: &LapData) -> bool {
 /// The lap in the program's own axes, turned if it was saved in the others.
 ///
 /// Its field says so from then on, so nothing turns it a second time.
+///
+/// Assetto Corsa's old laps have their axes right and the camber of the two
+/// sides mirrored, as the game publishes it; only that game says how much grip
+/// the road has.
 fn in_our_axes(mut lap: LapData) -> LapData {
+    if !lap.z_south && lap.track_grip != 0.0 {
+        for point in &mut lap.telemetry_trace {
+            let camber = &mut point.detail.camber_rad;
+            *camber = crate::games::reading::leaning_in(*camber);
+        }
+        lap.z_south = true;
+    }
     if is_an_old_rfactor2_lap(&lap) {
         turn(&mut lap.telemetry_trace);
         (lap.bounds_min_y, lap.bounds_max_y) = (-lap.bounds_max_y, -lap.bounds_min_y);
@@ -517,6 +528,17 @@ mod tests {
         // Kept as it now is, and read again.
         let path = store.save(&turned).expect("save");
         assert_eq!(ys(&store.load_path(&path).expect("load")), [30.0, -10.0]);
+
+        // And Assetto Corsa's camber, once.
+        let leaning = |lap: &LapData| lap.telemetry_trace[0].detail.camber_rad;
+        let theirs = back(|lap| {
+            lap.track_grip = 98.0;
+            lap.telemetry_trace[0].detail.camber_rad = [-0.02, 0.02, -0.03, 0.03];
+        });
+        assert_eq!(leaning(&theirs), [-0.02, -0.02, -0.03, -0.03]);
+        let path = store.save(&theirs).expect("save");
+        let again = store.load_path(&path).expect("load");
+        assert_eq!(leaning(&again), [-0.02, -0.02, -0.03, -0.03]);
 
         for (whose, change) in [
             (

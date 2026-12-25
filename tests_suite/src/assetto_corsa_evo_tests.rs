@@ -106,6 +106,19 @@ fn the_edges_of_the_tread_are_the_inner_and_the_outer() {
     );
 }
 
+/// The game has minus on the left and plus on the right for the same lean.
+#[test]
+fn the_camber_is_on_one_scale() {
+    let page = page(include_str!("assetto_corsa_evo_pages/braking.physics.txt"));
+    let raw: [f32; 4] = std::array::from_fn(|wheel| {
+        let at = 168 + wheel * 4;
+        f32::from_le_bytes([page[at], page[at + 1], page[at + 2], page[at + 3]])
+    });
+    let read = braking().car.camber_rad;
+    assert_eq!(read, [raw[0], -raw[1], raw[2], -raw[3]]);
+    assert!(read[0] < 0.0 && read[1] < 0.0, "{read:?}");
+}
+
 /// Both to the same side as in rFactor 2.
 #[test]
 fn a_right_hander_reads_as_one() {

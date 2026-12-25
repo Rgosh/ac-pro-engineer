@@ -246,7 +246,8 @@ And three about Assetto Corsa EVO:
   has no sector times and no wind; its setups are in files this program cannot
   read.
 - **It names a session once.** After a practice it goes on calling the
-  qualifying a practice, and so does this program. A race it does tell apart.
+  qualifying a practice, and so does this program. A race is told apart by its
+  laps, and one against the clock is not yet.
 
 And three about Automobilista 2:
 

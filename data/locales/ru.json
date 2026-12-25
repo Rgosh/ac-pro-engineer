@@ -1671,7 +1671,7 @@
   "The program reads what the game publishes. While it says that it is waiting, nothing is being published, or it cannot be seen from here.": "Программа читает то, что публикует игра. Пока написано, что она ждёт, игра ничего не публикует или отсюда этого не видно.",
   "Start the game and get into a car on the track. In the menus there is nothing to read.": "Запустите игру и сядьте в машину на трассе. В меню читать нечего.",
   "Check that the game chosen here is the one that is running.": "Проверьте, что здесь выбрана та игра, которая запущена.",
-  "In Assetto Corsa, Competizione and Assetto Corsa EVO there is nothing to switch on. rFactor 2 needs a plugin. In Automobilista 2 open Options, System and set Use Shared Memory to Project CARS 2.": "В Assetto Corsa и Competizione ничего включать не нужно. Для rFactor 2 нужен плагин. В Automobilista 2 откройте Options, System и поставьте Use Shared Memory в «Project CARS 2».",
+  "In Assetto Corsa, Competizione and Assetto Corsa EVO there is nothing to switch on. rFactor 2 needs a plugin. In Automobilista 2 open Options, System and set Use Shared Memory to Project CARS 2.": "В Assetto Corsa, Competizione и Assetto Corsa EVO ничего включать не нужно. Для rFactor 2 нужен плагин. В Automobilista 2 откройте Options, System и поставьте Use Shared Memory в «Project CARS 2».",
   "Linux and Steam Deck": "Linux и Steam Deck",
   "The game runs inside Proton, and its numbers stay in there. A small bridge, wineshm.exe, carries them out.": "Игра работает внутри Proton, и её числа остаются там. Наружу их выносит небольшой мост, wineshm.exe.",
   "1. Keep wineshm.exe in the folder with the program.": "1. Держите wineshm.exe в папке с программой.",
