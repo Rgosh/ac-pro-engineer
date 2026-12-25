@@ -440,7 +440,7 @@ pub fn detect(trace: &[TelemetryPoint]) -> Vec<Corner> {
 
     for (index, point) in trace.iter().enumerate() {
         let magnitude = point.lat_g.abs();
-        let direction = if point.lat_g < 0.0 {
+        let direction = if point.lat_g > 0.0 {
             Direction::Left
         } else {
             Direction::Right
@@ -553,6 +553,37 @@ fn give_over(stretch: &mut Stretch, trace: &[TelemetryPoint]) {
     }
 }
 
+/// Which way the road went, by the car's own path over it: a heading that
+/// comes round clockwise on the map is a right-hander. `None` where a lap has
+/// no positions, or the path is as good as straight.
+fn way_round(samples: &[TelemetryPoint]) -> Option<Direction> {
+    /// Metres. Closer together than this, two positions say little of a heading.
+    const STEP_M: f32 = 2.0;
+    /// Radians, about two degrees.
+    const STRAIGHT: f32 = 0.035;
+
+    let mut from = samples.first()?;
+    let mut before: Option<(f32, f32)> = None;
+    let mut turned = 0.0f32;
+    for point in samples {
+        let step = (point.x - from.x, point.y - from.y);
+        let far = step.0.hypot(step.1);
+        if !far.is_finite() || far < STEP_M {
+            continue;
+        }
+        if let Some(last) = before {
+            // East on x and south on y, so clockwise is positive.
+            turned += (last.0 * step.1 - last.1 * step.0).atan2(last.0 * step.0 + last.1 * step.1);
+        }
+        before = Some(step);
+        from = point;
+    }
+    (turned.abs() >= STRAIGHT).then_some(match turned > 0.0 {
+        true => Direction::Right,
+        false => Direction::Left,
+    })
+}
+
 /// Measure one stretch into a [`Corner`].
 fn measure(stretch: &Stretch, trace: &[TelemetryPoint], number: usize) -> Option<Corner> {
     let samples = trace.get(stretch.start..=stretch.end)?;
@@ -580,7 +611,7 @@ fn measure(stretch: &Stretch, trace: &[TelemetryPoint], number: usize) -> Option
 
     Some(Corner {
         number,
-        direction: stretch.direction,
+        direction: way_round(samples).unwrap_or(stretch.direction),
         entry: first.distance,
         apex: slowest.distance,
         exit: last.distance,
@@ -1342,8 +1373,8 @@ mod tests {
         assert_eq!(corner.number, 1);
         assert_eq!(
             corner.direction,
-            Direction::Right,
-            "positive lat_g is right"
+            Direction::Left,
+            "positive lat_g is to the left"
         );
         assert!((corner.entry - 0.20).abs() < 0.01, "{}", corner.entry);
         assert!((corner.min_speed - 100.0).abs() < 1.0);
@@ -1365,9 +1396,32 @@ mod tests {
         let corners = detect(&trace);
 
         assert_eq!(corners.len(), 2, "{corners:?}");
-        assert_eq!(corners[0].direction, Direction::Right);
-        assert_eq!(corners[1].direction, Direction::Left);
+        assert_eq!(corners[0].direction, Direction::Left);
+        assert_eq!(corners[1].direction, Direction::Right);
         assert_eq!(corners[1].number, 2, "numbered in distance order");
+    }
+
+    /// Where the lap has a path, the path is what says it: the force is a
+    /// game's word for it, and the road cannot be the other way round.
+    #[test]
+    fn the_road_says_which_way_a_corner_goes() {
+        let mut trace = trace_with_corners(&[(0.20, 0.25, 1.2)]);
+        for clockwise in [true, false] {
+            let (mut heading, mut x, mut y) = (0.0f32, 0.0f32, 0.0f32);
+            for point in &mut trace {
+                if (0.20..=0.25).contains(&point.distance) {
+                    heading += if clockwise { 0.03 } else { -0.03 };
+                }
+                x += 4.0 * heading.cos();
+                y += 4.0 * heading.sin();
+                (point.x, point.y) = (x, y);
+            }
+            let way = match clockwise {
+                true => Direction::Right,
+                false => Direction::Left,
+            };
+            assert_eq!(detect(&trace)[0].direction, way);
+        }
     }
 
     /// A long corner that unloads over a crest is still one corner.

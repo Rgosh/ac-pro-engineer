@@ -7,8 +7,10 @@
 //! all the driver types.
 //!
 //! The layouts are the game's documentation at
-//! <https://docs.beamng.com/modding/protocols/>. It names no car, no track and
-//! no lap, so nothing here rests on any of them.
+//! <https://docs.beamng.com/modding/protocols/>, and its own
+//! `lua/vehicle/protocols/*.lua` agrees: 96 bytes and 88, both to port 4444
+//! until somebody changes it. It names no car, no track and no lap, so nothing
+//! here rests on any of them.
 
 pub mod reading;
 

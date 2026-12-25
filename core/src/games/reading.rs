@@ -238,7 +238,9 @@ pub struct Car {
     pub steer_angle: f32,
     pub fuel_litres: f32,
 
-    /// `[lateral, vertical, longitudinal]`, in g.
+    /// `[lateral, vertical, longitudinal]`, in g. **Positive is to the left**,
+    /// upwards and forwards: a right-hander reads negative in every game, and
+    /// was measured so in Assetto Corsa EVO, Automobilista 2 and iRacing.
     pub acc_g: [f32; 3],
 
     pub wheel_slip: [f32; 4],

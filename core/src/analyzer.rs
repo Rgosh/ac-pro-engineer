@@ -141,6 +141,7 @@ pub struct TelemetryPoint {
     pub brake: f32,
     pub gear: i32,
     pub steer: f32,
+    /// Positive is to the left — see [`Car::acc_g`].
     pub lat_g: f32,
     pub lon_g: f32,
     pub slip_avg: f32,

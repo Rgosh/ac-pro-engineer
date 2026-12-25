@@ -42,11 +42,18 @@ THIRD-PARTY COMPONENTS
       THIRD-PARTY-LICENSES.txt, which `ac_tui --licences` prints and
       tools/licences.py writes.
 
-  Assetto Corsa, Custom Shaders Patch and Content Manager
+  The games, Custom Shaders Patch and Content Manager
       Not included, not modified and not affiliated with this project.
-      AC Pro Engineer reads the shared memory Assetto Corsa publishes and
-      installs a Lua app that Custom Shaders Patch loads; both are used
-      through their public interfaces.
+      AC Pro Engineer reads what each game publishes about itself, and for
+      Assetto Corsa installs a Lua app that Custom Shaders Patch loads; all
+      are used through their public interfaces. The names of the games are
+      trade marks of their owners and are used here only to say which game
+      is meant.
+
+  rFactor 2's shared memory plugin
+      TheIronWolf's, GPL v3. Not included: when the driver asks for it, it is
+      fetched from its author's link, or an unchanged copy of the same file.
+      Its source: <https://github.com/TheIronWolfModding/rF2SharedMemoryMapPlugin>
 
 
 HISTORICAL LICENSING

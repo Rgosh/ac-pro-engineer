@@ -194,7 +194,10 @@ fn a_recording_is_its_whole_laps() {
 
     let times: Vec<i32> = recording.laps.iter().map(|lap| lap.lap_time_ms).collect();
     assert_eq!(times, [40_000, 38_500, 42_250], "the sim's own times");
-    assert!(recording.timed_here.is_empty());
+    assert!(recording.timed_here.is_empty() && recording.said_otherwise.is_empty());
+    for lap in &recording.laps {
+        assert!(lap.windows_unproven && lap.no_wheel_slip && !lap.no_steering);
+    }
     let numbers: Vec<i32> = recording.laps.iter().map(|lap| lap.lap_number).collect();
     assert_eq!(numbers, [1, 2, 3], "not the counter's early step");
     assert_eq!(
@@ -299,6 +302,23 @@ fn a_time_the_sim_never_gave_is_measured_at_the_line() {
         sample[LAST_LAP] = 39.95;
     }
     assert_eq!(read_drive(&samples).timed_here, [1, 2]);
+}
+
+/// A real race at the Red Bull Ring: 1:45.482 from line to line, and 1:50.536
+/// to the sim, which had been counting since the lights.
+#[test]
+fn a_first_lap_counted_from_the_lights_is_said_to_be() {
+    let mut samples = drive(&[40.0, 38.5]);
+    for sample in &mut samples {
+        if (39.0..41.0).contains(&sample[LAST_LAP]) {
+            sample[LAST_LAP] = 45.0;
+        }
+    }
+    let recording = read_drive(&samples);
+    assert_eq!(recording.timed_here, [1]);
+    assert_eq!(recording.said_otherwise, [(1, 45_000)]);
+    assert!((recording.laps[0].lap_time_ms - 40_000).abs() <= 2);
+    assert!(recording.summary(false).contains("the sim counts 0:45.000"));
 }
 
 #[test]

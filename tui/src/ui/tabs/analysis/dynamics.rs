@@ -205,7 +205,7 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, lap: &ac_core::anal
                         Color::Yellow
                     };
                     ctx.draw(&Points {
-                        coords: &[(p.lat_g as f64, p.lon_g as f64)],
+                        coords: &[(-p.lat_g as f64, p.lon_g as f64)],
                         color,
                     });
                 }

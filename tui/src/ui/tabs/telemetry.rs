@@ -289,7 +289,8 @@ fn render_friction_circle(f: &mut Frame<'_>, area: Rect, app: &AppState) {
     let theme = &app.ui_state.theme;
 
     if let Some(data) = app.car() {
-        let lat = data.acc_g[0] as f64;
+        // Turning right is to the right; the games' own is to the left.
+        let lat = -data.acc_g[0] as f64;
         let lon = data.acc_g[2] as f64;
 
         let canvas = Canvas::default()
@@ -337,7 +338,7 @@ fn render_friction_circle(f: &mut Frame<'_>, area: Rect, app: &AppState) {
                         let p = &app.car_history[history_len - 1 - i];
 
                         ctx.draw(&Points {
-                            coords: &[(p.acc_g[0] as f64, p.acc_g[2] as f64)],
+                            coords: &[(-p.acc_g[0] as f64, p.acc_g[2] as f64)],
                             color: if i < 5 { Color::Yellow } else { Color::Gray },
                         });
                     }

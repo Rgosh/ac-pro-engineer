@@ -21,8 +21,11 @@
 //!   <https://sajax.github.io/irsdkdocs/> and
 //!   <https://github.com/mpapenbr/goirsdk/blob/v0.6.0/variables.md>
 //!
-//! **Unconfirmed: no real recording has been through this yet.** The tests
-//! build files from those descriptions.
+//! Two real recordings have been through it: a GT4 race against AI cars at the
+//! Red Bull Ring (build 2023.04.05.02) and a Formula 4 test at Bathurst (build
+//! 2026.02.02.02). Seven laps, each time to the sim's own millisecond where
+//! it gave one for the same stretch, and every bend the way the road goes.
+//! The tests build their files from the descriptions above.
 //!
 //! # What makes a lap
 //!
@@ -216,6 +219,9 @@ pub struct Recording {
     /// The numbers of the laps the sim gave no time for; theirs is measured
     /// here, between the two crossings of the line.
     pub timed_here: Vec<i32>,
+    /// Of those, the ones the sim did give a time for, but another: it counts
+    /// a race's first lap from the lights, and the line is some way on.
+    pub said_otherwise: Vec<(i32, i32)>,
     /// What this car and this build measured. A number whose flag is off here
     /// is a zero on the lap because nobody measured it.
     pub capabilities: Capabilities,
@@ -244,7 +250,15 @@ impl Recording {
                 number(Some(lap.lap_number)),
                 crate::consistency::lap_time(lap.lap_time_ms)
             );
-            if self.timed_here.contains(&lap.lap_number) {
+            let said = self
+                .said_otherwise
+                .iter()
+                .find(|(number, _)| *number == lap.lap_number);
+            if let Some((_, said)) = said {
+                let said = crate::consistency::lap_time(*said);
+                let why = tr_fmt("from line to line; the sim counts {0}", ru, &[&said]);
+                line.push_str(&format!(" ({why})"));
+            } else if self.timed_here.contains(&lap.lap_number) {
                 line.push_str(&format!(" ({})", "measured, the sim gave no time".tr(ru)));
             }
             lines.push(line);
@@ -436,6 +450,7 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Recording, IbtError> {
         laps: splitter.laps,
         dropped: splitter.dropped,
         timed_here: splitter.timed_here,
+        said_otherwise: splitter.said_otherwise,
         capabilities,
         missing,
         cut_short: layout.short || samples < layout.row_count,
@@ -491,6 +506,8 @@ struct Closed {
     /// What the sim called the last lap before the line: a time that has not
     /// changed since is the lap before's.
     before_ms: i32,
+    /// A time the sim gave after the line that is not the one measured here.
+    other_ms: Option<i32>,
 }
 
 struct Splitter<'a> {
@@ -511,6 +528,7 @@ struct Splitter<'a> {
     laps: Vec<LapData>,
     dropped: Vec<DroppedLap>,
     timed_here: Vec<i32>,
+    said_otherwise: Vec<(i32, i32)>,
 }
 
 impl<'a> Splitter<'a> {
@@ -522,6 +540,9 @@ impl<'a> Splitter<'a> {
             && starts.iter().all(|&start| start < 1.0);
         let mut analyzer = TelemetryAnalyzer::new();
         analyzer.set_track_length(info.track_length_m);
+        // Without it a lap says its tyres were judged by windows that hold
+        // and that nothing slid, when neither was looked at.
+        analyzer.driven_in(super::CAPABILITIES);
         let name = |text: &str| {
             let mut name = text.trim().to_string();
             crate::broadcast::shorten(&mut name, LONGEST_NAME);
@@ -543,6 +564,7 @@ impl<'a> Splitter<'a> {
             laps: Vec::new(),
             dropped: Vec::new(),
             timed_here: Vec::new(),
+            said_otherwise: Vec::new(),
         }
     }
 
@@ -602,6 +624,7 @@ impl<'a> Splitter<'a> {
                     ended_s: line_s,
                     measured_ms,
                     before_ms: before.last_lap_ms,
+                    other_ms: None,
                 });
             }
         }
@@ -614,11 +637,18 @@ impl<'a> Splitter<'a> {
     }
 
     fn settle_the_time(&mut self, now: Instant) {
-        let Some(closed) = &self.closed else { return };
+        let Some(closed) = &mut self.closed else {
+            return;
+        };
         let said = now.last_lap_ms;
         if said != closed.before_ms && (said - closed.measured_ms).abs() <= SAME_LAP_MS {
             self.close_pending(Some(said));
-        } else if !(0.0..=WAIT_FOR_TIME_S).contains(&(now.time_s - closed.ended_s)) {
+            return;
+        }
+        if said != closed.before_ms && said > 0 {
+            closed.other_ms = Some(said);
+        }
+        if !(0.0..=WAIT_FOR_TIME_S).contains(&(now.time_s - closed.ended_s)) {
             self.close_pending(None);
         }
     }
@@ -700,6 +730,9 @@ impl<'a> Splitter<'a> {
         let time_ms = said_ms.unwrap_or(closed.measured_ms);
         if said_ms.is_none() {
             self.timed_here.push(number);
+            if let Some(other) = closed.other_ms {
+                self.said_otherwise.push((number, other));
+            }
         }
         self.analyzer.process_lap(
             number,

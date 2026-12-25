@@ -41,7 +41,8 @@ pub fn reading_of(gauge: &[u8], motion: Option<&[u8]>) -> Option<Reading> {
     let mut car = Car {
         speed_kmh: f32_at(gauge, SPEED) * 3.6,
         rpm: f32_at(gauge, RPM).round() as i32,
-        gear: i32::from(u8_at(gauge, GEAR)) - 1,
+        // A signed byte, and a lorry's second reverse goes below its zero.
+        gear: (i32::from(u8_at(gauge, GEAR).cast_signed()) - 1).max(-1),
         throttle: f32_at(gauge, THROTTLE),
         brake: f32_at(gauge, BRAKE),
         clutch: f32_at(gauge, CLUTCH),
@@ -130,6 +131,9 @@ pub mod tests {
         let mut packet = gauge();
         packet[10] = 0;
         assert_eq!(reading_of(&packet, None).expect("read").car.gear, -1);
+        packet[10] = (-1i8).cast_unsigned();
+        let second_reverse = reading_of(&packet, None).expect("read").car.gear;
+        assert_eq!(second_reverse, -1, "not the 254th");
         packet[10] = 1;
         packet[44..48].copy_from_slice(&(!0b1000u32).to_le_bytes());
         let car = reading_of(&packet, None).expect("read").car;
