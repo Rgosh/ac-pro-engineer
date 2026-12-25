@@ -58,20 +58,23 @@ fn status_of(raw: i32) -> Status {
 
 /// AC's `AC_SESSION_TYPE`.
 ///
-/// The table is the one the terminal has always used. `-1` is AC's own
-/// "unknown", which it publishes in the menus, and it maps to
-/// [`SessionKind::Unknown`] — which the fuel calculator treats as a session
-/// with no finish, exactly as the integer comparison it replaces did.
+/// **The shared page counts from practice at 0; `race.ini` and the server
+/// count from booking at 0.** The two are one apart, and this table was the
+/// second until a three-lap race at Spa, `TYPE=3` in `race.ini`, was seen to
+/// publish 2 here and was called qualifying on screen — so every race was a
+/// session with no finish to the fuel calculator. Competizione, which took
+/// the page over, numbers it the same way.
+///
+/// `-1` is AC's own "unknown", which it publishes in the menus.
 fn session_kind_of(raw: i32) -> SessionKind {
     match raw {
-        0 => SessionKind::Booking,
-        1 => SessionKind::Practice,
-        2 => SessionKind::Qualifying,
-        3 => SessionKind::Race,
-        4 => SessionKind::Hotlap,
-        5 => SessionKind::TimeAttack,
-        6 => SessionKind::Drift,
-        7 => SessionKind::Drag,
+        0 => SessionKind::Practice,
+        1 => SessionKind::Qualifying,
+        2 => SessionKind::Race,
+        3 => SessionKind::Hotlap,
+        4 => SessionKind::TimeAttack,
+        5 => SessionKind::Drift,
+        6 => SessionKind::Drag,
         _ => SessionKind::Unknown,
     }
 }
@@ -378,12 +381,12 @@ mod tests {
         assert_eq!(car.tyres_off_track, 2);
     }
 
-    /// The session table is the one the terminal printed before this file
-    /// existed, and "unknown" — which AC publishes in the menus as −1 — must
-    /// stay a session with no finish, or the fuel calculator changes what it
-    /// says in the garage.
+    /// A race has a finish to fuel for, and it is number 2 on this page.
+    /// "Unknown" — which AC publishes in the menus as −1 — must stay a session
+    /// with no finish, or the fuel calculator changes what it says in the
+    /// garage.
     #[test]
-    fn the_session_table_is_unchanged_and_unknown_has_no_finish() {
+    fn a_race_is_number_two_and_unknown_has_no_finish() {
         let kind = |raw| {
             Session::from(&AcGraphics {
                 session: raw,
@@ -391,15 +394,15 @@ mod tests {
             })
             .kind
         };
-        assert_eq!(kind(0).label(), "Booking");
-        assert_eq!(kind(3), SessionKind::Race);
-        assert_eq!(kind(5).label(), "Time Attack");
+        assert_eq!(kind(0), SessionKind::Practice);
+        assert_eq!(kind(2), SessionKind::Race);
+        assert_eq!(kind(4).label(), "Time Attack");
         assert_eq!(kind(-1), SessionKind::Unknown);
 
-        for raw in -1..3 {
+        for raw in -1..2 {
             assert!(kind(raw).has_no_finish(), "session {raw} has no finish");
         }
-        for raw in 3..8 {
+        for raw in 2..7 {
             assert!(!kind(raw).has_no_finish(), "session {raw} finishes");
         }
     }
@@ -434,15 +437,14 @@ mod tests {
     #[test]
     fn every_session_and_status_has_its_own_name() {
         for (raw, kind) in [
-            (0, SessionKind::Booking),
-            (1, SessionKind::Practice),
-            (2, SessionKind::Qualifying),
-            (3, SessionKind::Race),
-            (4, SessionKind::Hotlap),
-            (5, SessionKind::TimeAttack),
-            (6, SessionKind::Drift),
-            (7, SessionKind::Drag),
-            (8, SessionKind::Unknown),
+            (0, SessionKind::Practice),
+            (1, SessionKind::Qualifying),
+            (2, SessionKind::Race),
+            (3, SessionKind::Hotlap),
+            (4, SessionKind::TimeAttack),
+            (5, SessionKind::Drift),
+            (6, SessionKind::Drag),
+            (7, SessionKind::Unknown),
         ] {
             assert_eq!(session_kind_of(raw), kind, "session {raw}");
         }

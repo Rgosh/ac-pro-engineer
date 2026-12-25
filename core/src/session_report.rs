@@ -78,7 +78,11 @@ pub fn markdown(session: &Session<'_>, ru: bool) -> String {
         })
         .unwrap_or_default();
     let _ = writeln!(out, "# {} · {}", name(session.car), name(session.track));
-    let mut about = vec![session.game.to_string()];
+    let mut about = Vec::new();
+    // A drive read back from the disk may not know which game it was.
+    if !session.game.trim().is_empty() {
+        about.push(session.game.trim().to_string());
+    }
     if !when.trim().is_empty() {
         about.push(when.trim().to_string());
     }

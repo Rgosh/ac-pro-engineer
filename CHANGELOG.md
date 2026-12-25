@@ -74,6 +74,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Assetto Corsa: a race is called a race.** The session's number was read one
+  place out: a race showed as Qualifying, qualifying as Practice and practice as
+  Booking. The fuel to the finish was therefore counted as if a race had no
+  finish.
 - **"The car is bottoming out" was about the wrong thing.** It was read from a
   wheel with little suspension travel, and that is a wheel going light in a
   corner. It is now said when the floor reaches the road, in the games that
