@@ -323,6 +323,13 @@ pub struct Car {
 }
 
 impl Car {
+    /// Whether the game says how hot the tyres are inside. RaceRoom gives the
+    /// tread alone, and a screen with a column for the core has to leave it
+    /// out rather than draw four tyres at nought degrees.
+    pub fn gives_core(&self) -> bool {
+        self.tyre_core_temp_c.iter().any(|&core| core != 0.0)
+    }
+
     /// The temperature of one tyre, to put on a screen.
     ///
     /// The mean of the three tread readings where a game measures the tread,
