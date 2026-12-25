@@ -369,6 +369,11 @@ fn snapshot(info: &str, scoring: &str, telemetry: &str) -> Snapshot {
     }
 }
 
+/// The recorded car on its own, for a test of more games than this one.
+pub(crate) fn flying_telemetry() -> Vec<u8> {
+    decode_hex(FLYING_TELEMETRY)
+}
+
 fn flying() -> Reading {
     reading_of(&snapshot(FLYING_INFO, FLYING_SCORING, FLYING_TELEMETRY))
 }
@@ -503,29 +508,26 @@ fn an_out_lap_is_placed_on_the_lap() {
 }
 
 /// The orientation matrix, against the same recording's velocity: the car goes
-/// where its nose points, so the two have to agree. **And left has to be left**
-/// — crosswise to it, level, on the side the circuit says.
+/// where its nose points, so the two have to agree. Which side is left is
+/// asked of every game at once, in `hand_tests`.
 #[test]
 fn the_recorded_car_points_where_it_is_going() {
     use ac_core::games::rfactor2::{layout::vehicle, others};
     for telemetry in [decode_hex(FLYING_TELEMETRY), decode_hex(AI_TELEMETRY)] {
         let number =
             |at: usize| f64::from_le_bytes(telemetry[at..at + 8].try_into().expect("eight bytes"));
-        // The car's own velocity turned into the world's by the matrix.
+        // The car's own velocity turned into the world's by the matrix, and
+        // then into the program's axes, whose z grows to the south.
         let local = [0, 1, 2].map(|n| number(vehicle::LOCAL_VEL + n * 8));
-        let world = [0, 1, 2].map(|row| {
+        let [x, y, north] = [0, 1, 2].map(|row| {
             (0..3)
                 .map(|n| number(vehicle::ORIENTATION + row * 24 + n * 8) * local[n])
                 .sum::<f64>() as f32
         });
+        let world = [x, y, -north];
         let facing = others::facing_of(&telemetry).expect("a recorded matrix is one");
         let [along, left, _] = facing.seen_from([0.0; 3], world);
         assert!(along > 20.0, "{along} m/s forwards");
         assert!(left.abs() < along * 0.1, "{left} m/s to the left");
-        // The Curva Grande takes a car heading for +z round towards +x, and
-        // it is a right-hander: so with the nose at +z, left is −x.
-        let [fx, _, fz] = facing.forward;
-        assert!((facing.left[0] + fz).abs() < 0.1, "{facing:?}");
-        assert!((facing.left[2] - fx).abs() < 0.1, "{facing:?}");
     }
 }

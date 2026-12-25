@@ -6,9 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- **Drafted readers for Assetto Corsa EVO, Le Mans Ultimate, iRacing and
-  Automobilista 2**, from their published headers. None has been run against
-  its game, so all four are still listed as planned; `ACPE_DRAFT_GAMES=1`
+- **Automobilista 2**, driven at Interlagos and compared with the game's own
+  screen: the car, the lap and its sectors, tyres, brakes, fuel, the pits and
+  everybody around you. The game has to be told to share its data: Options,
+  System, Shared Memory, "Project CARS 2". It publishes no wheel slip, and its
+  setups are not read.
+- **Drafted readers for Assetto Corsa EVO, Le Mans Ultimate and iRacing**,
+  from their published headers. None has been run against its game, so all
+  three are still listed as planned; `ACPE_DRAFT_GAMES=1`
   makes them selectable for a first drive, and the `game_probe` example prints
   what they read. What each still needs is in `docs/plan-more-sims.md`.
 - **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**
@@ -60,6 +65,12 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **The gear in the overlay was one too low.**
+- **A lap joined halfway is not kept.** Opened in the last corners of a lap,
+  the program took the game's time for a whole one, and with it a record, the
+  fuel for a lap and a few hundred metres of circuit as the map.
+- **Every rFactor 2 map was a mirror image**, the circuit's own line and the
+  driven one alike, since 0.6.0. Laps saved or shared before this are turned
+  when they are read.
 - Hot tyres are told by the hottest of them, not by their mean, and the
   pressure is blamed for the heat only when it is too high.
 - A drop in pace that did not last is no longer called tyres going off.

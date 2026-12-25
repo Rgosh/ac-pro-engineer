@@ -36,7 +36,8 @@ pub const RL: usize = 2;
 /// Index of the rear-right wheel.
 pub const RR: usize = 3;
 
-/// Index of the world X axis in [`Session::car_position_m`].
+/// Index of the world X axis, which grows to the east, in
+/// [`Session::car_position_m`].
 pub const COORD_X: usize = 0;
 /// Index of the world Y axis — altitude — in [`Session::car_position_m`].
 ///
@@ -44,7 +45,8 @@ pub const COORD_X: usize = 0;
 /// [`COORD_Z`] and leaves this one alone. Reading altitude as a ground
 /// coordinate is precisely what an early misread of ACC's layout did.
 pub const COORD_Y: usize = 1;
-/// Index of the world Z axis in [`Session::car_position_m`].
+/// Index of the world Z axis, which grows to the **south**, in
+/// [`Session::car_position_m`].
 pub const COORD_Z: usize = 2;
 
 /// A short name carried by value.
@@ -396,7 +398,17 @@ pub struct Session {
     pub track_position: f32,
     /// Metres covered since the session started.
     pub distance_travelled_m: f32,
-    /// World position, `[x, y, z]` in metres — see [`COORD_X`].
+    /// World position, `[x, y, z]` in metres: **x to the east, y up, z to the
+    /// south**, whatever the game's own axes are.
+    ///
+    /// A map draws x across and z down, so only a world of this hand is drawn
+    /// the way the circuit lies. For a car looking along `f`, left is
+    /// `[f.z, _, -f.x]`. A reader of a game whose z grows to the north turns
+    /// it, here and in everything else that is a place or a direction:
+    /// [`OtherCar::position_m`](super::OtherCar::position_m), both vectors of
+    /// [`Facing`](super::Facing) and what it reads of the circuit's files.
+    /// rFactor 2's was copied as it came, and every one of its maps was the
+    /// circuit in a mirror.
     pub car_position_m: [f32; 3],
 
     /// 0..1. Below 1 the track is green, dirty or wet.

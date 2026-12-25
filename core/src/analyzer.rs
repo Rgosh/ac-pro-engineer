@@ -49,6 +49,12 @@ pub struct LapData {
     /// [`Capabilities::steering`](crate::games::Capabilities::steering).
     #[serde(default)]
     pub no_steering: bool,
+    /// The trace is in the axes [`Session::car_position_m`] promises, z to the
+    /// south. **False on every lap saved before there was a promise**, and one
+    /// of rFactor 2's is then the circuit in a mirror:
+    /// [`LapStore::load_path`](crate::laps::LapStore::load_path) turns it.
+    #[serde(default)]
+    pub z_south: bool,
     pub save_date: String,
     #[serde(default)]
     pub from_file: bool,
@@ -529,6 +535,23 @@ impl Default for TelemetryAnalyzer {
     }
 }
 
+/// Whether the first sample of a lap is from well into it.
+///
+/// **The game's time for the lap is right and nothing else would be.** The
+/// program was opened at the last corner of a lap of Interlagos: 3:12.360 went
+/// into the records as the best lap there, with 0.19 litres a lap for the race
+/// plan and eight percent of a circuit for a map. By the clock, because that
+/// is the same on every circuit; a game that has none reads zero and is kept.
+fn joined_late(session_log: &[Session], lap_time_ms: i32) -> bool {
+    let began = session_log.first().map_or(0, |first| first.current_lap_ms);
+    // The clock is that of the lap before for a reading or two after the line.
+    let began = match session_log.get(5) {
+        Some(sixth) => began.min(sixth.current_lap_ms),
+        None => began,
+    };
+    began > (lap_time_ms / 20).max(3_000)
+}
+
 impl TelemetryAnalyzer {
     pub fn new() -> Self {
         Self {
@@ -657,6 +680,10 @@ impl TelemetryAnalyzer {
         update_rate_ms: u64,
     ) {
         if car_log.is_empty() {
+            return;
+        }
+        if joined_late(session_log, lap_time_ms) {
+            info!("Lap {lap_number} was not seen from its start, and is not kept.");
             return;
         }
 
@@ -1090,6 +1117,7 @@ impl TelemetryAnalyzer {
             windows_unproven: self.windows_unproven,
             no_wheel_slip: self.no_wheel_slip,
             no_steering: self.no_steering,
+            z_south: true,
             lap_number,
             lap_time_ms,
             sectors,
@@ -1425,6 +1453,7 @@ pub fn calculate_ghost_delta(
 
 #[cfg(test)]
 mod tests {
+    use super::joined_late;
     use super::{
         Episodes, LapData, TelemetryAnalyzer, TelemetryPoint, TelemetryTrace, samples_per_incident,
         without_sentinel,
@@ -1826,6 +1855,42 @@ mod tests {
 
         assert_eq!(analyzer.best_sectors_ms()[2], None);
         assert_eq!(analyzer.theoretical_best_lap_ms(), None);
+    }
+
+    #[test]
+    fn a_lap_joined_halfway_is_not_a_lap() {
+        let from = |ms: i32| {
+            let at = |n: i32| Session {
+                current_lap_ms: ms + n * 100,
+                ..Session::default()
+            };
+            (0..60).map(at).collect::<Vec<_>>()
+        };
+        assert!(joined_late(&from(177_000), 192_360));
+        assert!(joined_late(&from(12_000), 192_360));
+        assert!(!joined_late(&from(400), 192_360));
+        assert!(!joined_late(&[Session::default()], 192_360), "no clock");
+        // The last lap's clock, still there as this one begins.
+        let mut late = from(0);
+        late[0].current_lap_ms = 192_300;
+        assert!(!joined_late(&late, 190_000));
+
+        let mut analyzer = TelemetryAnalyzer::new();
+        let (car, session) = (vec![Car::default(); 60], from(177_000));
+        let names = ("a car".to_string(), "a circuit".to_string());
+        analyzer.process_lap(
+            3,
+            192_360,
+            &car,
+            &session,
+            [77_514, 0, 114_846],
+            names.0,
+            names.1,
+            27.5,
+            100,
+        );
+        assert!(analyzer.laps.is_empty() && analyzer.best_lap_index.is_none());
+        assert_eq!(analyzer.best_sectors_ms(), [None; 3]);
     }
 
     /// **And an invalid lap is not the best lap either.**

@@ -20,7 +20,7 @@ use crate::config::{AppConfig, PressureUnit, UnitFormatter};
 use crate::engineer::{DISC_CRITICAL_MM, DISC_WARNING_MM};
 use crate::engineer::{
     PAD_CRITICAL_MM, PAD_WARNING_MM, judged_brake_ceiling, judged_pressure_window,
-    judged_tyre_window, locking, spinning,
+    judged_tyre_window, judged_wear, locking, spinning,
 };
 use crate::games::{Capabilities, Car, CarClass};
 use crate::i18n::{Translate, tr_fmt};
@@ -83,6 +83,8 @@ pub struct Norms {
     pub disc_mm: Option<f32>,
     /// Where the first two of those stop being a plan and become a stop.
     tread_gone: f32,
+    /// Whether the game says what is left of a tread.
+    treads: bool,
 }
 
 impl Norms {
@@ -108,10 +110,13 @@ impl Norms {
                 [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]),
                 _ => None,
             },
-            tread: measures.tyre_wear.then_some(alerts.wear_warning),
+            tread: judged_wear(alerts, unproven)
+                .map(|(enough, _)| enough)
+                .filter(|_| measures.tyre_wear),
             pad_mm: measures.brake_wear.then_some(PAD_WARNING_MM),
             disc_mm: measures.brake_wear.then_some(DISC_WARNING_MM),
             tread_gone: alerts.wear_critical.min(alerts.wear_warning),
+            treads: measures.tyre_wear,
         }
     }
 
@@ -122,11 +127,13 @@ impl Norms {
         self.tread.map(|_| self.tread_gone)
     }
 
-    /// The same with the number the driver typed into the race plan.
+    /// The same with the number the driver typed into the race plan, which is
+    /// fit to be said on a game whose own scale nobody knows too.
     pub fn changed_at(mut self, typed: Option<f64>) -> Self {
-        if let Some(typed) = typed {
+        if let Some(typed) = typed.filter(|_| self.treads) {
             self.tread_gone = typed as f32;
-            self.tread = self.tread.map(|enough| enough.max(self.tread_gone));
+            let gone = self.tread_gone;
+            self.tread = Some(self.tread.map_or(gone, |enough| enough.max(gone)));
         }
         self
     }
@@ -683,7 +690,17 @@ mod tests {
         assert_eq!(right, Some(Judged::RIGHT));
         assert_eq!(wear(&own)[1], Some(Judged::low(true)));
         // A game without wear has nothing to change at.
-        assert_eq!(norms(&Capabilities::default()).change_at(), None);
+        let silent = norms(&Capabilities::default());
+        assert_eq!(silent.change_at(), None);
+        assert_eq!(silent.changed_at(Some(60.0)).change_at(), None);
+        // One whose scale is not known has what the driver typed, alone.
+        let unproven = norms(&Capabilities {
+            windows_unproven: true,
+            ..all
+        });
+        assert_eq!(unproven.change_at(), None);
+        let typed = unproven.changed_at(Some(60.0));
+        assert_eq!((typed.change_at(), typed.tread), (Some(60.0), Some(60.0)));
     }
 
     /// The table and the advice must be about the same numbers.

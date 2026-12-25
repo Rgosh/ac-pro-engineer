@@ -273,9 +273,12 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
     // the opposite advice. Per axle rather than per corner because a lap has
     // corners both ways and one wheel on its own reads the track's handedness
     // as a setup problem.
+    // And only of a tyre that worked: a cold one is not on its shoulders yet.
+    let warm = crate::engineer::edges_speak_from(alerts, class, unproven);
     for (axle, pair) in [(0usize, [0usize, 1usize]), (1, [2, 3])] {
         let spreads: Vec<f32> = pair
             .iter()
+            .filter(|c| (lap.avg_tyre_temp_i[**c] + lap.avg_tyre_temp_o[**c]) / 2.0 >= warm)
             .filter(|c| lap.avg_tyre_temp_i[**c] > 0.0 && lap.avg_tyre_temp_o[**c] > 0.0)
             .map(|c| lap.avg_tyre_temp_i[*c] - lap.avg_tyre_temp_o[*c])
             .collect();
@@ -289,49 +292,29 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
                 "Suspension".tr(ru),
                 "Camber".tr(ru),
                 Severity::Warning,
-                format!(
-                    "{where_}: {} (I-O: {})",
-                    "inner edge running hot".tr(ru),
-                    fmt.format_temp_delta(spread)
-                ),
+                crate::engineer::edge_hotter(where_, spread, &fmt, ru),
                 "Less negative camber".tr(ru).to_string(),
                 "the tyre is leaning far enough that the inner shoulder carries the corner alone"
                     .tr(ru)
                     .to_string(),
-                format!(
-                    "{where_} {} {}",
-                    "inner minus outer".tr(ru),
-                    fmt.format_temp_delta(spread)
-                ),
-                "the inner-minus-outer spread on that axle next run — under 12° is the target"
+                crate::engineer::edge_hotter(where_, spread, &fmt, ru),
+                "the same edges on your next laps: the inner one less than 12° hotter"
                     .tr(ru)
                     .to_string(),
                 Evidence::from_values(spreads.iter().copied()).averaged_over(per_observation),
             );
-        } else if spread < 4.0 {
+        } else if spread <= -crate::engineer::EDGE_NOISE_C {
             push(
                 "Suspension".tr(ru),
                 "Camber".tr(ru),
                 Severity::Info,
-                format!(
-                    "{where_}: {} (I-O: {})",
-                    if spread < 0.0 {
-                        "outer edge hotter".tr(ru)
-                    } else {
-                        "heated too evenly".tr(ru)
-                    },
-                    fmt.format_temp_delta(spread)
-                ),
+                crate::engineer::edge_hotter(where_, spread, &fmt, ru),
                 "More negative camber".tr(ru).to_string(),
                 "the tyre is standing too upright, so the outer shoulder takes the load in a corner"
                     .tr(ru)
                     .to_string(),
-                format!(
-                    "{where_} {} {}",
-                    "inner minus outer".tr(ru),
-                    fmt.format_temp_delta(spread)
-                ),
-                "the inner-minus-outer spread on that axle next run — 4° to 12° is the target"
+                crate::engineer::edge_hotter(where_, spread, &fmt, ru),
+                "the same edges on your next laps: the inner one 4° to 12° hotter"
                     .tr(ru)
                     .to_string(),
                 Evidence::from_values(spreads.iter().copied()).averaged_over(per_observation),
@@ -358,9 +341,8 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
             "Temperature".tr(ru),
             Severity::Critical,
             format!(
-                "{} {} {}",
-                corner_phrase(&cooking, ru),
-                "overheating".tr(ru),
+                "{} {}",
+                crate::engineer::Engineer::brakes_overheating(&cooking, ru),
                 fmt.format_temp(peak)
             ),
             "Open the brake ducts".tr(ru).to_string(),
@@ -431,7 +413,9 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
             "Oversteer".tr(ru),
             Severity::Info,
             format!("{}: {}x", "Oversteer".tr(ru), lap.oversteer_count),
-            "Softer rear ARB / more rear wing".tr(ru).to_string(),
+            "Softer rear anti-roll bar or more rear wing"
+                .tr(ru)
+                .to_string(),
             "the rear axle is running out of grip before the front"
                 .tr(ru)
                 .to_string(),
@@ -453,7 +437,9 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
             "Understeer".tr(ru),
             Severity::Info,
             format!("{}: {}x", "Understeer".tr(ru), lap.understeer_count),
-            "Softer front ARB / more front wing".tr(ru).to_string(),
+            "Softer front anti-roll bar or more front wing"
+                .tr(ru)
+                .to_string(),
             "the front axle is running out of grip before the rear"
                 .tr(ru)
                 .to_string(),

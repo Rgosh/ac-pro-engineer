@@ -71,6 +71,61 @@ pub fn get_wear_color(wear: f32) -> Color {
     }
 }
 
+/// The colours of a wheel's four numbers, for this car in this game.
+///
+/// **A colour is a verdict**, and the bands above are one game's. On a game
+/// nobody held them against a number keeps the colour of any other text, until
+/// the driver types a band of their own.
+pub struct Verdicts {
+    plain: Color,
+    temp: bool,
+    pressure: [bool; 4],
+    brake: [bool; 4],
+    wear: bool,
+}
+
+impl Verdicts {
+    pub fn of(app: &AppState) -> Self {
+        use ac_core::engineer as core;
+        let (config, unproven) = (&app.config, app.windows_unproven());
+        let (class, own) = (app.car_class(), app.car_tyres());
+        let alerts = &config.alerts;
+        let held = |known: bool| !unproven || known;
+        Self {
+            plain: app.ui_state.get_color(&app.ui_state.theme.text),
+            temp: held(core::judged_tyre_window(alerts, class, unproven).is_some()),
+            pressure: std::array::from_fn(|wheel| {
+                let band = core::judged_pressure_window(config, class, own, unproven, wheel);
+                held(band.is_some())
+            }),
+            brake: std::array::from_fn(|wheel| {
+                held(core::judged_brake_ceiling(alerts, class, unproven, wheel).is_some())
+            }),
+            wear: core::judged_wear(alerts, unproven).is_some(),
+        }
+    }
+
+    fn colour(&self, judged: bool, colour: Color) -> Color {
+        if judged { colour } else { self.plain }
+    }
+
+    pub fn temp(&self, colour: Color) -> Color {
+        self.colour(self.temp, colour)
+    }
+
+    pub fn pressure(&self, wheel: usize, colour: Color) -> Color {
+        self.colour(self.pressure[wheel], colour)
+    }
+
+    pub fn brake(&self, wheel: usize, colour: Color) -> Color {
+        self.colour(self.brake[wheel], colour)
+    }
+
+    pub fn wear(&self, colour: Color) -> Color {
+        self.colour(self.wear, colour)
+    }
+}
+
 pub fn get_rpm_color(rpm_percent: f32) -> Color {
     match rpm_percent {
         r if r < 0.7 => Color::Green,
@@ -125,10 +180,11 @@ pub fn render_tyre_widget(
             .split(inner);
 
         let fmt = app.config.formatter();
+        let verdicts = Verdicts::of(app);
         let pressure = data.tyre_pressure_psi[index];
         let pressure_text = fmt.format_pressure(pressure);
         let pressure_widget = Paragraph::new(pressure_text)
-            .style(Style::default().fg(get_pressure_color(pressure)))
+            .style(Style::default().fg(verdicts.pressure(index, get_pressure_color(pressure))))
             .alignment(Alignment::Center);
 
         // What the game measures decides what these two rows say. Every
@@ -155,7 +211,7 @@ pub fn render_tyre_widget(
             format!("core {:.0}", fmt.temp_val(avg_temp))
         };
         let temp_widget = Paragraph::new(temp_text)
-            .style(Style::default().fg(get_tyre_color(avg_temp)))
+            .style(Style::default().fg(verdicts.temp(get_tyre_color(avg_temp))))
             .alignment(Alignment::Center);
 
         // Tyre wear where a game reports it, and what is left of the brake pad
@@ -163,7 +219,7 @@ pub fn render_tyre_widget(
         // makes, and the one number a GT3 stint is actually decided by.
         let wear = data.tyre_wear[index];
         let (wear_text, wear_colour) = if measures.tyre_wear {
-            (format!("{wear:.1}%"), get_wear_color(wear))
+            (format!("{wear:.1}%"), verdicts.wear(get_wear_color(wear)))
         } else if measures.brake_wear {
             let pad = data.brake_pad_mm[index];
             (
@@ -183,7 +239,7 @@ pub fn render_tyre_widget(
         let brake_temp = data.brake_temp_c[index];
         let brake_text = format!("B{}", fmt.format_temp(brake_temp));
         let brake_widget = Paragraph::new(brake_text)
-            .style(Style::default().fg(get_brake_color(brake_temp)))
+            .style(Style::default().fg(verdicts.brake(index, get_brake_color(brake_temp))))
             .alignment(Alignment::Center);
 
         f.render_widget(pressure_widget, layout[0]);

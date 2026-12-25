@@ -337,8 +337,19 @@ fn render_tyres_strategy(
         .split(inner);
 
     let tyre_names = ["FL", "FR", "RL", "RR"];
-    let critical = app.config.alerts.wear_critical.clamp(0.0, 99.0);
-    let warning = app.config.alerts.wear_warning.clamp(critical, 100.0);
+    // A pad has its own scale and is only laid over the wear one; a tread
+    // needs a game whose scale is known, or the driver's own number.
+    let judged = if brakes_instead {
+        ac_core::engineer::judged_wear(&app.config.alerts, false)
+    } else {
+        ac_core::engineer::judged_wear(&app.config.alerts, app.windows_unproven())
+    }
+    .map(|(warning, critical)| {
+        let critical = critical.clamp(0.0, 99.0);
+        (warning.clamp(critical, 100.0), critical)
+    });
+    // With no verdict the bar is the percentage itself, from nothing left.
+    let critical = judged.map_or(0.0, |(_, critical)| critical);
 
     for (i, name) in tyre_names.iter().enumerate() {
         let Some(row) = layout.get(i) else {
@@ -388,12 +399,11 @@ fn render_tyres_strategy(
 
         // The same thresholds the engineer's advice uses, so the colour here
         // and the sentence there cannot disagree.
-        let color = if wear >= warning {
-            Color::Green
-        } else if wear >= critical {
-            Color::Yellow
-        } else {
-            Color::Red
+        let color = match judged {
+            None => app.ui_state.get_color(&theme.text),
+            Some((warning, _)) if wear >= warning => Color::Green,
+            Some((_, critical)) if wear >= critical => Color::Yellow,
+            Some(_) => Color::Red,
         };
 
         // Three columns, not a label painted over the bar. `Gauge::label`
@@ -540,5 +550,83 @@ fn get_fuel_color(laps: f32) -> Color {
         Color::Yellow
     } else {
         Color::Red
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ac_core::games::{Capabilities, Reading};
+    use ratatui::backend::TestBackend;
+
+    fn driving(unproven: bool) -> AppState {
+        let mut app = AppState::new();
+        app.config.language = ac_core::config::Language::English;
+        let mut reading = Reading {
+            capabilities: Capabilities {
+                windows_unproven: unproven,
+                ..Capabilities::all()
+            },
+            ..Reading::default()
+        };
+        reading.car.tyre_wear = [80.0; 4];
+        reading.car.tyre_pressure_psi = [21.0; 4];
+        reading.car.tyre_temp_middle_c = [110.0; 4];
+        reading.car.brake_temp_c = [750.0; 4];
+        app.reading = Some(reading);
+        app
+    }
+
+    /// The colours of what is written, and the cells of a bar that are full.
+    fn drawn(draw: impl Fn(&mut Frame<'_>, Rect)) -> (Vec<Color>, usize) {
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).expect("a terminal");
+        terminal.draw(|f| draw(f, f.size())).expect("drawn");
+        let cells = &terminal.backend().buffer().content;
+        let written = cells.iter().filter(|cell| cell.symbol() != " ");
+        let full = cells.iter().filter(|cell| cell.symbol() == "█").count();
+        (written.map(|cell| cell.fg).collect(), full)
+    }
+
+    /// **80 % is worn out in Assetto Corsa and says nothing elsewhere.** The
+    /// bars of a game with another scale stood empty and red over tyres with
+    /// most of their tread.
+    #[test]
+    fn a_tread_is_judged_by_no_other_games_scale() {
+        let bars = |app: &AppState| {
+            drawn(|f, area| {
+                render_tyres_strategy(f, area, app, app.car().expect("a car"));
+            })
+        };
+        let verdicts = [Color::Red, Color::Yellow, Color::Green];
+        let judged = |colours: &[Color]| colours.iter().any(|one| verdicts.contains(one));
+
+        let (colours, full) = bars(&driving(false));
+        assert!(colours.contains(&Color::Red));
+        assert_eq!(full, 0, "past the end of its scale");
+
+        let (colours, full) = bars(&driving(true));
+        assert!(!judged(&colours), "{colours:?}");
+        assert!(full > 0, "the bar is the percentage itself");
+
+        // The driver's own number is theirs in any game.
+        let mut own = driving(true);
+        own.config.alerts.wear_critical = 70.0;
+        assert!(bars(&own).0.contains(&Color::Green));
+    }
+
+    /// The same for the four numbers of a wheel, on both pages that draw one.
+    #[test]
+    fn a_wheel_takes_no_colour_from_another_game() {
+        let wheel = |app: &AppState| {
+            drawn(|f, area| {
+                crate::ui::widgets::render_tyre_widget(f, area, 0, app, "FL");
+            })
+            .0
+        };
+        assert!(wheel(&driving(false)).contains(&Color::Red));
+        let plain = wheel(&driving(true));
+        for verdict in [Color::Red, Color::LightRed, Color::LightGreen, Color::Blue] {
+            assert!(!plain.contains(&verdict), "{plain:?}");
+        }
     }
 }

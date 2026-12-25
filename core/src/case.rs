@@ -18,7 +18,7 @@ use crate::analyzer::LapData;
 use crate::config::{AppConfig, PressureUnit};
 use crate::engineer::{
     Recommendation, judged_brake_ceiling, judged_hot_pressure, judged_pressure_window,
-    judged_tyre_temp, judged_tyre_window,
+    judged_tyre_temp, judged_tyre_window, judged_wear,
 };
 use crate::games::{CarClass, Reading};
 use crate::i18n::{Translate, tr_fmt};
@@ -167,7 +167,10 @@ impl Case {
                     let most = judged_brake_ceiling(alerts, class, unproven, wheel);
                     (None, most, None)
                 }
-                Measure::TyreLeft => (Some(alerts.wear_warning), None, None),
+                Measure::TyreLeft => {
+                    let least = judged_wear(alerts, unproven).map(|(least, _)| least);
+                    (least, None, None)
+                }
                 Measure::TyrePressure => {
                     let band = judged_pressure_window(config, class, own, unproven, wheel);
                     let target = judged_hot_pressure(config, class, own, unproven, wheel);

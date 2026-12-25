@@ -21,6 +21,9 @@ pub mod assetto_corsa_competizione_tests;
 pub mod assetto_corsa_tests;
 
 #[cfg(test)]
+pub mod automobilista2_tests;
+
+#[cfg(test)]
 pub mod boundary_tests;
 
 #[cfg(test)]
@@ -28,6 +31,9 @@ pub mod core_tests;
 
 #[cfg(test)]
 pub mod fixtures;
+
+#[cfg(test)]
+pub mod hand_tests;
 
 #[cfg(test)]
 pub mod rfactor2_tests;

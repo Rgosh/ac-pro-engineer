@@ -306,7 +306,7 @@ fn session_of(s: &Snapshot) -> Session {
             0.0
         },
         distance_travelled_m: (completed_laps.max(0) as f64 * track_length + lap_dist) as f32,
-        car_position_m: vec3_at(t, vt::POS).map(|x| x as f32),
+        car_position_m: super::turned(vec3_at(t, vt::POS).map(|x| x as f32)),
 
         // Not published as a fraction: rFactor 2 says how wet the track is
         // and how much rubber is down only through its own weather, which
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(session.position, 7);
         assert_eq!(session.track_position, 0.25);
         assert_eq!(session.distance_travelled_m, 18_850.0);
-        assert_eq!(session.car_position_m, [-590.5, 3.25, 1200.75]);
+        assert_eq!(session.car_position_m, [-590.5, 3.25, -1200.75]);
     }
 
     /// While a track loads its length is zero, and a remainder of zero is not

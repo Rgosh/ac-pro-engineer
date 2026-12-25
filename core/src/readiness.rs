@@ -18,8 +18,9 @@
 //! the bridge binary for its version. A screen asks it from a thread of its
 //! own and draws the last answer.
 
+use crate::games::registry::Game;
 use crate::games::registry::{self, Support};
-use crate::games::{GameId, assetto_corsa, assetto_corsa_competizione, rfactor2};
+use crate::games::{GameId, assetto_corsa, assetto_corsa_competizione, automobilista2, rfactor2};
 use crate::i18n::{tr_fmt, translate};
 use std::path::PathBuf;
 
@@ -102,8 +103,47 @@ pub fn install_of(id: &str) -> Option<PathBuf> {
             assetto_corsa_competizione::paths::acc_install_root(None)
         }
         rfactor2::GAME_ID => crate::steam::install_dir(rfactor2::track::INSTALL_DIR),
+        automobilista2::GAME_ID => crate::steam::install_dir("Automobilista 2"),
         _ => None,
     }
+}
+
+/// A game of ours that is running while the chosen one is not.
+///
+/// **By its process and nothing more**, unlike [`registry::detect_running`]:
+/// on Linux a game nobody has chosen has no bridge in its prefix yet, so its
+/// pages are missing exactly when this is asked. It is for saying, and for a
+/// button; nothing switches by it.
+pub fn another_running(chosen: &str, now: &crate::process::Running) -> Option<&'static Game> {
+    let up = |game: &&Game| {
+        game.backend()
+            .is_some_and(|backend| backend.processes.iter().any(|name| now.has(name)))
+    };
+    let chosen = registry::chosen(chosen);
+    if up(&chosen) {
+        return None;
+    }
+    registry::playable().find(up)
+}
+
+/// Whether this game, which is running, has been told to keep its numbers to
+/// itself.
+///
+/// Automobilista 2 publishes only once *Options, System, Use Shared Memory* is
+/// "Project CARS 2", and until then there is no page, or one nobody fills. It
+/// is the same for the moment the game takes to start, so this is a hint and
+/// not a verdict.
+pub fn keeps_to_itself(id: &str) -> bool {
+    id == automobilista2::GAME_ID && !publishes(automobilista2::layout::PAGE.0)
+}
+
+/// Whether a page is there and its first field, the version, is written.
+fn publishes(page: &str) -> bool {
+    use crate::games::page::{Page, u32_at};
+    let Ok(mut page) = Page::<4>::connect(page) else {
+        return false;
+    };
+    page.live().is_some_and(|bytes| u32_at(bytes, 0) > 0)
 }
 
 /// Where a fetched bridge goes: over the one the program would start, or
@@ -433,6 +473,32 @@ mod tests {
         let older = ask("0.6.3", None).unwrap_or_default();
         assert!(older.contains("not the 0.7.0"), "{older}");
         assert_eq!(fetched, 2);
+    }
+
+    #[test]
+    fn a_game_that_runs_is_named_when_the_chosen_one_does_not() {
+        use crate::process::Running;
+        let of = |id: &str| registry::by_id(id).and_then(Game::backend).expect("ours");
+        let ams2 = of(automobilista2::GAME_ID).processes[0];
+        let ac = of(assetto_corsa::GAME_ID).processes[0];
+
+        let found = another_running(assetto_corsa::GAME_ID, &Running::of(&[ams2]));
+        assert_eq!(found.map(|game| game.id), Some(automobilista2::GAME_ID));
+        // The one that was chosen is the one that is read.
+        for running in [&[][..], &[ac], &[ac, ams2]] {
+            let found = another_running(assetto_corsa::GAME_ID, &Running::of(running));
+            assert!(found.is_none(), "{running:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_game_with_such_a_switch_keeps_to_itself() {
+        assert!(!publishes("no such page of anybody's"));
+        for game in registry::GAMES {
+            if game.id != automobilista2::GAME_ID {
+                assert!(!keeps_to_itself(game.id), "{}", game.id);
+            }
+        }
     }
 
     #[test]

@@ -461,6 +461,30 @@ fn every_state_is_told_apart_and_says_the_next_step() {
             },
             Standing::PluginMissing(game()),
         ),
+        // In another game, whatever this one is short of.
+        (
+            Facts {
+                running: false,
+                bridge: Bridge::Missing,
+                another: Some("Another Game"),
+                ..base.clone()
+            },
+            Standing::Another("Another Game".into()),
+        ),
+        (
+            Facts {
+                another: Some("Another Game"),
+                ..base.clone()
+            },
+            Standing::NoCar,
+        ),
+        (
+            Facts {
+                kept_to_itself: true,
+                ..base.clone()
+            },
+            Standing::KeptToItself(game()),
+        ),
         // A stopped bridge starts with the game: not the driver's to fix.
         (
             Facts {

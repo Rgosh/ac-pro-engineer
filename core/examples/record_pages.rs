@@ -14,7 +14,14 @@
 //! ```text
 //! cargo run -p ac_core --example record_pages
 //! cargo run -p ac_core --example record_pages -- my-session.txt
+//! cargo run -p ac_core --example record_pages -- ams2.txt '$pcars2$'
+//! cargo run -p ac_core --example record_pages -- iracing.txt IRSDKMemMapFileName
 //! ```
+//!
+//! **Any game's pages, by name, after the file name.** Without them it
+//! records Assetto Corsa's and Competizione's three. A name is opened as
+//! `Local\<name>` on Windows unless it already has a `\` in it, and as
+//! `/dev/shm/<name>` elsewhere; the whole mapping is read, however large.
 //!
 //! Start it, drive, then close the window or press Ctrl-C. **The report is
 //! rewritten every few seconds**, so whatever is on disk is always complete
@@ -52,8 +59,10 @@ const FLUSH_EVERY: Duration = Duration::from_secs(5);
 /// Distinct values worth remembering per word before it is simply "many".
 const DISTINCT_CAP: usize = 32;
 
+/// The most of one mapping a recording reads: enough for rFactor 2's
+/// telemetry page (241 680 bytes) and iRacing's whole file.
 #[cfg(target_os = "windows")]
-const WINDOWS_MAP_BYTES: usize = 4096;
+const WINDOWS_MAP_MAX: usize = 4 << 20;
 
 /// What one four-byte word did over the whole recording.
 struct Word {
@@ -152,7 +161,16 @@ fn main() {
         format!("page-recording-{stamp}.txt")
     });
 
-    let mut pages: Vec<Page> = DEFAULT_PAGES
+    let named: Vec<String> = std::env::args().skip(2).collect();
+    let names: Vec<String> = if named.is_empty() {
+        DEFAULT_PAGES
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect()
+    } else {
+        named
+    };
+    let mut pages: Vec<Page> = names
         .iter()
         .map(|name| Page {
             name: (*name).to_string(),
@@ -219,19 +237,38 @@ fn read_page(name: &str) -> Option<Vec<u8>> {
 #[cfg(target_os = "windows")]
 fn read_page(name: &str) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Memory::{FILE_MAP_READ, MapViewOfFile, OpenFileMappingW};
+    use windows::Win32::System::Memory::{
+        FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
+        VirtualQuery,
+    };
     use windows::core::HSTRING;
 
-    let full = format!("Local\\{name}");
+    let full = match name.contains('\\') {
+        true => name.to_string(),
+        false => format!("Local\\{name}"),
+    };
     unsafe {
         let handle = OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(full)).ok()?;
-        let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, WINDOWS_MAP_BYTES);
+        // The whole mapping: its size is the view's region, asked of the
+        // system rather than assumed — pages differ by game by a hundredfold.
+        let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0);
         let ptr = view.Value as *const u8;
         if ptr.is_null() {
             let _ = CloseHandle(handle);
             return None;
         }
-        let bytes = std::slice::from_raw_parts(ptr, WINDOWS_MAP_BYTES).to_vec();
+        let mut info = MEMORY_BASIC_INFORMATION::default();
+        let got = VirtualQuery(
+            Some(view.Value),
+            &mut info,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        );
+        let len = match got {
+            0 => 4096,
+            _ => info.RegionSize.min(WINDOWS_MAP_MAX),
+        };
+        let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
+        let _ = UnmapViewOfFile(view);
         let _ = CloseHandle(handle);
         Some(bytes)
     }

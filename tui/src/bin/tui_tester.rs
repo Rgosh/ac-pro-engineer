@@ -196,6 +196,7 @@ fn create_populated_app_state() -> AppState {
         lap_number: 4,
         lap_time_ms: 81452,
         windows_unproven: false,
+        z_south: true,
         no_wheel_slip: false,
         no_steering: false,
         sectors: [24120, 28350, 28982],
@@ -450,7 +451,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use std::time::Instant;
 
         app.lan.share_simply("Rgosh");
-        app.lan.share_to = "192.168.1.42:9001".to_string();
+        app.lan.share_to = "198.51.100.42:9001".to_string();
         app.lan.watch_simply();
         app.link = ac_core::broadcast::session::Link {
             listening_on: "0.0.0.0:9001".to_string(),
@@ -468,7 +469,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 id: "a".to_string(),
                 name: "Alex".to_string(),
                 role: Role::Driving,
-                reachable_at: "192.168.1.42:9001".parse()?,
+                reachable_at: "198.51.100.42:9001".parse()?,
                 car: "ks_audi_rs3_lms".to_string(),
                 track: "ks_nordschleife".to_string(),
                 version: "0.4.5".to_string(),
@@ -480,7 +481,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 id: "b".to_string(),
                 name: "Ann".to_string(),
                 role: Role::Watching,
-                reachable_at: "192.168.1.7:9001".parse()?,
+                reachable_at: "198.51.100.7:9001".parse()?,
                 car: String::new(),
                 track: String::new(),
                 version: "0.4.5".to_string(),
@@ -503,7 +504,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.lan.share_to.clear();
         app.typing = Some(ac_tui::Typing {
             what: ac_tui::TypingInto::SendTo,
-            text: "192.168.1.42:900".to_string(),
+            text: "198.51.100.42:900".to_string(),
         });
         terminal.draw(|f| renderer.render(f, &app))?;
         capture(&terminal, width, height, screenshot_dir, "LAN_Typing")?;

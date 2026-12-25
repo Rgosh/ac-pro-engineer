@@ -275,6 +275,28 @@ pub struct Shared {
     /// is not the place to reconcile them.
     #[serde(default)]
     pub setup: Option<String>,
+    /// As [`LapData::z_south`](crate::analyzer::LapData::z_south). Missing from
+    /// a lap an older release shared, and from one whose server drops what it
+    /// does not know.
+    #[serde(default)]
+    pub z_south: bool,
+}
+
+impl Shared {
+    /// The lap with its trace in the program's own axes.
+    ///
+    /// Up to 0.6 rFactor 2's laps were shared as the game has them, which is
+    /// the circuit in a mirror. A shared lap names its game and its release, so
+    /// here there is nothing to guess.
+    pub fn in_our_axes(mut self) -> Self {
+        let first = self.about.version.split('.').next();
+        let before_the_first = first.is_some_and(|major| major.trim() == "0");
+        if !self.z_south && before_the_first && self.about.game == crate::games::rfactor2::GAME_ID {
+            crate::laps::turn(&mut self.trace);
+        }
+        self.z_south = true;
+        self
+    }
 }
 
 /// What a listing was asked for.
@@ -367,6 +389,33 @@ mod tests {
             y: at,
             rpms: 7_000,
             detail: Default::default(),
+        }
+    }
+
+    /// A shared lap says its game and its release: rFactor 2's from before the
+    /// first are the circuit in a mirror.
+    #[test]
+    fn only_an_old_shared_rfactor_2_lap_is_turned() {
+        let shared = |game: &str, version: &str, z_south: bool| Shared {
+            about: Listed {
+                game: game.to_string(),
+                version: version.to_string(),
+                ..Listed::default()
+            },
+            trace: vec![point(0.5)],
+            z_south,
+            ..Shared::default()
+        };
+        let rf2 = crate::games::rfactor2::GAME_ID;
+        for (game, version, says, y) in [
+            (rf2, "0.6.0", false, -0.5),
+            (rf2, "0.6.0", true, 0.5),
+            (rf2, "1.0.0", false, 0.5),
+            (crate::games::assetto_corsa::GAME_ID, "0.6.0", false, 0.5),
+        ] {
+            let lap = shared(game, version, says).in_our_axes();
+            assert_eq!(lap.trace[0].y, y, "{game} {version} {says}");
+            assert_eq!(lap.clone().in_our_axes().trace[0].y, y, "and once");
         }
     }
 

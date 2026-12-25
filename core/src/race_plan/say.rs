@@ -276,6 +276,10 @@ impl Doubt {
             Doubt::TyresNotMeasured => "tyre wear is not measured, so no stop is made for it"
                 .tr(ru)
                 .to_string(),
+            Doubt::TyreLimitNotKnown => "nobody has said at how much tread left to change tyres \
+                                         in this game, so no stop is made for them"
+                .tr(ru)
+                .to_string(),
             Doubt::PaceLossNotMeasured => "too few laps in a row to say how the pace falls, so \
                                            it is planned as steady"
                 .tr(ru)

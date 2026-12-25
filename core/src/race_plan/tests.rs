@@ -672,7 +672,7 @@ fn saving_what_it_says_saves_the_stop() {
 
 const SETTINGS: facts::Settings = facts::Settings {
     reserve_l: 1.0,
-    worn_out_pct: 40.0,
+    worn_out_pct: Some(40.0),
 };
 
 fn lap(number: i32, ms: i32, fuel: f32) -> LapData {
@@ -1039,15 +1039,16 @@ fn what_runs_out_first_is_said_only_of_what_is_measured() {
     race.reading.car.fuel_litres = 40.0;
     race.reading.session.session_time_left_ms = 0.0;
     race.reading.capabilities.tyre_wear = false;
-    let look = |race: &Track| {
+    let judged_at = |race: &Track, worn_out_pct: Option<f64>| {
         let settings = facts::Settings {
             reserve_l: 1.0,
-            worn_out_pct: 60.0,
+            worn_out_pct,
         };
         let mut facts = gather(Some(&race.reading), &[], &race.typed, &settings);
         facts.wear_pct = Some(Known::new(2.0, Source::Driven(5)));
         facts.lasts(&race.reading)
     };
+    let look = |race: &Track| judged_at(race, Some(60.0));
     let found = look(&race);
     assert_eq!(
         (found.fuel, found.tyres, found.clock),
@@ -1060,6 +1061,8 @@ fn what_runs_out_first_is_said_only_of_what_is_measured() {
     let found = look(&race);
     assert_eq!((found.tyres, found.clock), (Some(6.0), Some(50.0)));
     assert_eq!(found.first(), Some((Ends::Tyres, 6.0)));
+    // On a scale nobody knows the end of, the tyres are no clock.
+    assert_eq!(judged_at(&race, None).tyres, None);
     // Past the limit there is nothing left, and not less than nothing.
     race.reading.car.tyre_wear = [40.0; 4];
     assert_eq!(look(&race).tyres, Some(0.0));
@@ -1371,4 +1374,43 @@ fn plans_that_drive_the_same_are_one() {
     found.plans[2].fuel_l += 5.0;
     let kinds: Vec<Kind> = found.apart().iter().map(|plan| plan.kind).collect();
     assert_eq!(kinds, [Kind::Fastest, Kind::Safest]);
+}
+
+/// **85 % is where a tyre is changed in Assetto Corsa, and nowhere else.** The
+/// plan for Automobilista 2 stopped for tyres at that number, on a scale it was
+/// never held against.
+#[test]
+fn no_stop_is_planned_by_another_games_wear() {
+    use super::facts::{Settings, gather};
+    let mut config = crate::config::AppConfig::default();
+    let planned = |config: &crate::config::AppConfig, unproven: bool, typed: Option<f64>| {
+        let mut race = Track::new(40, 100.0, typed_race(40));
+        race.typed.fuel_per_lap_l = Some(2.0);
+        race.typed.lap_time_s = Some(100.0);
+        race.typed.min_tyre_pct = typed;
+        race.reading.capabilities.windows_unproven = unproven;
+        let settings = Settings::of(config, unproven);
+        let mut facts = gather(Some(&race.reading), &[], &race.typed, &settings);
+        facts.wear_pct = Some(Known::new(1.0, Source::Driven(5)));
+        let plans = facts
+            .plans(&super::solve::Situation::default())
+            .expect("a plan");
+        let doubts = &plans.confidence.doubts;
+        (
+            facts.min_tyre_pct,
+            plans.plans[0].stops.iter().any(|stop| stop.tyres),
+            doubts.contains(&super::Doubt::TyreLimitNotKnown),
+        )
+    };
+    let from = |tread, from| Some(Known::new(tread, from));
+    let own = planned(&config, false, None);
+    assert_eq!(own, (from(85.0, Source::Settings), true, false));
+    assert_eq!(planned(&config, true, None), (None, false, true));
+    // What the driver typed is theirs on any game, in the race or in the
+    // settings.
+    let typed = planned(&config, true, Some(80.0));
+    assert_eq!(typed, (from(80.0, Source::Typed), true, false));
+    config.alerts.wear_critical = 70.0;
+    let typed = planned(&config, true, None);
+    assert_eq!(typed, (from(70.0, Source::Settings), true, false));
 }

@@ -354,7 +354,7 @@ mod tests {
             ids("Lockups: 7 — Open the brake ducts, FL and FR at T5", false),
             vec!["lockup", "brake-ducts", "fl", "fr", "corner-number"]
         );
-        let text = "Softer front ARB / more front wing";
+        let text = "Softer front ARB or more front wing";
         let found = find(text, false);
         assert_eq!(&text[found[0].start..found[0].end], "ARB");
         assert_eq!(&text[found[1].start..found[1].end], "wing");
@@ -403,7 +403,7 @@ mod tests {
             ("Move the brake bias forwards", "brake-bias"),
             ("Release the brake sooner in {0}", "trail-braking"),
             ("Raise the ride height / stiffer springs", "ride-height"),
-            ("Softer rear ARB / more rear wing", "arb"),
+            ("Softer rear anti-roll bar or more rear wing", "arb"),
             ("Lockups", "lockup"),
             ("Carry more speed through the middle of {0}", "apex"),
         ] {

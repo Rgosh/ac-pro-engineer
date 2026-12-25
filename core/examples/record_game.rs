@@ -28,8 +28,10 @@ fn main() {
         eprintln!("record_game <game> <folder>");
         std::process::exit(2);
     };
-    let Some(backend) = ac_core::games::drafts::of(&id) else {
-        eprintln!("{id} is not a draft");
+    let Some(backend) = ac_core::games::drafts::of(&id)
+        .or_else(|| ac_core::games::registry::by_id(&id).and_then(|game| game.backend()))
+    else {
+        eprintln!("{id} is not a game with a reader");
         std::process::exit(2);
     };
     if let Err(why) = linux::run(&id, backend, std::path::Path::new(&folder)) {

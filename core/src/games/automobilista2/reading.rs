@@ -1,12 +1,15 @@
 //! Automobilista 2's numbers, in the program's units and conventions.
 
-use super::layout::{self as at, participant};
-use crate::games::around::{Around, OtherCar};
+use super::layout::{self as at, everybody, participant};
+use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::page::{G, KELVIN, f32_at, f32s_at, i32_at, ms_of, text_at, u8_at, u32_at};
 use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionKind, Status};
 
 /// `CAR_SPEED_LIMITER`.
 const LIMITER_FLAG: u32 = 1 << 3;
+
+/// Kilopascals in one PSI.
+const KPA_A_PSI: f32 = 6.894_757;
 
 fn status_of(raw: u32) -> Status {
     match raw {
@@ -72,11 +75,12 @@ fn car_of(p: &[u8], version: u32) -> Car {
         clutch: f32_at(p, at::CLUTCH),
         steer_angle: f32_at(p, at::STEERING),
         fuel_litres: f32_at(p, at::FUEL_LEVEL) * f32_at(p, at::FUEL_CAPACITY),
-        // **z backwards**, as this engine's family has it. To be confirmed:
-        // braking has to read negative.
+        // **z backwards**: over a lap of Interlagos it ran against the change
+        // of speed. x is to the left, as in rFactor 2: a right-hander reads
+        // negative.
         acc_g: [accel[0] / G, accel[1] / G, -accel[2] / G],
         local_velocity_ms: [velocity[0], velocity[1], -velocity[2]],
-        tyre_pressure_psi: f32s_at(p, at::TYRE_PRESSURE),
+        tyre_pressure_psi: f32s_at(p, at::TYRE_PRESSURE).map(|kpa: f32| kpa / KPA_A_PSI),
         // Worn, rather than left: 0 is a new tyre here.
         tyre_wear: wear.map(|worn| (1.0 - worn) * 100.0),
         // Zero kelvin is a page nobody has filled, not a very cold tyre.
@@ -113,14 +117,31 @@ fn car_of(p: &[u8], version: u32) -> Car {
     }
 }
 
-/// Everybody but the car being viewed.
+/// A place in the world, in the axes every map is drawn in.
 ///
-/// **No side for the spotter to call.** The page has the driver's heading as
-/// an angle, and which way it counts — and so which side of it is left — is
-/// not written down. Guessed, "car left" is right half the time. To be
-/// settled on the first drive.
+/// This world's z grows to the north, where the program's grows to the south:
+/// drawn as it comes, Interlagos ran clockwise.
+fn place_at(p: &[u8], offset: usize) -> [f32; 3] {
+    let [x, y, north]: [f32; 3] = f32s_at(p, offset);
+    [x, y, -north]
+}
+
+/// Which way the car points, out of its heading.
+///
+/// Settled at Interlagos, 25 December 2026. The angle counts to the right and
+/// is that of the car's tail: for every car on the circuit it was half a turn
+/// from the way the car was going. The side is from the lap itself, which is
+/// driven anticlockwise.
+fn facing_of(p: &[u8]) -> Option<Facing> {
+    let (sin, cos) = f32_at(p, at::ORIENTATION + 4).sin_cos();
+    Facing::new([-sin, 0.0, cos], [cos, 0.0, sin])
+}
+
+/// Everybody but the car being viewed.
 fn others_of(p: &[u8], viewed: usize, length: f32) -> Around {
     let count = usize::try_from(i32_at(p, at::NUM_PARTICIPANTS)).unwrap_or_default();
+    // −1 for a lap nobody has driven.
+    let lap_of = |offset: usize| Some(ms_of(f32_at(p, offset) as f64)).filter(|&ms| ms > 0);
     let cars = (0..count.min(at::MAX_PARTICIPANTS))
         .filter(|&n| n != viewed)
         .map(|n| (n, at::PARTICIPANTS + n * participant::SIZE))
@@ -131,15 +152,20 @@ fn others_of(p: &[u8], viewed: usize, length: f32) -> Around {
             place: Some(i32_at(p, car + participant::RACE_POSITION)).filter(|&place| place > 0),
             track_position: (length > 0.0)
                 .then(|| (f32_at(p, car + participant::LAP_DISTANCE) / length).clamp(0.0, 1.0)),
-            position_m: Some(f32s_at(p, car + participant::WORLD_POSITION))
+            position_m: Some(place_at(p, car + participant::WORLD_POSITION))
                 .filter(|at| *at != [0.0; 3]),
             laps: Some(i32_at(p, car + participant::LAPS_COMPLETED).max(0)),
+            class: Name::new(&text_at(p, everybody::CLASS + n * 64, 64)),
+            speed_kmh: Some(f32_at(p, everybody::SPEED + n * 4) * 3.6),
+            last_lap_ms: lap_of(everybody::LAST_LAP + n * 4),
+            best_lap_ms: lap_of(everybody::BEST_LAP + n * 4),
+            in_pit_lane: Some(u32_at(p, everybody::PIT_MODE + n * 4) != 0),
             ..OtherCar::default()
         })
         .collect();
     Around {
         cars,
-        facing: None,
+        facing: facing_of(p),
         beside: None,
     }
 }
@@ -183,7 +209,7 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
             current_lap_ms: seconds(at::CURRENT_TIME),
             last_lap_ms: seconds(at::LAST_LAP),
             best_lap_ms: seconds(at::BEST_LAP),
-            session_time_left_ms: f32_at(p, at::TIME_REMAINING).max(0.0),
+            session_time_left_ms: f32_at(p, at::TIME_REMAINING).max(0.0) * 1000.0,
             current_sector: sector,
             last_sector_ms: seconds(at::CURRENT_SECTORS + finished * 4),
             track_position: match length > 0.0 {
@@ -191,7 +217,7 @@ pub fn reading_of(p: &[u8]) -> Option<Reading> {
                 false => 0.0,
             },
             distance_travelled_m: completed_laps.max(0) as f32 * length + lap_distance,
-            car_position_m: f32s_at(p, me + participant::WORLD_POSITION),
+            car_position_m: place_at(p, me + participant::WORLD_POSITION),
             compound: Name::new(&text_at(p, at::TYRE_COMPOUND, 40)),
             in_pit_lane: u32_at(p, at::PIT_MODE) != 0,
             lap_is_valid: u8_at(p, at::LAP_INVALIDATED) == 0,
@@ -296,7 +322,7 @@ pub mod tests {
             put(&mut p, 7136 + wheel * 4, 0.125 * n);
             put(&mut p, 7184 + wheel * 4, 300.0 + n);
             put(&mut p, 7340 + wheel * 4, 0.25 + n);
-            put(&mut p, 7372 + wheel * 4, 26.0 + n);
+            put(&mut p, 7372 + wheel * 4, (26.0 + n) * KPA_A_PSI);
             put(&mut p, 20_584 + wheel * 4, 70.0 + n);
             put(&mut p, 20_600 + wheel * 4, 80.0 + n);
             put(&mut p, 20_616 + wheel * 4, 90.0 + n);
@@ -368,7 +394,7 @@ pub mod tests {
             (6716, 88.5),
             (6720, 89.25),
             (6724, 12.125),
-            (6740, 600_000.0),
+            (6740, 600.0),
             (6856, 7999.6),
         ] {
             put(&mut p, offset, value);
@@ -406,7 +432,7 @@ pub mod tests {
                 last_sector_ms: 31_500,
                 track_position: 0.25,
                 distance_travelled_m: 13_000.0,
-                car_position_m: [11.0, 12.0, 13.0],
+                car_position_m: [11.0, 12.0, -13.0],
                 compound: Name::new("Slick"),
                 in_pit_lane: true,
                 lap_is_valid: false,
@@ -534,6 +560,11 @@ pub mod tests {
             put(&mut p, car + participant::LAP_DISTANCE, 3000.0);
             put_u32(&mut p, car + participant::RACE_POSITION, n as u32 + 1);
         }
+        put(&mut p, everybody::LAST_LAP + 12, -1.0);
+        put(&mut p, everybody::BEST_LAP + 12, 108.318);
+        put(&mut p, everybody::SPEED + 12, 50.0);
+        put_u32(&mut p, everybody::PIT_MODE + 12, 3);
+        p[everybody::CLASS + 192..everybody::CLASS + 195].copy_from_slice(b"GT3");
         let around = reading_of(&p).and_then(|r| r.around).expect("a list");
         // One is the driver, two is empty and five is past the count.
         let ids: Vec<i32> = around.cars.iter().map(|car| car.id).collect();
@@ -542,7 +573,32 @@ pub mod tests {
         assert_eq!(around.cars[1].track_position, Some(0.75));
         assert_eq!(around.cars[1].place, Some(4));
         assert_eq!(around.cars[1].position_m, None, "nobody is at the origin");
-        assert!(around.facing.is_none(), "no side until one is known");
+        assert_eq!(around.cars[1].last_lap_ms, None, "−1 is no lap");
+        assert_eq!(around.cars[1].best_lap_ms, Some(108_318));
+        assert_eq!(around.cars[1].class.as_str(), "GT3");
+        assert_eq!(around.cars[1].in_pit_lane, Some(true));
+        assert_eq!(around.cars[0].in_pit_lane, Some(false));
+        assert!((around.cars[1].speed_kmh.expect("a speed") - 180.0).abs() < 1e-3);
+    }
+
+    /// The heading 0.81 was measured going 2.36 the other way.
+    #[test]
+    fn a_car_faces_away_from_its_heading_and_its_left_is_on_the_left() {
+        let mut p = a_page(14);
+        put(&mut p, at::ORIENTATION + 4, std::f32::consts::PI);
+        let facing = facing_of(&p).expect("a direction");
+        // North, with the east to the right of it.
+        let seen = facing.seen_from([0.0; 3], [3.0, 0.0, -10.0]);
+        assert!((seen[0] - 10.0).abs() < 1e-4, "ahead");
+        assert!((seen[1] + 3.0).abs() < 1e-4, "to the right");
+
+        put(&mut p, at::ORIENTATION + 4, -2.36);
+        let facing = facing_of(&p).expect("a direction");
+        let ahead = facing.forward;
+        // What a map with x across and z down it calls left.
+        assert!((facing.left[0] - ahead[2]).abs() < 1e-4);
+        assert!((facing.left[2] + ahead[0]).abs() < 1e-4);
+        assert!((ahead[0].atan2(-ahead[2]) - 0.78).abs() < 0.01);
     }
 
     #[test]

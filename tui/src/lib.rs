@@ -1320,6 +1320,7 @@ impl AppState {
                     lap_number: lap + 1,
                     lap_time_ms,
                     windows_unproven: false,
+                    z_south: true,
                     no_wheel_slip: false,
                     no_steering: false,
                     // The three add up to the lap, which is what the sector table
@@ -1474,7 +1475,8 @@ impl AppState {
                 self.race_typed = typed;
             }
         }
-        let settings = ac_core::race_plan::facts::Settings::of(&self.config);
+        let unproven = self.windows_unproven();
+        let settings = ac_core::race_plan::facts::Settings::of(&self.config, unproven);
         // The demo's laps carry names a person can read, and its reading the
         // game's own: the same car under two names.
         let demo = self.is_demo_mode.then(|| {
@@ -1491,6 +1493,17 @@ impl AppState {
         self.race_plan
             .observe(reading, &self.analyzer.laps, &self.race_typed, &settings);
         self.radio.set_plan(self.race_plan.call());
+    }
+
+    /// Whether this program's own numbers for tyres and brakes were never held
+    /// against the game being read, or, with nothing read yet, the chosen one.
+    pub fn windows_unproven(&self) -> bool {
+        self.capabilities()
+            .or_else(|| {
+                let game = ac_core::games::registry::chosen(&self.config.game);
+                game.backend().map(|backend| backend.capabilities)
+            })
+            .is_some_and(|measures| measures.windows_unproven)
     }
 
     pub fn car(&self) -> Option<&Car> {
@@ -2773,7 +2786,7 @@ mod tests {
 
         let changed = app.address_typed(&Typing {
             what: TypingInto::SendTo,
-            text: "  192.168.1.42:9001  ".to_string(),
+            text: "  198.51.100.42:9001  ".to_string(),
         });
 
         assert!(
@@ -2781,7 +2794,7 @@ mod tests {
             "the wish has to change, or nothing is written down"
         );
         assert_eq!(
-            app.lan.share_to, "192.168.1.42:9001",
+            app.lan.share_to, "198.51.100.42:9001",
             "trimmed, because a trailing space is not part of an address"
         );
         assert!(

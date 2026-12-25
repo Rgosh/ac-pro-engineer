@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::ui::widgets::Verdicts;
 use ac_core::i18n::{Translate, tr_fmt};
 use ratatui::{prelude::*, widgets::*};
 
@@ -107,19 +108,20 @@ fn render_tyre_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         let avg_temp: f32 = (0..4).map(|i| data.avg_tyre_temp_c(i)).sum::<f32>() / 4.0;
 
         let fmt = app.config.formatter();
+        let verdicts = Verdicts::of(app);
         let summary_text = vec![
             Line::from(vec![
                 Span::styled("Avg Press: ", Style::default().fg(Color::DarkGray)),
                 Span::styled(
                     fmt.format_pressure(avg_pressure),
-                    Style::default().fg(get_pressure_color(avg_pressure)),
+                    Style::default().fg(verdicts.pressure(0, get_pressure_color(avg_pressure))),
                 ),
             ]),
             Line::from(vec![
                 Span::styled("Avg Temp:  ", Style::default().fg(Color::DarkGray)),
                 Span::styled(
                     fmt.format_temp(avg_temp),
-                    Style::default().fg(get_tyre_color(avg_temp)),
+                    Style::default().fg(verdicts.temp(get_tyre_color(avg_temp))),
                 ),
             ]),
         ];
@@ -470,6 +472,7 @@ fn render_tyre_widget(f: &mut Frame<'_>, area: Rect, idx: usize, app: &AppState,
         f.render_widget(block, area);
 
         let fmt = app.config.formatter();
+        let verdicts = Verdicts::of(app);
         // The third line is whichever consumable the game measures. It was
         // always tyre wear, which Competizione does not publish — so all four
         // corners drew "0%" in red, a set with nothing left, on a car that had
@@ -485,7 +488,7 @@ fn render_tyre_widget(f: &mut Frame<'_>, area: Rect, idx: usize, app: &AppState,
             let wear = data.tyre_wear[idx];
             Span::styled(
                 format!("{wear:.0}%"),
-                Style::default().fg(get_wear_color(wear)),
+                Style::default().fg(verdicts.wear(get_wear_color(wear))),
             )
         } else if measures.brake_wear {
             let pad = data.brake_pad_mm[idx];
@@ -505,11 +508,11 @@ fn render_tyre_widget(f: &mut Frame<'_>, area: Rect, idx: usize, app: &AppState,
         let text = vec![
             Line::from(Span::styled(
                 fmt.format_temp(temp),
-                Style::default().fg(get_tyre_color(temp)),
+                Style::default().fg(verdicts.temp(get_tyre_color(temp))),
             )),
             Line::from(Span::styled(
                 fmt.format_pressure(press),
-                Style::default().fg(get_pressure_color(press)),
+                Style::default().fg(verdicts.pressure(idx, get_pressure_color(press))),
             )),
             Line::from(third_line),
         ];

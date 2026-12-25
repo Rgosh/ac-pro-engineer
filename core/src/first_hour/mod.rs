@@ -938,6 +938,11 @@ pub struct Facts<'a> {
     pub bridge: Bridge,
     /// The game needs a plugin that is not in place.
     pub plugin_missing: bool,
+    /// Another game of ours is up, and the chosen one is not: its name.
+    pub another: Option<&'a str>,
+    /// The game is up and publishes nothing, which one of its own options
+    /// decides.
+    pub kept_to_itself: bool,
     /// This copy watches somebody else rather than reading a game.
     pub watching: bool,
     pub friend: Option<&'a str>,
@@ -959,9 +964,12 @@ pub enum Standing {
     NobodySending,
     NoGame,
     NotRunning(String),
+    /// Not the chosen one, and running.
+    Another(String),
     BridgeMissing,
     BridgeTooOld,
     PluginMissing(String),
+    KeptToItself(String),
     /// Running, and no car in it yet.
     NoCar,
 }
@@ -982,6 +990,11 @@ impl Standing {
                 false => Standing::Driving,
             };
         }
+        // Before anything about the chosen game: a driver sitting in another
+        // one has nothing to put right in this one.
+        if let Some(another) = facts.another.filter(|_| !facts.running) {
+            return Standing::Another(another.to_string());
+        }
         let Some(game) = facts.game else {
             return Standing::NoGame;
         };
@@ -997,6 +1010,7 @@ impl Standing {
         }
         match facts.running {
             false => Standing::NotRunning(game.to_string()),
+            true if facts.kept_to_itself => Standing::KeptToItself(game.to_string()),
             true => Standing::NoCar,
         }
     }
@@ -1040,6 +1054,22 @@ impl Standing {
                 return Some((
                     tr_fmt("{0} is not running", ru, &[game]),
                     "Start it and take a car on track.".tr(ru).to_string(),
+                ));
+            }
+            Standing::Another(game) => {
+                return Some((
+                    tr_fmt("{0} is running", ru, &[game]),
+                    "This program is set to another game: switch to see the numbers of this one."
+                        .tr(ru)
+                        .to_string(),
+                ));
+            }
+            Standing::KeptToItself(game) => {
+                return Some((
+                    tr_fmt("{0} is running and sends no numbers yet", ru, &[game]),
+                    "If it stays like this, open Options, System in the game, set Use Shared Memory to Project CARS 2 and save."
+                        .tr(ru)
+                        .to_string(),
                 ));
             }
             Standing::BridgeMissing => (

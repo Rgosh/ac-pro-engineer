@@ -9,44 +9,66 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 
-#[cfg(target_os = "windows")]
-pub fn is_process_running(target_name: &str) -> bool {
-    unsafe {
-        let snapshot: HANDLE = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
-            Ok(h) => h,
-            Err(_) => return false,
-        };
+/// The programs running at one moment, by what they were started as.
+///
+/// One walk of the process table that any number of names can be asked of:
+/// "which of these games is up" was a walk a name.
+pub struct Running(Vec<String>);
 
-        if snapshot == INVALID_HANDLE_VALUE {
-            return false;
-        }
-
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-
-        if Process32FirstW(snapshot, &mut entry).is_ok() {
-            loop {
-                let len = entry
-                    .szExeFile
-                    .iter()
-                    .position(|&x| x == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-
-                if name.eq_ignore_ascii_case(target_name) {
-                    let _res = CloseHandle(snapshot);
-                    return true;
-                }
-                if Process32NextW(snapshot, &mut entry).is_err() {
-                    break;
-                }
+impl Running {
+    #[cfg(target_os = "windows")]
+    pub fn now() -> Self {
+        let mut found = Vec::new();
+        unsafe {
+            let snapshot: HANDLE = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                Ok(handle) if handle != INVALID_HANDLE_VALUE => handle,
+                _ => return Self(found),
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+            while more {
+                let name = entry.szExeFile.split(|unit| *unit == 0).next();
+                found.push(String::from_utf16_lossy(name.unwrap_or_default()));
+                more = Process32NextW(snapshot, &mut entry).is_ok();
             }
+            let _closed = CloseHandle(snapshot);
         }
-        let _res = CloseHandle(snapshot);
-        false
+        Self(found)
     }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn now() -> Self {
+        let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+        let started_as = |entry: std::fs::DirEntry| {
+            let line = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let first = line.split(|byte| *byte == 0).next()?;
+            (!first.is_empty()).then(|| String::from_utf8_lossy(first).into_owned())
+        };
+        Self(entries.filter_map(started_as).collect())
+    }
+
+    /// Whether a program of this name is among them.
+    pub fn has(&self, name: &str) -> bool {
+        #[cfg(target_os = "windows")]
+        return self.0.iter().any(|one| one.eq_ignore_ascii_case(name));
+        #[cfg(not(target_os = "windows"))]
+        {
+            let name = name.to_lowercase();
+            self.0.iter().any(|one| matches_process_name(one, &name))
+        }
+    }
+
+    /// A made-up machine, for a test.
+    pub fn of(names: &[&str]) -> Self {
+        Self(names.iter().map(|name| name.to_string()).collect())
+    }
+}
+
+pub fn is_process_running(target_name: &str) -> bool {
+    Running::now().has(target_name)
 }
 
 /// Whether a `/proc` cmdline entry names the process we are looking for.
@@ -78,28 +100,6 @@ fn matches_process_name(cmdline_first: &str, target_lower: &str) -> bool {
             .strip_suffix(*name)
             .is_some_and(|prefix| prefix.ends_with('/') || prefix.ends_with('\\'))
     })
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn is_process_running(target_name: &str) -> bool {
-    use std::fs;
-
-    let target_lower = target_name.to_lowercase();
-    if let Ok(entries) = fs::read_dir("/proc") {
-        entries.flatten().any(|entry| {
-            let path = entry.path().join("cmdline");
-            if let Ok(cmdline) = fs::read_to_string(path) {
-                let parts: Vec<&str> = cmdline.split('\0').collect();
-                parts
-                    .first()
-                    .is_some_and(|first| matches_process_name(first, &target_lower))
-            } else {
-                false
-            }
-        })
-    } else {
-        false
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -151,6 +151,22 @@ mod tests {
     fn test_non_existent_process_returns_false() {
         let running = is_process_running("non_existent_process_xyz_9999");
         assert!(!running);
+    }
+
+    #[test]
+    fn several_names_are_asked_of_one_look() {
+        // This program itself, as the system lists it.
+        let me = std::env::current_exe().expect("a path");
+        let me = me.file_name().expect("a name").to_string_lossy();
+        assert!(Running::now().has(&me), "{me} is running this");
+
+        #[cfg(not(target_os = "windows"))]
+        let game = "Z:\\games\\Automobilista 2\\AMS2AVX.exe";
+        #[cfg(target_os = "windows")]
+        let game = "AMS2AVX.exe";
+        let made_up = Running::of(&["/usr/bin/zsh", game]);
+        assert!(made_up.has("ams2avx.exe") && !made_up.has("acs.exe"));
+        assert!(!Running::of(&[]).has("acs.exe"));
     }
 }
 

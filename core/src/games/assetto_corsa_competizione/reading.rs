@@ -202,8 +202,8 @@ impl From<&AccStatic> for Fixed {
 ///
 /// **Which side is left comes off the driver's own four tyres.** The contact
 /// patches are published in world metres, so the front left minus the front
-/// right *is* left. Nothing about the axes has to be assumed, and assuming
-/// would go wrong: rFactor 2's world is this one in a mirror.
+/// right *is* left. Nothing about the axes has to be assumed, and it comes out
+/// where the program's own axes have it, so this world is copied as it is.
 fn around_of(p: &AccPhysics, g: &AccGraphics) -> Around {
     let slots = usize::try_from(g.active_cars).unwrap_or_default();
     let cars = g

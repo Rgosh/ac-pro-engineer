@@ -370,6 +370,7 @@ fn test_24_theoretical_best_lap_calculation() {
     let mut analyzer = TelemetryAnalyzer::new();
 
     let lap1 = LapData {
+        z_south: true,
         windows_unproven: false,
         no_wheel_slip: false,
         no_steering: false,
@@ -823,4 +824,10 @@ fn core_version_tracks_the_workspace_version() {
         "ac_core has drifted from the workspace version; \
          core/Cargo.toml must use `version.workspace = true`"
     );
+}
+
+/// From outside the core, where `cfg(test)` would not say so.
+#[test]
+fn the_drivers_own_folder_is_out_of_reach_of_the_tests() {
+    assert!(ac_core::config::app_dir().starts_with(std::env::temp_dir()));
 }

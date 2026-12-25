@@ -44,7 +44,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::analyzer::LapData;
+use crate::analyzer::{LapData, TelemetryPoint};
 
 /// The most a saved lap may be before this refuses to read it.
 ///
@@ -100,6 +100,44 @@ pub fn heading(path: &Path) -> Option<LapData> {
     let mut lap: LapData = serde_json::from_str(&whole).ok()?;
     lap.from_file = true;
     Some(lap)
+}
+
+/// A trace out of the other hand, z to the north, into the program's own.
+pub(crate) fn turn(trace: &mut [TelemetryPoint]) {
+    for point in trace {
+        point.y = -point.y;
+    }
+}
+
+/// Whether a lap from before [`LapData::z_south`] is rFactor 2's.
+///
+/// No lap says which game it is from, so it is told by what is on it. Three
+/// games could be driven until then, and they do not measure the same things:
+/// Assetto Corsa says how much grip the road has and the other two do not;
+/// rFactor 2 gives a ride height and Competizione leaves it at zero, and gives
+/// brake pads where rFactor 2 has none.
+///
+/// A lap of a game that was only drafted (`windows_unproven`) is not told
+/// apart from the others of that kind, and stays as it was driven.
+fn is_an_old_rfactor2_lap(lap: &LapData) -> bool {
+    let pads = |point: &TelemetryPoint| point.detail.brake_pad_mm != [0.0; 4];
+    !lap.z_south
+        && !lap.windows_unproven
+        && lap.track_grip == 0.0
+        && lap.avg_ride_height.iter().any(|metres| *metres != 0.0)
+        && !lap.telemetry_trace.iter().any(pads)
+}
+
+/// The lap in the program's own axes, turned if it was saved in the others.
+///
+/// Its field says so from then on, so nothing turns it a second time.
+fn in_our_axes(mut lap: LapData) -> LapData {
+    if is_an_old_rfactor2_lap(&lap) {
+        turn(&mut lap.telemetry_trace);
+        (lap.bounds_min_y, lap.bounds_max_y) = (-lap.bounds_max_y, -lap.bounds_min_y);
+        lap.z_south = true;
+    }
+    lap
 }
 
 impl LapStore {
@@ -202,7 +240,7 @@ impl LapStore {
         let mut lap: LapData =
             serde_json::from_str(&text).map_err(|e| format!("not a saved lap: {e}"))?;
         lap.from_file = true;
-        Ok(lap)
+        Ok(in_our_axes(lap))
     }
 
     pub fn delete(&self, file_name: &str) -> Result<(), String> {
@@ -439,6 +477,61 @@ mod tests {
         let store = LapStore::with_dir(scratch("escape"));
         assert!(store.load("../config.json").is_err());
         assert!(store.delete("../records.json").is_err());
+    }
+
+    /// An rFactor 2 lap of 0.6.0 is the circuit in a mirror, and is turned
+    /// once. A lap of another game is not, nor is one that cannot be told.
+    #[test]
+    fn an_old_rfactor_2_lap_is_turned_and_only_that() {
+        let point: TelemetryPoint = {
+            let text = include_str!("../tests/fixtures/lap-v0.3.json");
+            let old: LapData = serde_json::from_str(text).expect("a lap");
+            old.telemetry_trace[0].clone()
+        };
+        let as_saved = |change: fn(&mut LapData)| {
+            let mut it = lap("Corvette C6", "Monza 2014", 100_000);
+            it.avg_ride_height = [0.05, 0.06];
+            it.telemetry_trace = [-30.0, 10.0]
+                .map(|y| TelemetryPoint {
+                    x: 7.0,
+                    y,
+                    ..point.clone()
+                })
+                .to_vec();
+            (it.bounds_min_y, it.bounds_max_y) = (-30.0, 10.0);
+            change(&mut it);
+            it
+        };
+        let store = LapStore::with_dir(scratch("hand"));
+        let back = |change: fn(&mut LapData)| {
+            let path = store.save(&as_saved(change)).expect("save");
+            store.load_path(&path).expect("load")
+        };
+        let ys = |lap: &LapData| [lap.telemetry_trace[0].y, lap.telemetry_trace[1].y];
+
+        let turned = back(|_| {});
+        assert_eq!(ys(&turned), [30.0, -10.0]);
+        assert_eq!([turned.bounds_min_y, turned.bounds_max_y], [-10.0, 30.0]);
+        assert_eq!(turned.telemetry_trace[0].x, 7.0);
+        assert!(turned.z_south);
+        // Kept as it now is, and read again.
+        let path = store.save(&turned).expect("save");
+        assert_eq!(ys(&store.load_path(&path).expect("load")), [30.0, -10.0]);
+
+        for (whose, change) in [
+            (
+                "one that says",
+                (|lap| lap.z_south = true) as fn(&mut LapData),
+            ),
+            ("Assetto Corsa's", |lap| lap.track_grip = 98.0),
+            ("Competizione's", |lap| lap.avg_ride_height = [0.0; 2]),
+            ("one with brake pads", |lap| {
+                lap.telemetry_trace[1].detail.brake_pad_mm = [29.0; 4]
+            }),
+            ("a drafted game's", |lap| lap.windows_unproven = true),
+        ] {
+            assert_eq!(ys(&back(change)), [-30.0, 10.0], "{whose}");
+        }
     }
 
     /// **A lap saved by an older release still loads.**

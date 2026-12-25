@@ -212,6 +212,24 @@ pub static GAMES: &[Game] = &[
         }),
     },
     Game {
+        id: super::automobilista2::GAME_ID,
+        name: "Automobilista 2",
+        short_name: "AMS2",
+        support: Support::Playable(Backend {
+            capabilities: super::automobilista2::CAPABILITIES,
+            processes: super::automobilista2::PROCESS_NAMES,
+            app_id: super::automobilista2::APP_ID,
+            telemetry_is_reachable: super::automobilista2::telemetry_is_reachable,
+            connect: || {
+                Ok(Box::new(super::automobilista2::Automobilista2::connect()?)
+                    as Box<dyn Source + Send>)
+            },
+            // Cars and setups are packed; nothing reads them yet.
+            scan_cars: |_| Vec::new(),
+            setups: None,
+        }),
+    },
+    Game {
         id: super::assetto_corsa_evo::GAME_ID,
         name: "Assetto Corsa EVO",
         short_name: "AC EVO",
@@ -239,16 +257,6 @@ pub static GAMES: &[Game] = &[
             needs: "Built on rFactor 2's engine, and its own page carries the same structs, \
                     so that game's reader is drafted onto it. A recording has to say it \
                     holds, and the Hypercar and LMP2 windows need a stint.",
-        },
-    },
-    Game {
-        id: super::automobilista2::GAME_ID,
-        name: "Automobilista 2",
-        short_name: "AMS2",
-        support: Support::Planned {
-            needs: "A reader is drafted from the game's own header and has not met the game. \
-                    Shared memory has to be set to \"Project CARS 2\" in its options before \
-                    it publishes anything.",
         },
     },
     Game {
@@ -710,12 +718,7 @@ mod tests {
     /// agreed rather than whatever was easy.
     #[test]
     fn the_planned_list_is_the_one_that_was_agreed() {
-        for id in [
-            "assetto_corsa_evo",
-            "iracing",
-            "le_mans_ultimate",
-            "automobilista_2",
-        ] {
+        for id in ["assetto_corsa_evo", "iracing", "le_mans_ultimate"] {
             let game = by_id(id);
             assert!(game.is_some(), "{id} is in the table");
             assert!(
@@ -723,8 +726,11 @@ mod tests {
                 "{id} is not built yet"
             );
         }
-        // rFactor 2 left this list on 7 December: read, with a recording.
-        assert!(by_id("rfactor2").is_some_and(Game::is_playable));
-        assert_eq!(playable().count(), 3);
+        // rFactor 2 left this list on 7 December and Automobilista 2 on the
+        // 25th: read, with a recording.
+        for id in ["rfactor2", "automobilista_2"] {
+            assert!(by_id(id).is_some_and(Game::is_playable), "{id}");
+        }
+        assert_eq!(playable().count(), 4);
     }
 }

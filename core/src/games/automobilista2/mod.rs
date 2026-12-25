@@ -1,13 +1,17 @@
-//! Automobilista 2 — **a draft: written before the game was here to read.**
+//! Automobilista 2, met on 25 December 2026: version 14, a stock car round
+//! Interlagos with eighteen others, laps, a pit stop and the grass.
 //!
 //! One page, `$pcars2$`, in the format Project CARS 2 began, and only once the
 //! driver sets *Options → System → Shared Memory* to "Project CARS 2".
 //!
-//! The header is the game's own `SharedMemory.h`, as CREST2-AMS2 keeps it.
-//! Versions 9 to 14 were compared field by field: each only adds to the end,
-//! so one set of offsets reads them all and the version says which of the
-//! later fields are there. See `docs/plan-more-sims.md` for what to check on
-//! the first drive.
+//! The header is the game's own `SharedMemory.h`. Versions 9 to 14 were
+//! compared field by field: each only adds to the end, so one set of offsets
+//! reads them all and the version says which of the later fields are there.
+//!
+//! **Its comments are not to be trusted for units.** Beside the game's own
+//! screen the tyre pressure was kilopascals and not PSI, the time left seconds
+//! and not milliseconds, and the wheels turned in radians and not revolutions
+//! a second. Everything read here was looked at that way.
 
 pub mod layout;
 pub mod reading;
@@ -34,7 +38,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // Damage to the brakes, as a fraction. Not a thickness.
     brake_wear: false,
     lap_validity: true,
-    // Published, and its unit is not: "0 to 100".
+    // Published, and its unit is not: "0 to 100". 0.75 beside the game's own
+    // 3 km/h looks like metres a second; one light breeze does not settle it.
     wind: false,
     ride_height: true,
     in_game_panel: false,
@@ -42,8 +47,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     aids: true,
     lap_delta: false,
     windows_unproven: true,
-    // The participants. Without a class, and with no side the spotter could
-    // call: see `reading::others_of`.
+    // The participants, and the side each is on: see `reading::facing_of`.
     other_cars: true,
     // Not in what it publishes; the reading leaves them at zero.
     wheel_slip: false,

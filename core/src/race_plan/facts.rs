@@ -30,16 +30,22 @@ const AGREES: f32 = 0.3;
 pub struct Settings {
     /// Litres kept in the tank — the engineer's own fuel margin.
     pub reserve_l: f64,
-    /// Tread at which the engineer calls a tyre finished, percent.
-    pub worn_out_pct: f64,
+    /// Tread at which the engineer calls a tyre finished, percent. `None`
+    /// where the number in the settings is another game's: see
+    /// [`judged_wear`](crate::engineer::judged_wear).
+    pub worn_out_pct: Option<f64>,
 }
 
 impl Settings {
-    pub fn of(config: &crate::config::AppConfig) -> Self {
-        let alerts = &config.alerts;
+    /// `unproven` is [`Capabilities::windows_unproven`] of the game being
+    /// raced.
+    ///
+    /// [`Capabilities::windows_unproven`]: crate::games::Capabilities::windows_unproven
+    pub fn of(config: &crate::config::AppConfig, unproven: bool) -> Self {
+        let judged = crate::engineer::judged_wear(&config.alerts, unproven);
         Self {
             reserve_l: f64::from(config.fuel_safety_margin.max(0.0)),
-            worn_out_pct: f64::from(alerts.wear_critical.min(alerts.wear_warning).max(0.0)),
+            worn_out_pct: judged.map(|(_, done)| f64::from(done)),
         }
     }
 }
@@ -59,7 +65,9 @@ pub struct Facts {
     pub loss_s: Option<Known>,
     /// Percent of tread a lap.
     pub wear_pct: Option<Known>,
-    pub min_tyre_pct: Known,
+    /// The tread a tyre is changed at. `None` where the driver typed none and
+    /// the game's scale is not known.
+    pub min_tyre_pct: Option<Known>,
     pub pit_loss_s: Known,
     pub refuel_l_per_s: Known,
     pub tyre_change_s: Known,
@@ -262,8 +270,9 @@ pub fn gather(
             .then(|| wear_driven(laps))
             .flatten()
             .map(|(rate, count)| Known::new(rate, Source::Driven(count))),
-        min_tyre_pct: said(typed.min_tyre_pct)
-            .unwrap_or(Known::new(settings.worn_out_pct, Source::Settings)),
+        min_tyre_pct: said(typed.min_tyre_pct).or(settings
+            .worn_out_pct
+            .map(|tread| Known::new(tread, Source::Settings))),
         pit_loss_s: or_assumed(typed.pit_loss_s, ASSUMED_PIT_LOSS_S),
         refuel_l_per_s: or_assumed(typed.refuel_l_per_s, ASSUMED_REFUEL_L_PER_S),
         tyre_change_s: or_assumed(typed.tyre_change_s, ASSUMED_TYRE_CHANGE_S),
@@ -361,10 +370,12 @@ impl Facts {
         let ends = left_s > 0.0 && left_s <= super::LONGEST_MINUTES * 60.0;
         Lasts {
             fuel: over(f64::from(now.car.fuel_litres), self.burn_l),
-            tyres: over(
-                (f64::from(tread) - self.min_tyre_pct.value).max(0.0),
-                self.wear_pct.filter(|_| measured),
-            ),
+            tyres: self.min_tyre_pct.and_then(|least| {
+                over(
+                    (f64::from(tread) - least.value).max(0.0),
+                    self.wear_pct.filter(|_| measured),
+                )
+            }),
             clock: over(left_s, self.lap_s.filter(|_| ends)),
         }
     }
@@ -384,8 +395,10 @@ impl Facts {
             reserve_l: self.reserve_l.value,
             lap_s: lap.value,
             loss_s: value(self.loss_s),
-            wear_pct: value(self.wear_pct),
-            min_tyre_pct: self.min_tyre_pct.value,
+            // Wear with no end to it stops nobody: the plan is made without
+            // it, and says so.
+            wear_pct: value(self.wear_pct.filter(|_| self.min_tyre_pct.is_some())),
+            min_tyre_pct: value(self.min_tyre_pct).unwrap_or(0.0),
             lane_s: self.pit_loss_s.value,
             refuel_l_per_s: self.refuel_l_per_s.value,
             tyre_change_s: self.tyre_change_s.value,
@@ -433,6 +446,8 @@ impl Facts {
         }
         if self.wear_pct.is_none() {
             doubts.push(Doubt::TyresNotMeasured);
+        } else if self.min_tyre_pct.is_none() {
+            doubts.push(Doubt::TyreLimitNotKnown);
         }
         if self.loss_s.is_none() {
             doubts.push(Doubt::PaceLossNotMeasured);

@@ -88,6 +88,27 @@ pub fn lap(number: i32, driven: [Driven; 3]) -> LapData {
     }
 }
 
+#[test]
+fn a_layout_that_says_its_circuit_is_said_once() {
+    let named = |circuit: &str, layout: &str| {
+        let place = Place {
+            circuit: circuit.to_string(),
+            layout: layout.to_string(),
+            ..Place::default()
+        };
+        place.circuit_name()
+    };
+    assert_eq!(named("Interlagos", "Interlagos GP"), "Interlagos GP");
+    assert_eq!(named("spa", "spa"), "spa");
+    assert_eq!(
+        named("ks_nurburgring", "layout_gp"),
+        "nurburgring · layout gp"
+    );
+    assert_eq!(named("monza", "monza66"), "monza · monza66", "another word");
+    assert_eq!(named("imola", " "), "imola");
+    assert_eq!(named("", ""), "—");
+}
+
 pub fn place() -> Place {
     Place {
         game: "acc".into(),

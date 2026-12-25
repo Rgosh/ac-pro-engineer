@@ -48,10 +48,14 @@ pub struct OtherCar {
 
 /// Which way the driver's car points, as two unit vectors in world axes.
 ///
-/// **Both, and never one worked out from the other.** Seen from above,
-/// rFactor 2's world is Competizione's in a mirror: turn "forwards" a quarter
-/// to the left in one and it is the right-hand side in the other. A reader
-/// fills this only from something on the page that says which side is which.
+/// In the axes of [`Session::car_position_m`](super::Session::car_position_m),
+/// where left of `forward` is `[forward.z, _, -forward.x]`.
+///
+/// **Both, and never one worked out from the other**, because the games
+/// themselves do not agree: rFactor 2's own world is Competizione's in a
+/// mirror. A reader fills this only from something on the page that says which
+/// side is which, and one that comes out on the wrong side is a reader that
+/// did not turn its world — which is how the mirror was found.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Facing {
     pub forward: [f32; 3],

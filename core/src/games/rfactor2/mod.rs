@@ -61,6 +61,17 @@ pub fn telemetry_is_reachable() -> bool {
     }
 }
 
+/// A place or a direction of this game's world in the program's own axes — see
+/// [`Session::car_position_m`](super::Session::car_position_m).
+///
+/// This world's z grows to the north. On the recording the car at Monza looks
+/// along `(0.9999, 0.0041)` with its left at `(-0.0035, 0.9992)`, where a map
+/// needs `(0.0041, -0.9999)`. The circuit's own files are in the same axes,
+/// and so is Le Mans Ultimate.
+pub(super) fn turned([x, y, north]: [f32; 3]) -> [f32; 3] {
+    [x, y, -north]
+}
+
 /// What rFactor 2 measures, each traced to the recording of 7 December
 /// (Corvette C6, Monza, a driver and then the AI).
 ///

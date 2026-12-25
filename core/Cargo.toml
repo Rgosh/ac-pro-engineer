@@ -69,6 +69,8 @@ windows = { workspace = true, features = [
     # The engineer's radio: PlaySound plays a WAV from memory with no audio
     # library of our own — see radio::voice.
     "Win32_Media_Audio",
+    # The language Windows is shown in, for the very first start.
+    "Win32_Globalization",
 ] }
 
 # Both archive readers are compiled under cfg(test) regardless of host, so the

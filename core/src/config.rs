@@ -1,6 +1,30 @@
 use directories_next::ProjectDirs;
 
+/// Whether this is a program `cargo test` built: `deps/<crate>-<16 hex>`.
+///
+/// **Asked while running, because `cfg(test)` is only true of the crate under
+/// test**: to the terminal's tests, and to the window's, this one is an
+/// ordinary library, and it handed them the driver's own folder. Laps nobody
+/// drove were found in it.
+fn is_a_test() -> bool {
+    static ANSWER: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::current_exe().is_ok_and(|exe| built_as_a_test(&exe)));
+    *ANSWER
+}
+
+fn built_as_a_test(exe: &std::path::Path) -> bool {
+    let in_deps = exe.parent().and_then(|dir| dir.file_name()) == Some("deps".as_ref());
+    let hash = exe
+        .file_stem()
+        .and_then(|name| name.to_str()?.rsplit_once('-'))
+        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+    in_deps && hash
+}
+
 pub fn app_dir() -> PathBuf {
+    if is_a_test() {
+        return std::env::temp_dir().join(format!("pro-engineer-test-{}", std::process::id()));
+    }
     if let Some(proj) = ProjectDirs::from("com", "RaceEngineer", "RaceEngineer") {
         proj.config_dir().to_path_buf()
     } else {
@@ -24,6 +48,54 @@ const CONFIG_VERSION: u32 = 2;
 pub enum Language {
     English,
     Russian,
+}
+
+impl Language {
+    /// The language this computer is used in, which is what the very first
+    /// start speaks. Asked only where nobody has chosen one yet: every later
+    /// start reads the choice out of the settings.
+    fn of_the_system() -> Self {
+        // What a test expects to read does not depend on whose computer it is.
+        if is_a_test() {
+            return Self::English;
+        }
+        #[cfg(windows)]
+        {
+            // The language Windows itself is shown in, not the format of its
+            // dates, which many people set to another country.
+            // SAFETY: takes nothing and returns a plain number.
+            let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+            Self::of_windows(id)
+        }
+        #[cfg(not(windows))]
+        Self::of_locale(|name| std::env::var(name).ok())
+    }
+
+    /// The first of the three that says anything decides, in the order every
+    /// program on Linux asks them.
+    #[cfg(any(not(windows), test))]
+    fn of_locale(value: impl Fn(&str) -> Option<String>) -> Self {
+        let said = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .find_map(|name| value(name).filter(|value| !value.is_empty()))
+            .unwrap_or_default();
+        // `ru`, `ru_RU.UTF-8`, `ru_UA@something`; and `run` is not Russian.
+        match said.split(['_', '-', '.', '@']).next() {
+            Some(code) if code.eq_ignore_ascii_case("ru") => Self::Russian,
+            _ => Self::English,
+        }
+    }
+
+    /// The low ten bits are the language, the rest the country it is spoken
+    /// in.
+    #[cfg(any(windows, test))]
+    fn of_windows(id: u16) -> Self {
+        const RUSSIAN: u16 = 0x19;
+        match id & 0x3ff {
+            RUSSIAN => Self::Russian,
+            _ => Self::English,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -1041,6 +1113,16 @@ impl Theme {
     }
 }
 
+/// What every setting is until somebody moves it, made once.
+///
+/// "Did the driver move this" is asked of every wheel of every reading, and
+/// a whole configuration, with its strings and paths, was built for each
+/// answer.
+pub(crate) fn usual() -> &'static AppConfig {
+    static USUAL: std::sync::OnceLock<AppConfig> = std::sync::OnceLock::new();
+    USUAL.get_or_init(AppConfig::default)
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -1254,6 +1336,16 @@ impl AppConfig {
         (!self.ac_documents_path.as_os_str().is_empty()).then_some(self.ac_documents_path.as_path())
     }
 
+    /// The settings where there are none to read. Only the language is not a
+    /// default: `default()` stays English, so that an old file without the
+    /// field keeps the language it has always been shown in.
+    fn first(language: Language) -> Self {
+        Self {
+            language,
+            ..Self::default()
+        }
+    }
+
     /// Load config from disk with migration and backup support.
     pub fn load() -> Result<Self, anyhow::Error> {
         let config_path = app_config_path();
@@ -1262,7 +1354,7 @@ impl AppConfig {
         }
 
         if !config_path.exists() {
-            let config = Self::default();
+            let config = Self::first(Language::of_the_system());
             config.save()?;
             return Ok(config);
         }
@@ -1281,9 +1373,9 @@ impl AppConfig {
                 } else {
                     info!("Corrupted config backed up to {:?}", backup_path);
                 }
-                let default_config = Self::default();
-                default_config.save()?;
-                return Ok(default_config);
+                let first = Self::first(Language::of_the_system());
+                first.save()?;
+                return Ok(first);
             }
         };
 
@@ -1402,6 +1494,17 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn a_test_never_sees_the_drivers_own_folder() {
+        assert!(app_dir().starts_with(std::env::temp_dir()));
+        assert_eq!(Language::of_the_system(), Language::English);
+        let is = |path: &str| built_as_a_test(std::path::Path::new(path));
+        assert!(is("/b/debug/deps/ac_tui-04b1cf57515178a7"));
+        assert!(!is("/b/release/rg_pro_engineer"));
+        assert!(!is("/home/somebody/deps/rg_pro_engineer"));
+        assert!(!is("/b/debug/ac_tui-04b1cf57515178a7"));
+    }
+
+    #[test]
     fn config_loads_old_version_json() {
         let tmp = std::env::temp_dir().join("test_config_old");
         let _ = fs::create_dir_all(&tmp);
@@ -1441,6 +1544,69 @@ mod tests {
         assert_eq!(config.language, Language::English);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// The first start speaks the language of the system.
+    #[test]
+    fn the_first_start_speaks_the_language_of_the_system() {
+        let of = |set: &[(&str, &str)]| {
+            Language::of_locale(|name| {
+                let found = set.iter().find(|(key, _)| *key == name);
+                found.map(|(_, value)| value.to_string())
+            })
+        };
+        for value in ["ru_RU.UTF-8", "ru", "ru_UA", "ru-RU", "RU_ru@latin"] {
+            assert_eq!(of(&[("LANG", value)]), Language::Russian, "{value}");
+        }
+        for value in [
+            "en_US.UTF-8",
+            "de_DE",
+            "C",
+            "POSIX",
+            "run_XX",
+            "\u{440}\u{443}",
+            "",
+        ] {
+            assert_eq!(of(&[("LANG", value)]), Language::English, "{value}");
+        }
+        assert_eq!(of(&[]), Language::English);
+
+        // The strongest one that says anything, and an empty one says nothing.
+        let all = [("LC_ALL", "en_US"), ("LANG", "ru_RU")];
+        assert_eq!(of(&all), Language::English);
+        let messages = [("LC_ALL", ""), ("LC_MESSAGES", "ru_RU"), ("LANG", "en_US")];
+        assert_eq!(of(&messages), Language::Russian);
+
+        // Russian of Russia and of Moldova; English of the USA; Ukrainian.
+        for (id, language) in [
+            (0x0419, Language::Russian),
+            (0x0819, Language::Russian),
+            (0x0409, Language::English),
+            (0x0422, Language::English),
+        ] {
+            assert_eq!(Language::of_windows(id), language, "{id:#x}");
+        }
+    }
+
+    /// Only the language is the system's, and only where nothing was saved: a
+    /// file without the field is somebody's, and stays as it was.
+    #[test]
+    fn a_saved_choice_wins_over_the_system() {
+        let first = AppConfig::first(Language::Russian);
+        assert_eq!(first.language, Language::Russian);
+        let english = AppConfig {
+            language: Language::English,
+            ..first
+        };
+        assert!(english.matches(&AppConfig::default()));
+
+        for language in [Language::English, Language::Russian] {
+            let saved = serde_json::to_string(&AppConfig::first(language)).expect("written");
+            let read: AppConfig = serde_json::from_str(&saved).expect("read");
+            assert_eq!(read.language, language);
+        }
+        let old: AppConfig = serde_json::from_str("{}").expect("an old file");
+        assert_eq!(old.language, Language::English);
     }
 
     /// Settings from before there was a journal keep one: it is on until it is

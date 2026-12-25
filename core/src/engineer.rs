@@ -260,7 +260,7 @@ pub struct EngineerStats {
     pub camber_spread: [f32; 4],
     /// Ticks of cornering behind `camber_spread`. Below `CAMBER_MIN_FRAMES`
     /// the average is one corner's worth of noise and nothing is published.
-    pub camber_frames: u32,
+    pub camber_frames: [u32; 4],
     pub base_tyre_wear: [f32; 4],
     /// The least tread seen on this set, per corner. Tread does not grow back,
     /// so a corner reading above this is a new tyre.
@@ -321,7 +321,7 @@ impl EngineerStats {
             low_speed_rake: 0.0,
             high_speed_rake: 0.0,
             camber_spread: [0.0; 4],
-            camber_frames: 0,
+            camber_frames: [0; 4],
             base_tyre_wear: [100.0; 4],
             lowest_tyre_wear: [100.0; 4],
             wear_from_the_line: false,
@@ -429,6 +429,57 @@ pub fn judged_tyre_window(
         .then(|| tyre_window(alerts, class))
 }
 
+/// What is left of a tread when to think of a stop and when to make it, percent,
+/// by the rule of [`judged_tyre_window`]: `None` where the only numbers there
+/// are would be another game's.
+///
+/// Assetto Corsa's scale is the odd one: its grip is going at 94. On the scale
+/// of a game nobody held it against, a tyre at 95 may be a new one. So a driver
+/// who typed only where the tyre is finished is warned there, and not at 96.
+pub fn judged_wear(alerts: &crate::config::AlertsConfig, unproven: bool) -> Option<(f32, f32)> {
+    let defaults = crate::config::AlertsConfig::default();
+    let typed = |now: f32, shipped: f32| (now - shipped).abs() >= 0.01;
+    let done = alerts.wear_critical.min(alerts.wear_warning).max(0.0);
+    let warned = (alerts.wear_warning, done);
+    if !unproven || typed(alerts.wear_warning, defaults.wear_warning) {
+        return Some(warned);
+    }
+    typed(alerts.wear_critical, defaults.wear_critical).then_some((done, done))
+}
+
+/// Which edge of a tyre is the hotter one and by how much, said by its name and
+/// not by the sign of a difference. `spread` is the inner less the outer.
+pub(crate) fn edge_hotter(
+    whose: &str,
+    spread: f32,
+    fmt: &crate::config::UnitFormatter,
+    ru: bool,
+) -> String {
+    let what = match spread < 0.0 {
+        true => "{0}: the outer edge is {1} hotter",
+        false => "{0}: the inner edge is {1} hotter",
+    };
+    tr_fmt(what, ru, &[whose, &fmt.format_temp_delta(spread.abs())])
+}
+
+/// The least the two edges of a tyre have to differ by for the difference to
+/// mean anything, in °C.
+pub const EDGE_NOISE_C: f32 = 2.0;
+
+/// From what temperature the edges of a tread say anything about camber.
+///
+/// A cold tyre is not leaning on its shoulders yet: at 50 °C on a tyre that
+/// works from 70, the outer edge a degree hotter was read as a call for more
+/// camber. The bottom of the window that is judged by, and of the driver's own
+/// settings where there is none to judge by.
+pub(crate) fn edges_speak_from(
+    alerts: &crate::config::AlertsConfig,
+    class: CarClass,
+    unproven: bool,
+) -> f32 {
+    judged_tyre_window(alerts, class, unproven).map_or(alerts.tyre_temp_min, |(low, _)| low)
+}
+
 /// [`brake_ceiling`], by the rule of [`judged_tyre_window`].
 pub fn judged_brake_ceiling(
     alerts: &crate::config::AlertsConfig,
@@ -449,7 +500,7 @@ pub fn judged_hot_pressure(
     unproven: bool,
     wheel: usize,
 ) -> Option<f32> {
-    let defaults = AppConfig::default();
+    let defaults = crate::config::usual();
     let (mine, its_default) = if wheel < 2 {
         (
             config.target_hot_pressure_front,
@@ -564,7 +615,7 @@ pub fn hot_pressure(
     own: Option<(f32, f32)>,
     wheel: usize,
 ) -> f32 {
-    let defaults = AppConfig::default();
+    let defaults = crate::config::usual();
     let (mine, its_default) = if wheel < 2 {
         (
             config.target_hot_pressure_front,
@@ -691,14 +742,22 @@ pub(crate) fn pressure_finding(
         } else {
             Severity::Info
         },
-        message: format!(
-            "{} {}: {} ({} {})",
-            Engineer::corner_phrase(corners, ru),
-            "pressure".tr(ru),
-            formatter.format_pressure(average),
-            "target".tr(ru),
-            formatter.format_pressure(optimal_pressure)
-        ),
+        message: {
+            let average = formatter.format_pressure(average);
+            let said = match ru {
+                true => format!(
+                    "{}: {} {average}",
+                    Engineer::corner_phrase(corners, ru),
+                    "pressure".tr(ru)
+                ),
+                false => format!("{} pressure: {average}", Engineer::before_noun(corners, ru)),
+            };
+            format!(
+                "{said} ({} {})",
+                "target".tr(ru),
+                formatter.format_pressure(optimal_pressure)
+            )
+        },
         action: if inflate {
             "Inflate".tr(ru)
         } else {
@@ -1074,16 +1133,23 @@ impl Engineer {
         // and a straight is where the inner and outer edges of a correctly
         // cambered tyre read the same temperature.
         if self.capabilities.tyre_edge_temps && car.speed_kmh > 50.0 && car.acc_g[0].abs() > 0.5 {
-            let first_sample = self.stats.camber_frames == 0;
-            self.stats.camber_frames = self.stats.camber_frames.saturating_add(ticks_norm);
+            let warm = edges_speak_from(
+                &self.config.alerts,
+                self.car_class,
+                self.capabilities.windows_unproven,
+            );
             for i in 0..4 {
-                let spread = car.tyre_temp_inner_c[i] - car.tyre_temp_outer_c[i];
-                if first_sample {
-                    self.stats.camber_spread[i] = spread;
-                } else {
-                    self.stats.camber_spread[i] =
-                        self.stats.camber_spread[i] * 0.98 + spread * 0.02;
+                let (inner, outer) = (car.tyre_temp_inner_c[i], car.tyre_temp_outer_c[i]);
+                if (inner + outer) / 2.0 < warm {
+                    continue;
                 }
+                let spread = inner - outer;
+                self.stats.camber_spread[i] = match self.stats.camber_frames[i] {
+                    0 => spread,
+                    _ => self.stats.camber_spread[i] * 0.98 + spread * 0.02,
+                };
+                self.stats.camber_frames[i] =
+                    self.stats.camber_frames[i].saturating_add(ticks_norm);
             }
         }
 
@@ -1131,7 +1197,11 @@ impl Engineer {
             {
                 self.start_tyre_stint(car.tyre_wear);
                 self.stats.wear_from_the_line = from_the_line;
-            } else if self.capabilities.tyre_wear && wear_is_published {
+            } else if self.capabilities.tyre_wear
+                && wear_is_published
+                && let Some((_, replacement_threshold)) =
+                    judged_wear(&self.config.alerts, self.capabilities.windows_unproven)
+            {
                 self.stats.stint_laps += 1;
                 for i in 0..4 {
                     let wear_used = self.stats.base_tyre_wear[i] - car.tyre_wear[i];
@@ -1140,12 +1210,6 @@ impl Engineer {
                         // Laps until the tyre is *done*, not until it is two
                         // percent past the warning. That derivation is the same
                         // one that used to call a tyre at 93.9 % life critical.
-                        let replacement_threshold = self
-                            .config
-                            .alerts
-                            .wear_critical
-                            .min(self.config.alerts.wear_warning)
-                            .max(0.0);
                         let remaining_wear = car.tyre_wear[i] - replacement_threshold;
                         if wear_per_lap > 0.001 {
                             let laps = (remaining_wear / wear_per_lap).max(0.0);
@@ -1542,7 +1606,7 @@ impl Engineer {
                             ru,
                             &[&format!("{rake_loss:.1}")],
                         ),
-                        confirm: "the rake difference at the same speed next run out"
+                        confirm: "the rake difference at the same speed on your next laps"
                             .tr(ru)
                             .to_string(),
                         // One measurement, taken at one speed. It is a finding,
@@ -1579,12 +1643,12 @@ impl Engineer {
             }
             (WizardPhase::Apex, WizardProblem::Understeer) => {
                 advice.push("Softer Front Springs".tr(is_ru).to_string());
-                advice.push("Softer Front ARB".tr(is_ru).to_string());
+                advice.push("Softer Front Anti-Roll Bar".tr(is_ru).to_string());
                 advice.push("More Front Camber".tr(is_ru).to_string());
             }
             (WizardPhase::Apex, WizardProblem::Oversteer) => {
                 advice.push("Softer Rear Springs".tr(is_ru).to_string());
-                advice.push("Softer Rear ARB".tr(is_ru).to_string());
+                advice.push("Softer Rear Anti-Roll Bar".tr(is_ru).to_string());
                 advice.push("Increase Front Ride Height".tr(is_ru).to_string());
             }
             (WizardPhase::Exit, WizardProblem::Understeer) => {
@@ -1763,6 +1827,33 @@ impl Engineer {
         }
     }
 
+    /// The same wheels in front of the part of them a line is about.
+    ///
+    /// `Fronts` is a noun, the front tyres themselves: "Fronts overheating" is
+    /// right and "Fronts brakes overheating" is not. Russian says both with
+    /// one word, which agrees with a part in the plural.
+    fn before_noun(corners: &[usize], ru: bool) -> String {
+        match corners {
+            [0, 1, 2, 3] => "All".tr(ru).to_string(),
+            _ if ru => Self::corner_phrase(corners, ru),
+            [0, 1] => "Front".to_string(),
+            [2, 3] => "Rear".to_string(),
+            [0, 2] => "Left".to_string(),
+            [1, 3] => "Right".to_string(),
+            _ => Self::corner_phrase(corners, ru),
+        }
+    }
+
+    /// "Front brakes overheating", and one brake is one brake. Said live and
+    /// again when the lap is over.
+    pub(crate) fn brakes_overheating(corners: &[usize], ru: bool) -> String {
+        let what = match corners.len() {
+            1 => "brake overheating",
+            _ => "brakes overheating",
+        };
+        format!("{} {}", Self::before_noun(corners, ru), what.tr(ru))
+    }
+
     /// The same phrase, for the middle of a sentence rather than the start of
     /// one.
     ///
@@ -1859,15 +1950,14 @@ impl Engineer {
             return;
         }
 
-        let warning_threshold = self.config.alerts.wear_warning;
-        // Its own threshold, not `warning - 2`. That derivation made a tyre at
-        // 93.9 % life a CRITICAL "worn out" with the default settings, which is
-        // a tyre most of the way through its first stint.
-        let critical_threshold = self
-            .config
-            .alerts
-            .wear_critical
-            .min(self.config.alerts.wear_warning);
+        // The second is its own threshold, not `warning - 2`. That derivation
+        // made a tyre at 93.9 % life a CRITICAL "worn out" with the default
+        // settings, which is a tyre most of the way through its first stint.
+        let Some((warning_threshold, critical_threshold)) =
+            judged_wear(&self.config.alerts, self.capabilities.windows_unproven)
+        else {
+            return;
+        };
 
         let mut worn: Vec<usize> = Vec::new();
         let mut critical: Vec<usize> = Vec::new();
@@ -2033,16 +2123,17 @@ impl Engineer {
     /// nothing every time the car left a corner.
     fn analyze_camber(&self, car: &Car, recs: &mut Vec<Recommendation>) {
         let ru = self.is_ru();
-        if self.stats.camber_frames < Self::CAMBER_MIN_FRAMES {
-            return;
-        }
         let fmt = self.config.formatter();
         let ideal_spread = 8.0;
 
         let mut too_little: Vec<usize> = Vec::new();
         let mut too_much: Vec<usize> = Vec::new();
         for (i, &spread) in self.stats.camber_spread.iter().enumerate().take(4) {
-            if spread < 2.0 {
+            if self.stats.camber_frames[i] < Self::CAMBER_MIN_FRAMES {
+                continue;
+            }
+            // Nothing between the edges is not a verdict: a degree is noise.
+            if spread <= -EDGE_NOISE_C {
                 too_little.push(i);
             } else if spread > 15.0 {
                 too_much.push(i);
@@ -2095,32 +2186,20 @@ impl Engineer {
                 // by scale only -- `format_temp` would add 32.
                 // **Say which edge is hot, not that a patch is "inefficient".**
                 // A driver who reads "contact patch inefficient" beside a
-                // negative I-O has to work out for himself that the number
-                // means the outer edge — and one who has just set three and a
-                // half degrees of negative camber reasonably reads the advice
-                // as contradicting his own car. The debrief has said which
-                // edge since it was written; this is the same three phrases.
-                message: format!(
-                    "{where_} {} (I-O: {})",
-                    if !more_camber {
-                        "inner edge overheating"
-                    } else if spread < 0.0 {
-                        "outer edge hotter"
-                    } else {
-                        "heated too evenly"
-                    }
-                    .tr(ru),
-                    fmt.format_temp_delta(spread)
-                ),
+                // negative number has to work out for himself that it means the
+                // outer edge — and one who has just set three and a half
+                // degrees of negative camber reasonably reads the advice as
+                // contradicting his own car.
+                message: edge_hotter(&where_, spread, &fmt, ru),
                 action: if more_camber {
                     tr_fmt(
-                        "More neg. camber{0}. If maxed -> soften ARB",
+                        "More negative camber{0}. If there is no more, a softer anti-roll bar",
                         ru,
                         &[&now_clause],
                     )
                 } else {
                     tr_fmt(
-                        "Less neg. camber{0}. If maxed -> stiffen ARB",
+                        "Less negative camber{0}. If there is no less, a stiffer anti-roll bar",
                         ru,
                         &[&now_clause],
                     )
@@ -2159,16 +2238,22 @@ impl Engineer {
                     }
                     .tr(ru)
                     .to_string(),
-                    effect: format!("{where_} I-O {}", fmt.format_temp_delta(spread)),
+                    effect: edge_hotter(&where_, spread, &fmt, ru),
                     confirm: tr_fmt(
-                        "the I/M/O spread on {0} next run out: {1} is the window",
+                        "the same edges on your next laps: the inner one should be about {0} hotter",
                         ru,
-                        &[&where_, &fmt.format_temp_delta(ideal_spread)],
+                        &[&fmt.format_temp_delta(ideal_spread)],
                     ),
                     evidence: crate::confidence::Evidence::from_values(
                         corners.iter().map(|i| self.stats.camber_spread[*i]),
                     )
-                    .averaged_over(self.stats.camber_frames),
+                    .averaged_over(
+                        corners
+                            .iter()
+                            .map(|i| self.stats.camber_frames[*i])
+                            .min()
+                            .unwrap_or_default(),
+                    ),
                 }),
             });
         };
@@ -2377,9 +2462,8 @@ impl Engineer {
             category: "Overheat".tr(ru).to_string(),
             severity: Severity::Critical,
             message: format!(
-                "{} {}: {}",
-                Self::corner_phrase(&cooking, ru),
-                "brakes overheating".tr(ru),
+                "{}: {}",
+                Self::brakes_overheating(&cooking, ru),
                 formatter.format_temp(hottest)
             ),
             action: "Let the brakes cool".tr(ru).to_string(),
@@ -2481,8 +2565,10 @@ impl Engineer {
             let where_ = Self::corner_phrase(corners, ru);
             let where_low = Self::corner_phrase_mid(corners, ru);
             let is_critical = severity == Severity::Critical;
-            let what = if disc {
+            let what = if disc && corners.len() == 1 {
                 "disc thin".tr(ru)
+            } else if disc {
+                "discs thin".tr(ru)
             } else if is_critical {
                 "pads worn out".tr(ru)
             } else {
@@ -2493,7 +2579,7 @@ impl Engineer {
                 component: "Brakes".tr(ru).to_string(),
                 category: "Wear".tr(ru).to_string(),
                 severity,
-                message: format!("{where_} {what}: {lowest:.1} mm"),
+                message: format!("{} {what}: {lowest:.1} mm", Self::before_noun(corners, ru)),
                 action: if is_critical {
                     "Box".tr(ru).to_string()
                 } else {
@@ -2593,7 +2679,7 @@ impl Engineer {
                                 &self.stats.lockup_frames_rear.to_string(),
                             ],
                         ),
-                        confirm: "front lockups next run out, after moving the bias back"
+                        confirm: "front lockups on your next laps, after moving the bias back"
                             .tr(ru)
                             .to_string(),
                         evidence: crate::confidence::Evidence::new(),
@@ -2624,7 +2710,7 @@ impl Engineer {
                                 &self.stats.lockup_frames_front.to_string(),
                             ],
                         ),
-                        confirm: "rear lockups next run out, after moving the bias forward"
+                        confirm: "rear lockups on your next laps, after moving the bias forward"
                             .tr(ru)
                             .to_string(),
                         evidence: crate::confidence::Evidence::new(),
@@ -2711,9 +2797,9 @@ impl Engineer {
                 }
             } else if self.mechanical_balance() {
                 if understeering {
-                    "Softer Front Springs or ARB".tr(ru)
+                    "Softer Front Springs or Anti-Roll Bar".tr(ru)
                 } else {
-                    "Softer Rear Springs or ARB".tr(ru)
+                    "Softer Rear Springs or Anti-Roll Bar".tr(ru)
                 }
             } else if understeering {
                 "Lower Front Pressures or More Front Camber".tr(ru)
@@ -2750,9 +2836,9 @@ impl Engineer {
                     // this is the car or the driving is a different question,
                     // and `driver_vs_car` is what answers it over a stint.
                     confirm: if understeering {
-                        "the understeer count next run out, after the change".tr(ru)
+                        "the understeer count on your next laps, after the change".tr(ru)
                     } else {
-                        "the oversteer count next run out, after the change".tr(ru)
+                        "the oversteer count on your next laps, after the change".tr(ru)
                     }
                     .to_string(),
                     evidence: crate::confidence::Evidence::new(),
@@ -3119,7 +3205,10 @@ mod tests {
             "the worn corner is reported once there is data: {recs:?}"
         );
     }
-    use super::{Engineer, Severity, WizardProblem, hot_pressure, pressure_window};
+    use super::{
+        DISC_WARNING_MM, Engineer, PAD_CRITICAL_MM, PAD_WARNING_MM, Severity, WizardProblem,
+        hot_pressure, pressure_window,
+    };
     use crate::config::{AppConfig, PressureUnit};
     use crate::games::{Capabilities, Car, CarClass, Session};
 
@@ -3635,7 +3724,7 @@ mod tests {
                 .find(|one| one.component == "Balance")
                 .expect("a balance finding");
             assert!(
-                !one.action.contains("Wing") && !one.action.contains("ARB"),
+                !one.action.contains("Wing") && !one.action.contains("Anti-Roll"),
                 "a car with neither was told about both: {}",
                 one.action
             );
@@ -4085,7 +4174,7 @@ mod tests {
                 ..Capabilities::all()
             });
             drive(&mut engineer, &car, 120);
-            assert_eq!(engineer.stats.camber_frames, 0);
+            assert_eq!(engineer.stats.camber_frames, [0; 4]);
             assert_eq!(engineer.stats.camber_spread, [0.0; 4]);
         }
     }
@@ -4274,11 +4363,11 @@ mod tests {
             );
         }
         assert!(
-            pushing.contains("Softer Front Springs or ARB"),
+            pushing.contains("Softer Front Springs or Anti-Roll Bar"),
             "the mechanical half of the same fix is what is left: {pushing}"
         );
         assert!(
-            loose.contains("Softer Rear Springs or ARB"),
+            loose.contains("Softer Rear Springs or Anti-Roll Bar"),
             "the mechanical half of the same fix is what is left: {loose}"
         );
         assert!(
@@ -4352,7 +4441,7 @@ mod tests {
 
         assert_eq!(recs.len(), 1, "one fact, one line: {recs:?}");
         assert!(
-            recs[0].message.contains("All four"),
+            recs[0].message.starts_with("All four: the outer edge is 4"),
             "and it says which corners: {}",
             recs[0].message
         );
@@ -4397,12 +4486,12 @@ mod tests {
             .expect("an outer edge six degrees hot is advice");
 
         assert!(
-            advice.action.contains("More neg. camber"),
+            advice.action.contains("More negative camber"),
             "the action: {}",
             advice.action
         );
         assert!(
-            advice.message.contains("outer edge hotter"),
+            advice.message.contains("the outer edge is 6"),
             "the message has to name the edge the number is about: {}",
             advice.message
         );
@@ -4439,16 +4528,72 @@ mod tests {
 
         assert_eq!(recs.len(), 1, "{recs:?}");
         assert!(
-            recs[0].message.contains("Fronts"),
+            recs[0].message.starts_with("Fronts: the inner edge is 20"),
             "only the fronts are cooking: {}",
             recs[0].message
         );
         assert_eq!(recs[0].severity, Severity::Warning);
         assert!(
-            recs[0].action.contains("Less neg. camber"),
+            recs[0].action.contains("Less negative camber"),
             "{}",
             recs[0].action
         );
+    }
+
+    /// Automobilista 2, on the way out of the pits: 50 °C on tyres that work
+    /// from 70, and a degree between the edges. More camber was the advice.
+    #[test]
+    fn cold_tyres_and_a_single_degree_say_nothing_of_camber() {
+        let said = |inner: f32, outer: f32| {
+            let mut engineer = engineer_reading_a_complete_game(&AppConfig::default());
+            let car = Car {
+                speed_kmh: 160.0,
+                acc_g: [1.2, 1.0, 0.0],
+                tyre_temp_inner_c: [inner; 4],
+                tyre_temp_outer_c: [outer; 4],
+                ..Default::default()
+            };
+            drive(&mut engineer, &car, 600);
+            let mut recs = Vec::new();
+            engineer.analyze_camber(&car, &mut recs);
+            recs.len()
+        };
+        let low = AppConfig::default().alerts.tyre_temp_min;
+        assert_eq!(said(low - 20.0, low - 19.0), 0, "cold, and a degree");
+        assert_eq!(said(low - 20.0, low - 5.0), 0, "cold, whatever it says");
+        assert_eq!(said(low - 10.0, low - 40.0), 0, "the other edge too");
+        assert_eq!(said(90.0, 91.0), 0, "warm, and a degree");
+        assert_eq!(said(91.0, 90.0), 0, "warm, and a degree the other way");
+        assert_eq!(said(90.0, 94.0), 1, "warm, and four");
+    }
+
+    /// What a newcomer reads has words in it and not a workshop's shorthand.
+    #[test]
+    fn no_advice_is_in_shorthand() {
+        let mut said: Vec<String> = Vec::new();
+        for (inner, outer) in [(90.0, 96.0), (110.0, 90.0)] {
+            let mut engineer = engineer_reading_a_complete_game(&AppConfig::default());
+            let car = Car {
+                speed_kmh: 160.0,
+                acc_g: [1.2, 1.0, 0.0],
+                tyre_temp_inner_c: [inner; 4],
+                tyre_temp_outer_c: [outer; 4],
+                ..Default::default()
+            };
+            drive(&mut engineer, &car, 120);
+            let mut recs = Vec::new();
+            engineer.analyze_camber(&car, &mut recs);
+            for one in recs {
+                let chain = one.chain.expect("camber says why");
+                said.extend([one.message, one.action, chain.effect, chain.confirm]);
+            }
+        }
+        assert_eq!(said.len(), 8);
+        for line in said {
+            for short in ["neg.", "ARB", "->", "I-O", "I/M/O", "All four next"] {
+                assert!(!line.contains(short), "{line}");
+            }
+        }
     }
 
     /// AC reports camber in each wheel's own frame, so the two sides mirror.
@@ -4590,6 +4735,44 @@ mod tests {
         assert_eq!(recs[0].severity, Severity::Critical, "{recs:?}");
     }
 
+    /// Assetto Corsa's 96 % is nobody else's: a game it was never held against
+    /// is told about its tread only by a number the driver typed.
+    #[test]
+    fn wear_is_judged_by_no_other_games_scale() {
+        let said = |config: &AppConfig, unproven: bool| {
+            let mut engineer = engineer_reading_a_complete_game(config);
+            engineer.update_capabilities(Capabilities {
+                windows_unproven: unproven,
+                ..Capabilities::all()
+            });
+            age_the_alerts(&mut engineer);
+            let car = Car {
+                tyre_wear: [90.0; 4],
+                ..Default::default()
+            };
+            let mut recs = Vec::new();
+            engineer.analyze_tyre_wear(&car, &mut recs);
+            recs.len()
+        };
+        let mut config = AppConfig::default();
+        assert_eq!((said(&config, false), said(&config, true)), (1, 0));
+        config.alerts.wear_warning = 95.0;
+        assert_eq!(said(&config, true), 1, "the driver's own");
+        let own = crate::engineer::judged_wear(&config.alerts, true);
+        assert_eq!(own, Some((95.0, 85.0)));
+
+        // Only the end was typed, on the page or in the race plan: a warning
+        // at 96 would still be the other game's.
+        config.alerts = crate::config::AlertsConfig {
+            wear_critical: 40.0,
+            ..Default::default()
+        };
+        assert_eq!((said(&config, false), said(&config, true)), (1, 0));
+        let judged = |unproven| crate::engineer::judged_wear(&config.alerts, unproven);
+        assert_eq!(judged(true), Some((40.0, 40.0)));
+        assert_eq!(judged(false), Some((96.0, 40.0)));
+    }
+
     /// "Laps remaining" starts as "not measured", and 99.0 was a bad way to
     /// say it — ninety-nine laps is also a perfectly good answer, so a fresh
     /// set on a short track read as having no data at all.
@@ -4658,12 +4841,90 @@ mod tests {
         engineer.analyze_brakes(&car, &mut recs);
 
         assert_eq!(recs.len(), 1, "{recs:?}");
-        assert!(recs[0].message.contains("Fronts"), "{}", recs[0].message);
+        assert!(
+            recs[0].message.starts_with("Front brakes overheating: "),
+            "{}",
+            recs[0].message
+        );
         assert!(
             !recs[0].message.contains("Brake 1"),
             "corners are named, not numbered: {}",
             recs[0].message
         );
+    }
+
+    /// "Fronts" are tyres and not an adjective: "Fronts brakes overheating"
+    /// is what this said.
+    #[test]
+    fn a_part_of_the_car_is_named_after_the_wheels_it_is_on() {
+        use crate::i18n::Translate;
+        // In Russian one word is both the tyres and the adjective.
+        for (corners, english, in_russian) in [
+            (&[0, 1][..], "Front brakes", "Fronts"),
+            (&[2, 3], "Rear brakes", "Rears"),
+            (&[0, 2], "Left brakes", "Left side"),
+            (&[1, 3], "Right brakes", "Right side"),
+            (&[0, 1, 2, 3], "All brakes", "All"),
+            (&[0, 1, 2], "FL/FR/RL brakes", "FL/FR/RL"),
+            (&[2], "RL brake", "RL"),
+        ] {
+            let said = Engineer::brakes_overheating(corners, false);
+            assert_eq!(said, format!("{english} overheating"));
+            let what = match corners.len() {
+                1 => "brake overheating",
+                _ => "brakes overheating",
+            };
+            assert_eq!(
+                Engineer::brakes_overheating(corners, true),
+                format!("{} {}", in_russian.tr(true), what.tr(true))
+            );
+        }
+    }
+
+    /// The same of every other part, said by the rules themselves.
+    #[test]
+    fn no_line_puts_the_tyres_before_a_part() {
+        use crate::i18n::Translate;
+        let russian = |of: &str, what: &str| format!("{} {}", of.tr(true), what.tr(true));
+        for (language, wanted) in [
+            (
+                crate::config::Language::English,
+                ["Front pads low", "RL disc thin", "Rear pressure"].map(str::to_string),
+            ),
+            (
+                crate::config::Language::Russian,
+                [
+                    russian("Fronts", "pads low"),
+                    russian("RL", "disc thin"),
+                    format!("{}:", "Rears".tr(true)),
+                ],
+            ),
+        ] {
+            let config = AppConfig {
+                language,
+                ..AppConfig::default()
+            };
+            let mut engineer = engineer_reading_a_complete_game(&config);
+            age_the_alerts(&mut engineer);
+            let low = (PAD_WARNING_MM + PAD_CRITICAL_MM) / 2.0;
+            let car = Car {
+                speed_kmh: 180.0,
+                tyre_pressure_psi: [27.5, 27.5, 20.0, 20.0],
+                brake_pad_mm: [low, low, 29.0, 29.0],
+                brake_disc_mm: [32.0, 32.0, DISC_WARNING_MM - 1.0, 32.0],
+                ..Default::default()
+            };
+            let mut recs = Vec::new();
+            engineer.analyze_brake_wear(&car, &mut recs);
+            engineer.analyze_tyre_pressure(&car, &Session::default(), &mut recs);
+            let said: Vec<_> = recs.iter().map(|rec| rec.message.as_str()).collect();
+            for start in wanted {
+                assert!(
+                    said.iter().any(|said| said.starts_with(&start)),
+                    "'{start}' is not among {said:?}"
+                );
+            }
+        }
     }
 
     /// What all of this is for: the overlay carries eight lines, and a session

@@ -300,6 +300,15 @@ fn parse_graphics() -> AccGraphics {
     AccGraphics::try_read_from_bytes(&graphics_page()).expect("a real ACC page must parse")
 }
 
+/// The three recorded pages as one reading.
+pub(crate) fn recorded() -> ac_core::games::Reading {
+    ac_core::games::assetto_corsa_competizione::reading::reading_of(
+        &parse_physics(),
+        &parse_graphics(),
+        &parse_static(),
+    )
+}
+
 fn parse_static() -> AccStatic {
     AccStatic::try_read_from_bytes(&static_page()).expect("a real ACC page must parse")
 }

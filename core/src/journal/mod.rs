@@ -156,12 +156,21 @@ impl Place {
         readable(&self.car)
     }
 
-    /// `nurburgring · layout gp`.
+    /// `nurburgring · layout gp`, and a layout that already says the circuit
+    /// alone: `Interlagos GP`, not `Interlagos · Interlagos GP`.
     pub fn circuit_name(&self) -> String {
+        let circuit = readable(&self.circuit);
         if self.layout.trim().is_empty() {
-            readable(&self.circuit)
-        } else {
-            format!("{} · {}", readable(&self.circuit), readable(&self.layout))
+            return circuit;
+        }
+        let layout = readable(&self.layout);
+        let (short, long) = (circuit.to_lowercase(), layout.to_lowercase());
+        let repeats = long
+            .strip_prefix(&short)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        match repeats {
+            true => layout,
+            false => format!("{circuit} · {layout}"),
         }
     }
 }

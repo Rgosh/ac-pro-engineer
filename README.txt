@@ -2,9 +2,13 @@
        PRO ENGINEER v0.6.0
 ========================================
 
-Telemetry and race engineering for Assetto Corsa and Assetto Corsa
-Competizione, with an in-game overlay for Assetto Corsa — the panel is a
-Custom Shaders Patch app, and CSP is an AC mod.
+Telemetry and race engineering for Assetto Corsa, Assetto Corsa
+Competizione, rFactor 2 and Automobilista 2, with an in-game overlay for
+Assetto Corsa — the panel is a Custom Shaders Patch app, and CSP is an AC
+mod.
+
+rFactor 2 needs its telemetry plugin. Automobilista 2 needs Options,
+System, Use Shared Memory set to "Project CARS 2".
 
 Pick the game on the launcher: GAME: < ... >. What each one can and
 cannot measure is listed there, and in README.md next to this file.

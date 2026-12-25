@@ -66,7 +66,7 @@ fn car_of(car: &[u8], moving: Option<&[u8]>, track_length_m: f64) -> OtherCar {
         }),
         // Exactly the origin is an entry nobody has filled.
         position_m: moving
-            .map(|t| three(t, vt::POS))
+            .map(|t| super::turned(three(t, vt::POS)))
             .filter(|at| *at != [0.0; 3]),
         speed_kmh: moving.map(|t| {
             let [x, y, z] = three(t, vt::LOCAL_VEL);
@@ -83,17 +83,20 @@ fn car_of(car: &[u8], moving: Option<&[u8]>, track_length_m: f64) -> OtherCar {
 
 /// Which way the driver's car points, out of its own telemetry.
 ///
-/// **The matrix says which side is left**, and it has to: this game's world
-/// is Competizione's in a mirror. Checked against the recording — the car's
-/// velocity turned through it is where the car went, 1.2 m in 20 ms — and
-/// against the circuit: down Monza's pit straight and on through the Curva
-/// Grande, a right-hander, the course swings towards the side this calls
-/// right.
+/// **The matrix says which side is left**, and both are then turned into the
+/// program's axes with everything else — see [`turned`](super::turned).
+/// Checked against the recording — the car's velocity turned through it is
+/// where the car went, 1.2 m in 20 ms — and against the circuit: down Monza's
+/// pit straight and on through the Curva Grande, a right-hander, the course
+/// swings towards the side this calls right.
 pub fn facing_of(telemetry: &[u8]) -> Option<Facing> {
     let column = |n: usize| -> [f32; 3] {
         std::array::from_fn(|row| f64_at(telemetry, vt::ORIENTATION + row * 24 + n * 8) as f32)
     };
-    Facing::new(column(2).map(|backwards| -backwards), column(0))
+    Facing::new(
+        super::turned(column(2).map(|backwards| -backwards)),
+        super::turned(column(0)),
+    )
 }
 
 /// Both of the above.

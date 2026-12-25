@@ -44,6 +44,8 @@ const DONE: &str = ".extracted";
 /// One waypoint on the AI's path.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Waypoint {
+    /// In the program's axes and not in the file's, like everything here —
+    /// see [`turned`](super::turned).
     pub pos: [f32; 3],
     /// Metres of road to the left and the right of the waypoint, as the
     /// file names them: `wp_width`'s first two.
@@ -143,7 +145,7 @@ pub fn parse_aiw(text: &str) -> Option<Aiw> {
             "wp_pos" => {
                 finish(current.take(), &mut main, &mut aiw.pit);
                 current = Some(Partial {
-                    pos: triple(value),
+                    pos: triple(value).map(super::turned),
                     ..Partial::default()
                 });
             }
@@ -577,15 +579,15 @@ wp_branchID=(0)
         assert!((aiw.lap_length - 5804.18).abs() < 0.01);
         let metres: Vec<f32> = aiw.line.iter().map(|wp| wp.metres).collect();
         assert_eq!(metres, [12.5, 2500.0, 3939.381]);
-        assert_eq!(aiw.line[2].pos, [-19.3884, -1.2386, 214.6043]);
+        assert_eq!(aiw.line[2].pos, [-19.3884, -1.2386, -214.6043]);
         assert_eq!((aiw.line[2].left, aiw.line[2].right), (2.9, 4.475));
     }
 
     #[test]
     fn the_pit_lane_is_its_own_path() {
         let aiw = parse_aiw(AIW).expect("a path");
-        assert_eq!(aiw.pit, [[5.0, 0.0, 6.0]]);
-        assert!(aiw.line.iter().all(|wp| wp.pos != [5.0, 0.0, 6.0]));
+        assert_eq!(aiw.pit, [[5.0, 0.0, -6.0]]);
+        assert!(aiw.line.iter().all(|wp| wp.pos != [5.0, 0.0, -6.0]));
     }
 
     #[test]
@@ -693,7 +695,7 @@ wp_score=(0,40.0)
             [
                 // No width: kept, with no road either side.
                 Waypoint {
-                    pos: [1.0, 2.0, 3.0],
+                    pos: [1.0, 2.0, -3.0],
                     left: 0.0,
                     right: 0.0,
                     metres: 10.0
@@ -701,7 +703,7 @@ wp_score=(0,40.0)
                 // No metres, half a position and the second pit lane are not
                 // on the line; nor is anything after the section.
                 Waypoint {
-                    pos: [10.0, 11.0, 12.0],
+                    pos: [10.0, 11.0, -12.0],
                     left: 4.0,
                     right: 5.0,
                     metres: 30.0

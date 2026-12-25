@@ -25,6 +25,7 @@ pub const CHECK: &str = "CHECK";
 pub const SHOW_ME: &str = "SHOW ME IN FULL";
 pub const HANDBOOK: &str = "HANDBOOK";
 pub const START_SCREEN: &str = "START SCREEN";
+pub const SWITCH: &str = "Switch to it";
 pub const DEMO: &str = "DEMO — MADE-UP DATA";
 pub const SENDING: &str = "sending to {0}";
 pub const QUESTION: &str = "How much do you want to see?";
@@ -53,6 +54,7 @@ pub const ALL: &[&str] = &[
     SHOW_ME,
     HANDBOOK,
     START_SCREEN,
+    SWITCH,
     DEMO,
     SENDING,
     QUESTION,

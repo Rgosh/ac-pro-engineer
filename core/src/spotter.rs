@@ -268,7 +268,8 @@ mod tests {
     const ME: [f32; 3] = [100.0, 10.0, 200.0];
 
     /// A car at so many metres forwards and to the left, on a car pointing
-    /// down +z with left on the side given: the two games' worlds.
+    /// down +z with left on the side given: the program's own world, and one in
+    /// a mirror.
     fn beside(left_is: f32, cars: &[(i32, f32, f32)]) -> Reading {
         let mut reading = Reading::default();
         reading.session.status = Status::Live;

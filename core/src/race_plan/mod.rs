@@ -351,6 +351,9 @@ pub enum Doubt {
     RefuelAssumed,
     TyreChangeAssumed,
     TyresNotMeasured,
+    /// Wear is measured, and nobody has said at how much of it a tyre is
+    /// changed in this game.
+    TyreLimitNotKnown,
     PaceLossNotMeasured,
     Borderline,
     JoinedLate,

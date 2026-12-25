@@ -45,7 +45,7 @@ pub const LAP_INVALIDATED: usize = 6_712;
 pub const BEST_LAP: usize = 6_716;
 pub const LAST_LAP: usize = 6_720;
 pub const CURRENT_TIME: usize = 6_724;
-/// Milliseconds, where every other time here is seconds.
+/// Seconds. The header says milliseconds: an hour and ten minutes read 4180.
 pub const TIME_REMAINING: usize = 6_740;
 /// Three floats, one per sector.
 pub const CURRENT_SECTORS: usize = 6_752;
@@ -63,6 +63,9 @@ pub const CLUTCH: usize = 6_868;
 pub const STEERING: usize = 6_872;
 pub const GEAR: usize = 6_876;
 pub const ABS_ACTIVE: usize = 6_888;
+/// Three angles; the second is the heading, and the car faces **away** from
+/// it: see [`facing_of`](super::reading).
+pub const ORIENTATION: usize = 6_908;
 pub const LOCAL_VELOCITY: usize = 6_920;
 pub const LOCAL_ACCELERATION: usize = 6_956;
 pub const TERRAIN: usize = 7_008;
@@ -74,8 +77,19 @@ pub const AIR_TEMP: usize = 7_292;
 pub const TRACK_TEMP: usize = 7_296;
 pub const SEQUENCE: usize = 7_320;
 pub const SUSPENSION_TRAVEL: usize = 7_340;
-/// PSI.
+/// Kilopascals. The header says PSI: it read 161.0 beside the game's own
+/// 1.61 bar.
 pub const TYRE_PRESSURE: usize = 7_372;
+/// One of each for every one of [`PARTICIPANTS`], in their order.
+pub mod everybody {
+    pub const BEST_LAP: usize = 8_944;
+    pub const LAST_LAP: usize = 9_200;
+    pub const PIT_MODE: usize = 9_776;
+    /// Metres a second.
+    pub const SPEED: usize = 10_800;
+    /// Sixty-four bytes each.
+    pub const CLASS: usize = 15_152;
+}
 pub const BRAKE_BIAS: usize = 19_380;
 pub const TYRE_COMPOUND: usize = 19_388;
 

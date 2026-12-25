@@ -52,7 +52,7 @@ fn sends_by_itself() -> bool {
     true
 }
 
-static DRAFTS: [(super::GameId, Backend); 8] = [
+static DRAFTS: [(super::GameId, Backend); 7] = [
     (
         assetto_corsa_evo::GAME_ID,
         draft(
@@ -95,16 +95,6 @@ static DRAFTS: [(super::GameId, Backend); 8] = [
             iracing::APP_ID,
             iracing::telemetry_is_reachable,
             || Ok(Box::new(iracing::IRacing::connect()?) as Box<dyn Source + Send>),
-        ),
-    ),
-    (
-        automobilista2::GAME_ID,
-        draft(
-            automobilista2::CAPABILITIES,
-            automobilista2::PROCESS_NAMES,
-            automobilista2::APP_ID,
-            automobilista2::telemetry_is_reachable,
-            || Ok(Box::new(automobilista2::Automobilista2::connect()?) as Box<dyn Source + Send>),
         ),
     ),
     (
@@ -165,8 +155,8 @@ pub fn of(id: &str) -> Option<&'static Backend> {
         .map(|(_, backend)| backend)
 }
 
-/// The mappings a bridge has to hold for a draft's game, at the sizes the
-/// game's header gives them; empty for any other game.
+/// The mappings a bridge has to hold for a draft's game, or one that was a
+/// draft, at the sizes the game's header gives them; empty for any other.
 pub fn pages_of(app_id: u32) -> Vec<(&'static str, usize)> {
     use assetto_corsa_evo::layout as evo;
     match app_id {
@@ -298,7 +288,6 @@ mod tests {
             ("assetto_corsa_evo", 3_058_630),
             ("le_mans_ultimate", 2_399_420),
             ("iracing", 266_410),
-            ("automobilista_2", 1_066_890),
             ("beamng_drive", 284_160),
             ("forza_horizon_5", 1_551_360),
             ("forza_horizon_4", 1_293_830),
@@ -306,7 +295,9 @@ mod tests {
         ] {
             assert_eq!(of(id).map(|draft| draft.app_id), Some(app_id), "{id}");
         }
-        assert!(of("assetto_corsa").is_none(), "playable, and no draft");
+        for playable in ["assetto_corsa", "automobilista_2"] {
+            assert!(of(playable).is_none(), "{playable} is no draft");
+        }
     }
 
     /// By the names and sizes the games open: a section of another size is one
