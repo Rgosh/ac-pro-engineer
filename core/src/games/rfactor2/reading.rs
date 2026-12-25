@@ -18,6 +18,7 @@
 //! * **Sector 0 is the last sector.** rFactor 2 numbers them 1, 2, 0.
 
 use super::layout::{info, scoring_vehicle as sv, vehicle as vt, wheel};
+use crate::games::page::PSI_PER_KPA;
 use crate::games::reading::{Car, FL, Fixed, Name, RL, Reading, Session, SessionKind, Status};
 
 /// What one tick reads out of the two pages: the session, and the player's
@@ -45,7 +46,6 @@ impl Default for Snapshot {
 }
 
 const KELVIN: f64 = 273.15;
-const PSI_PER_KPA: f64 = 0.145_038;
 const G: f64 = 9.806_65;
 
 fn f64_at(bytes: &[u8], at: usize) -> f64 {

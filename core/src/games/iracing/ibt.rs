@@ -34,6 +34,9 @@
 //! counter is not used for the split: it is documented to run one ahead for
 //! about a second at a race start.
 
+pub mod follow;
+
+use super::line::Line;
 use super::reading::reading_of;
 use super::session::{self, SessionInfo};
 use super::variables::{MOST_VARS, Row, Table, header, var};
@@ -81,6 +84,12 @@ const WAIT_FOR_TIME_S: f64 = 5.0;
 /// lap's. The measurement is between two samples a sixtieth apart.
 const SAME_LAP_MS: i32 = 100;
 
+/// Behind a car closer than this a driver loses downforce and follows
+/// somebody else's braking points...
+pub const CLOSE_S: f32 = 1.0;
+/// ...and this share of a lap of it is worth a word, in percent.
+const WORTH_SAYING: usize = 20;
+
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 
 /// Every variable the program reads out of a row.
@@ -119,6 +128,10 @@ const WANTED: &[&str] = &[
     "dcBrakeBias",
     "SteeringWheelPctTorque",
     "PlayerTrackSurface",
+    "LFspeed",
+    "LFpressure",
+    "LFtempL",
+    "YawRate",
 ];
 
 /// Without these there is no lap to draw.
@@ -222,6 +235,14 @@ pub struct Recording {
     /// Of those, the ones the sim did give a time for, but another: it counts
     /// a race's first lap from the lights, and the line is some way on.
     pub said_otherwise: Vec<(i32, i32)>,
+    /// Laps driven behind somebody, with how much of each, in percent: another
+    /// car less than [`CLOSE_S`] up the road. Only the newer builds record how
+    /// far away it is.
+    pub in_traffic: Vec<(i32, i32)>,
+    /// Percent of the tread left where each tyre is worn most, at the last
+    /// time the sim measured it — it does so when the car stops at its pit —
+    /// and how many times the line was crossed since the time before.
+    pub tread_left: Option<([f32; 4], i32)>,
     /// What this car and this build measured. A number whose flag is off here
     /// is a zero on the lap because nobody measured it.
     pub capabilities: Capabilities,
@@ -261,6 +282,14 @@ impl Recording {
             } else if self.timed_here.contains(&lap.lap_number) {
                 line.push_str(&format!(" ({})", "measured, the sim gave no time".tr(ru)));
             }
+            let behind = |(number, _): &&(i32, i32)| *number == lap.lap_number;
+            if let Some((_, share)) = self.in_traffic.iter().find(behind) {
+                let share = share.to_string();
+                line.push_str(&format!(
+                    " · {}",
+                    tr_fmt("{0} % of it close behind another car", ru, &[&share])
+                ));
+            }
             lines.push(line);
         }
         for lap in &self.dropped {
@@ -270,6 +299,14 @@ impl Recording {
                 number(lap.number),
                 "left out".tr(ru),
                 lap.reason.text(ru)
+            ));
+        }
+        if let Some((left, laps)) = self.tread_left {
+            let [a, b, c, d] = left.map(|part| format!("{part:.0}"));
+            lines.push(tr_fmt(
+                "Tread left at the stop, after {0} times round: front {1} and {2} %, rear {3} and {4} %",
+                ru,
+                &[&laps.to_string(), &a, &b, &c, &d],
             ));
         }
         if !self.missing.is_empty() {
@@ -404,18 +441,72 @@ fn bytes_at<R: Read + Seek>(source: &mut R, at: u64, length: usize) -> std::io::
     Ok(bytes)
 }
 
-/// Read a recording from anywhere. See [`read_file`].
-pub fn read<R: Read + Seek>(mut source: R) -> Result<Recording, IbtError> {
-    let file = source.seek(SeekFrom::End(0))?;
-    let head = bytes_at(&mut source, 0, HEADER + disk::SIZE)?;
-    let layout = Layout::read(&head, file).ok_or(IbtError::NotARecording)?;
+/// A recording open at its first row.
+struct Opened<R> {
+    source: R,
+    layout: Layout,
+    table: Table,
+    info: SessionInfo,
+}
 
-    let table = Table::from_entries(&bytes_at(&mut source, layout.vars.0, layout.vars.1)?);
-    let info = SessionInfo::parse(&session::decode(&bytes_at(
-        &mut source,
-        layout.session.0,
-        layout.session.1,
-    )?));
+impl<R: Read + Seek> Opened<R> {
+    fn new(mut source: R) -> Result<Self, IbtError> {
+        let file = source.seek(SeekFrom::End(0))?;
+        let head = bytes_at(&mut source, 0, HEADER + disk::SIZE)?;
+        let layout = Layout::read(&head, file).ok_or(IbtError::NotARecording)?;
+
+        let table = Table::from_entries(&bytes_at(&mut source, layout.vars.0, layout.vars.1)?);
+        let info = SessionInfo::parse(&session::decode(&bytes_at(
+            &mut source,
+            layout.session.0,
+            layout.session.1,
+        )?));
+        source.seek(SeekFrom::Start(layout.rows))?;
+        Ok(Self {
+            source,
+            layout,
+            table,
+            info,
+        })
+    }
+}
+
+/// Play a recording from its first row to its last as though the car were
+/// being driven: every reading with the sim's clock, in seconds. What the
+/// engineer would say of a drive can be heard without the game.
+pub fn replay(path: &Path, mut each: impl FnMut(f64, &Reading)) -> Result<(), IbtError> {
+    let Opened {
+        mut source,
+        layout,
+        table,
+        info,
+    } = Opened::new(BufReader::with_capacity(
+        256 * 1024,
+        std::fs::File::open(path)?,
+    ))?;
+    let mut bytes = vec![0; layout.row_length];
+    let mut line = Line::default();
+    for index in 0..layout.row_count {
+        source.read_exact(&mut bytes)?;
+        let row = table.row(&bytes);
+        let time_s = row
+            .get("SessionTime")
+            .unwrap_or(index as f64 / f64::from(layout.tick_rate));
+        let mut reading = reading_of(&row, &info);
+        line.settle(&row, &info, &mut reading);
+        each(time_s, &reading.held_to_a_game(LONGEST_NAME));
+    }
+    Ok(())
+}
+
+/// Read a recording from anywhere. See [`read_file`].
+pub fn read<R: Read + Seek>(source: R) -> Result<Recording, IbtError> {
+    let Opened {
+        mut source,
+        layout,
+        table,
+        info,
+    } = Opened::new(source)?;
 
     let mut row = vec![0; layout.row_length];
     let missing: Vec<&str> = WANTED
@@ -427,9 +518,10 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Recording, IbtError> {
         return Err(IbtError::Missing(name));
     }
 
-    let mut splitter = Splitter::new(&layout, &info);
+    // What a row has is the same in all of them.
+    let can = reading_of(&table.row(&row), &info).capabilities;
+    let mut splitter = Splitter::new(&layout, &info, can);
     let mut samples = 0;
-    source.seek(SeekFrom::Start(layout.rows))?;
     while samples < layout.row_count && splitter.laps.len() < MOST_LAPS {
         source.read_exact(&mut row)?;
         splitter.take(&table.row(&row), samples);
@@ -451,10 +543,38 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Recording, IbtError> {
         dropped: splitter.dropped,
         timed_here: splitter.timed_here,
         said_otherwise: splitter.said_otherwise,
+        in_traffic: splitter.in_traffic,
+        tread_left: splitter.tread.left,
         capabilities,
         missing,
         cut_short: layout.short || samples < layout.row_count,
     })
+}
+
+/// Metres from the track's own published position: east on X and **south**
+/// on Z, which is what draws a map with north at the top the way the
+/// other games' world axes do. Only a recording has these; the live
+/// mapping publishes no position.
+fn position_of(row: &Row<'_>, origin: &mut Option<(f64, f64)>) -> Option<[f32; 3]> {
+    let (latitude, longitude) = (row.get("Lat")?, row.get("Lon")?);
+    let somewhere =
+        latitude.abs() <= 90.0 && longitude.abs() <= 180.0 && (latitude != 0.0 || longitude != 0.0);
+    if !somewhere {
+        return None;
+    }
+    // The text's position is the same in every recording of a track, so
+    // two sessions' lines lie on each other. The first sample is what is
+    // left without it.
+    let (from_latitude, from_longitude) = *origin.get_or_insert((latitude, longitude));
+    let east = (longitude - from_longitude).to_radians()
+        * EARTH_RADIUS_M
+        * from_latitude.to_radians().cos();
+    let north = (latitude - from_latitude).to_radians() * EARTH_RADIUS_M;
+    let mut position = [0.0; 3];
+    position[COORD_X] = east as f32;
+    position[COORD_Y] = row.float("Alt");
+    position[COORD_Z] = -north as f32;
+    Some(position)
 }
 
 /// What one row says that decides where a lap ends.
@@ -475,6 +595,8 @@ struct Open {
     sectors_s: [Option<f64>; 2],
     number: Option<i32>,
     fault: Option<Reason>,
+    /// Samples with another car close ahead.
+    behind: usize,
 }
 
 impl Open {
@@ -486,6 +608,7 @@ impl Open {
             sectors_s: [None; 2],
             number: None,
             fault,
+            behind: 0,
         }
     }
 
@@ -510,6 +633,43 @@ struct Closed {
     other_ms: Option<i32>,
 }
 
+/// The tread, which the sim measures only when the car is stopped at its pit.
+#[derive(Default)]
+struct Tread {
+    now: Option<[f32; 4]>,
+    /// The line crossed since it was last measured.
+    crossed: i32,
+    left: Option<([f32; 4], i32)>,
+}
+
+impl Tread {
+    fn look(&mut self, row: &Row<'_>) {
+        let worst = |corner: &str| {
+            let part = |edge| row.get(&format!("{corner}wear{edge}"));
+            let least = part("L")?.min(part("M")?).min(part("R")?);
+            // A share of one, and percent once.
+            (0.0..=1.0)
+                .contains(&least)
+                .then_some((least * 100.0) as f32)
+        };
+        let [Some(a), Some(b), Some(c), Some(d)] = ["LF", "RF", "LR", "RR"].map(worst) else {
+            return;
+        };
+        let now = [a, b, c, d];
+        let Some(before) = self.now.replace(now) else {
+            return;
+        };
+        if before == now {
+            return;
+        }
+        // Up is a new set, and says nothing about the one before it.
+        if self.crossed > 0 && (0..4).any(|wheel| now[wheel] < before[wheel]) {
+            self.left = Some((now, self.crossed));
+        }
+        self.crossed = 0;
+    }
+}
+
 struct Splitter<'a> {
     info: &'a SessionInfo,
     car: String,
@@ -529,10 +689,12 @@ struct Splitter<'a> {
     dropped: Vec<DroppedLap>,
     timed_here: Vec<i32>,
     said_otherwise: Vec<(i32, i32)>,
+    in_traffic: Vec<(i32, i32)>,
+    tread: Tread,
 }
 
 impl<'a> Splitter<'a> {
-    fn new(layout: &Layout, info: &'a SessionInfo) -> Self {
+    fn new(layout: &Layout, info: &'a SessionInfo, can: Capabilities) -> Self {
         let starts = &info.sector_starts;
         let usable = (2..=3).contains(&starts.len())
             && starts[0] == 0.0
@@ -542,7 +704,7 @@ impl<'a> Splitter<'a> {
         analyzer.set_track_length(info.track_length_m);
         // Without it a lap says its tyres were judged by windows that hold
         // and that nothing slid, when neither was looked at.
-        analyzer.driven_in(super::CAPABILITIES);
+        analyzer.driven_in(can);
         let name = |text: &str| {
             let mut name = text.trim().to_string();
             crate::broadcast::shorten(&mut name, LONGEST_NAME);
@@ -565,6 +727,8 @@ impl<'a> Splitter<'a> {
             dropped: Vec::new(),
             timed_here: Vec::new(),
             said_otherwise: Vec::new(),
+            in_traffic: Vec::new(),
+            tread: Tread::default(),
         }
     }
 
@@ -596,6 +760,7 @@ impl<'a> Splitter<'a> {
         if row.is("IsReplayPlaying") || (row.has("IsOnTrack") && !row.is("IsOnTrack")) {
             self.open.spoil(Reason::LeftTheCar);
         }
+        self.tread.look(row);
         self.settle_the_time(now);
         self.keep(row, reading, now);
         self.before = Some(now);
@@ -609,6 +774,7 @@ impl<'a> Splitter<'a> {
 
     fn cross_the_line(&mut self, before: Instant, now: Instant) {
         self.close_pending(None);
+        self.tread.crossed += 1;
         let left = 1.0 - before.position;
         let line_s = Self::moment(before, now, left + now.position, left);
         let mut lap = std::mem::replace(&mut self.open, Open::new(line_s, None));
@@ -685,38 +851,17 @@ impl<'a> Splitter<'a> {
         }
         // The sim's own clock for the lap is an estimate; the line is not.
         reading.session.current_lap_ms = ((now.time_s - self.open.started_s) * 1000.0) as i32;
-        if let Some(position) = self.position_of(row) {
+        if let Some(position) = position_of(row, &mut self.origin) {
             reading.session.car_position_m = position;
         }
+        // Half a thousand kilometres is the sim's "nobody".
+        let speed = row.float("Speed");
+        let close = row
+            .get("CarDistAhead")
+            .is_some_and(|away| away > 0.0 && away as f32 <= speed * CLOSE_S);
+        self.open.behind += usize::from(close);
         self.open.cars.push(reading.car);
         self.open.sessions.push(reading.session);
-    }
-
-    /// Metres from the track's own published position: east on X and **south**
-    /// on Z, which is what draws a map with north at the top the way the
-    /// other games' world axes do. Only a recording has these; the live
-    /// mapping publishes no position.
-    fn position_of(&mut self, row: &Row<'_>) -> Option<[f32; 3]> {
-        let (latitude, longitude) = (row.get("Lat")?, row.get("Lon")?);
-        let somewhere = latitude.abs() <= 90.0
-            && longitude.abs() <= 180.0
-            && (latitude != 0.0 || longitude != 0.0);
-        if !somewhere {
-            return None;
-        }
-        // The text's position is the same in every recording of a track, so
-        // two sessions' lines lie on each other. The first sample is what is
-        // left without it.
-        let (from_latitude, from_longitude) = *self.origin.get_or_insert((latitude, longitude));
-        let east = (longitude - from_longitude).to_radians()
-            * EARTH_RADIUS_M
-            * from_latitude.to_radians().cos();
-        let north = (latitude - from_latitude).to_radians() * EARTH_RADIUS_M;
-        let mut position = [0.0; 3];
-        position[COORD_X] = east as f32;
-        position[COORD_Y] = row.float("Alt");
-        position[COORD_Z] = -north as f32;
-        Some(position)
     }
 
     fn close_pending(&mut self, said_ms: Option<i32>) {
@@ -728,6 +873,10 @@ impl<'a> Splitter<'a> {
             .number
             .unwrap_or_else(|| self.laps.last().map_or(0, |lap| lap.lap_number + 1));
         let time_ms = said_ms.unwrap_or(closed.measured_ms);
+        let share = closed.lap.behind * 100 / closed.lap.cars.len().max(1);
+        if share >= WORTH_SAYING {
+            self.in_traffic.push((number, share as i32));
+        }
         if said_ms.is_none() {
             self.timed_here.push(number);
             if let Some(other) = closed.other_ms {
@@ -742,8 +891,8 @@ impl<'a> Splitter<'a> {
             self.sectors_of(&closed, time_ms),
             self.car.clone(),
             self.track.clone(),
-            // No pressure is measured on track here, and what is worked out
-            // of this one is withdrawn below.
+            // Nobody has said what this car's pressure should be, and what is
+            // worked out against this one is withdrawn below.
             0.0,
             (1000.0 / f64::from(self.tick_rate)).round().max(1.0) as u64,
         );
@@ -753,7 +902,7 @@ impl<'a> Splitter<'a> {
         self.keep_only_the_best();
 
         // Four tyres at zero psi for a whole lap is nobody measuring them.
-        lap.avg_pressure = None;
+        lap.avg_pressure = lap.avg_pressure.filter(|&psi| psi > 0.0);
         lap.pressure_deviation = None;
         lap.radar_stats.tyre_mgmt = 0.5;
         (lap.save_date, lap.timestamp) = self.when(closed.ended_s);

@@ -919,6 +919,8 @@
   "left out": "пропущен",
   "Laps saved: {0}, in {1}": "Кругов сохранено: {0}, папка {1}",
   "from line to line; the sim counts {0}": "от черты до черты; симулятор насчитал {0}",
+  "{0} % of it close behind another car": "{0} % круга вплотную за другой машиной",
+  "Tread left at the stop, after {0} times round: front {1} and {2} %, rear {3} and {4} %": "Остаток протектора на остановке, пройдено кругов: {0}; перед {1} и {2} %, зад {3} и {4} %",
   "measured, the sim gave no time": "измерено, симулятор время не дал",
   "Not measured: {0}": "Не измерено: {0}",
   "The recording is not whole": "Запись неполная",

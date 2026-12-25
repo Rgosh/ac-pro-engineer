@@ -189,8 +189,20 @@ What that settled without the games:
   through rFactor 2's conversion, which is pinned to a recording.
 - **AMS2's versions 9 to 14 only add to the end**; one set of offsets reads
   them all.
-- **iRacing measures tyre temperature, wear and pressure at a stop only.** The
-  reader leaves them out, and tyre advice stays silent there.
+- **iRacing's live page has the tyres as they were at the last stop.** The sim
+  does measure the tread's temperature, the pressure and each wheel's speed on
+  the move and writes them, with the car's place, only into its recording
+  (`.ibt`, Alt+L in the car). Two real ones are read whole. The one being
+  written is read as it grows, beside the page (`iracing/ibt/follow.rs`), and
+  that is still to be seen working: whether the sim lets the file be opened,
+  and how late its rows are. If it does not, the SDK's own `Restart` command
+  closes the file and begins another, which gives the tyres lap by lap.
+  Wear is measured at a stop and nowhere else.
+- **iRacing says a lap's time up to a second after the line**, and counts no
+  lap at the end of the one out of the pits. The first is timed here
+  (`iracing/line.rs`), the second is told apart by the position.
+- `ibt_engineer drive.ibt` plays a recording through the engineer and the radio
+  by its own clock: what would be said, and when.
 
 **Checked on 24 December against the headers the games themselves ship:** every
 offset the AMS2 reader uses (59) and every one the LMU reader uses (80) is what
@@ -224,9 +236,10 @@ Check, because the headers do not say or are known to be wrong elsewhere:
 - **LMU:** brake temperature is Kelvin, as in rFactor 2, whatever the header
   says; the unit of `FFBTorque`; the Hypercar and LMP2 windows. Virtual
   energy is on the page and nothing reads it yet.
-- **iRacing:** whether it runs under Proton at all; that
-  `SteeringWheelAngleMax` is half of lock to lock; whether `VertAccel` counts
-  gravity.
+- **iRacing:** on Windows, since its anti-cheat has no module for Linux and
+  does not let the car on track. That the engineer has tyres while telemetry
+  is recorded; that the car alongside and the gaps are right with a field;
+  whether `SteeringWheelAngleMax` is half of lock to lock.
 - **Forza Horizon:** suspension travel is sent as 0 to 1, and the bottoming
   rule reads metres; a fully extended wheel may set it off.
 - **RaceRoom:** where `r3e-data.json` lies in the game; whether z grows to the

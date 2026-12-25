@@ -18,6 +18,7 @@ pub(super) const SHM_MEM_DIR: &str = "/dev/shm/";
 
 pub const KELVIN: f64 = 273.15;
 pub const G: f32 = 9.806_65;
+pub const PSI_PER_KPA: f64 = 0.145_038;
 
 fn array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
     bytes

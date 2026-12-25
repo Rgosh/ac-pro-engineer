@@ -6,24 +6,31 @@
 //! down here, so [`variables`] is most of the reader and a variable a car or a
 //! build does not have is `None` — not a zero.
 //!
-//! **What it does not publish decides what the engineer may say.** Tyre
-//! temperatures, wear and hot pressures are measured only when the car stops
-//! for service, so on track they are the last stop's; they are left out rather
-//! than passed off as live. There is no world position either, so no map —
-//! except in a recording on disk, which has one: see [`ibt`], which needs
-//! neither the game nor its anti-cheat.
+//! **What it does not publish decides what the engineer may say.** On the page
+//! the tyres' temperatures, wear and pressures are the last stop's; they are
+//! left out rather than passed off as live. There is no world position either.
+//!
+//! The sim does measure all of that on the move but the wear, and writes it
+//! into its own recording. [`ibt`] reads one from disk, with neither the game
+//! nor its anti-cheat, and [`ibt::follow`] reads the one being written, beside
+//! the page.
 //!
 //! See `docs/plan-more-sims.md` for what to check on the first drive — first
 //! of all whether the sim and its anti-cheat run under Proton at all.
 
 pub mod ibt;
+pub mod line;
 pub mod reading;
 pub mod session;
 pub mod variables;
 
 use super::page::{self, Page, i32_at};
+use crate::games::reading::Status;
 use crate::games::{Capabilities, GameId, Reading, Source};
+use ibt::follow::Follower;
+use line::Line;
 use session::SessionInfo;
+use std::path::PathBuf;
 use variables::{Table, header};
 
 pub const GAME_ID: GameId = "iracing";
@@ -58,8 +65,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     windows_unproven: true,
     // The `CarIdx` arrays, and the sim's own word for who is alongside.
     other_cars: true,
-    // Not in what it publishes; the reading leaves them at zero.
+    // Only in its recording: see [`ibt::follow`]. The page has no speed of a
+    // wheel, and nothing has the angle the front ones stand at.
     wheel_slip: false,
+    front_slide: false,
     steering: true,
     force_feedback: true,
     wheels_off: true,
@@ -70,6 +79,9 @@ pub struct IRacing {
     page: Page<{ PAGE.1 }>,
     /// The table and the session, with the header values they were read at.
     known: Option<(Key, Table, SessionInfo)>,
+    /// What the page has not: the tyres on the move, while the sim records.
+    recording: Follower,
+    line: Line,
 }
 
 /// What says the table or the session text has been written again.
@@ -77,13 +89,15 @@ type Key = [i32; 3];
 
 impl IRacing {
     pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
-        Self::on(PAGE.0)
+        Self::on(PAGE.0, ibt::folders())
     }
 
-    fn on(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    fn on(name: &str, recordings: Vec<PathBuf>) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             page: Page::connect(name)?,
             known: None,
+            recording: Follower::new(recordings),
+            line: Line::default(),
         })
     }
 }
@@ -115,7 +129,13 @@ impl Source for IRacing {
             self.known = Some((key, Table::read(page), info));
         }
         let (_, table, info) = self.known.as_ref()?;
-        Some(reading::reading_of(&table.latest(page)?, info))
+        let row = table.latest(page)?;
+        let mut reading = reading::reading_of(&row, info);
+        self.line.settle(&row, info, &mut reading);
+        if reading.session.status == Status::Live {
+            self.recording.add_to(&row, info, &mut reading);
+        }
+        Some(reading)
     }
 }
 
@@ -151,7 +171,7 @@ mod tests {
         page.write(header::SESSION_LENGTH, &number(spa.len() as i32));
         page.write(header::STATUS, &number(0));
 
-        let mut game = IRacing::on(page.name()).expect("the page maps");
+        let mut game = IRacing::on(page.name(), Vec::new()).expect("the page maps");
         assert_eq!((game.id(), game.capabilities()), (GAME_ID, CAPABILITIES));
         let mut track = || game.poll().map(|reading| reading.fixed.track);
 

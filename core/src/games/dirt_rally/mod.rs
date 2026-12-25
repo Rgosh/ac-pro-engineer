@@ -45,6 +45,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     other_cars: false,
     // Not in what it publishes; the reading leaves them at zero.
     wheel_slip: false,
+    front_slide: false,
     steering: false,
     force_feedback: false,
     wheels_off: false,

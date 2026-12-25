@@ -139,6 +139,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // driver's. `position` counts the others and says nothing else of them.
     other_cars: false,
     wheel_slip: true,
+    front_slide: true,
     steering: true,
     force_feedback: true,
     wheels_off: true,

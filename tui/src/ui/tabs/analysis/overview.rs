@@ -443,7 +443,7 @@ pub fn render(
         ]),
         Row::new(vec![
             Cell::from("Scrubbing (Errors)".tr(is_ru)),
-            Cell::from(match lap.no_wheel_slip || lap.no_steering {
+            Cell::from(match lap.front_unseen() || lap.no_steering {
                 true => "—".to_string(),
                 false => format!(
                     "{}x (Max {:.0}°)",

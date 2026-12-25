@@ -113,6 +113,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // port, which this does not read.
     other_cars: true,
     wheel_slip: true,
+    front_slide: true,
     steering: true,
     force_feedback: true,
     // In the layout, and never moved over the recorded stint.

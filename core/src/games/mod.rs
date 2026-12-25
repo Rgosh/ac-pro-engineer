@@ -178,6 +178,13 @@ pub struct Capabilities {
     #[serde(default = "published")]
     pub wheel_slip: bool,
 
+    /// [`wheel_slip`](Self::wheel_slip) has the front wheels' sideways slide in
+    /// it and not only their locking and spinning. Without it no understeer is
+    /// a front axle nobody could see: iRacing gives each wheel's speed, and
+    /// the angle the front wheels stand at is worked out from no number of its.
+    #[serde(default = "published")]
+    pub front_slide: bool,
+
     /// Where the wheel is. Without it steering that never moves reads as
     /// perfectly smooth, and trail braking as never done.
     #[serde(default = "published")]
@@ -225,6 +232,7 @@ impl Capabilities {
             windows_unproven: false,
             other_cars: true,
             wheel_slip: true,
+            front_slide: true,
             steering: true,
             force_feedback: true,
             wheels_off: true,

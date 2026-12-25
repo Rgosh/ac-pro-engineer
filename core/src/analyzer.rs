@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use tracing::{debug, info};
 
+impl LapData {
+    /// The understeer and the scrubbing of this lap were not looked at.
+    pub fn front_unseen(&self) -> bool {
+        self.no_wheel_slip || self.no_front_slide
+    }
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct LapData {
     pub lap_number: i32,
@@ -44,6 +51,11 @@ pub struct LapData {
     /// [`Capabilities::wheel_slip`](crate::games::Capabilities::wheel_slip).
     #[serde(default)]
     pub no_wheel_slip: bool,
+    /// The slip there is has no sideways slide of the front wheels in it, so
+    /// the understeer and the scrubbing are zero because nobody could look —
+    /// see [`Capabilities::front_slide`](crate::games::Capabilities::front_slide).
+    #[serde(default)]
+    pub no_front_slide: bool,
     /// The game publishes no steering, so its smoothness and the trail
     /// braking say nothing — see
     /// [`Capabilities::steering`](crate::games::Capabilities::steering).
@@ -519,6 +531,8 @@ pub struct TelemetryAnalyzer {
     pub windows_unproven: bool,
     /// The same for [`LapData::no_wheel_slip`].
     pub no_wheel_slip: bool,
+    /// The same for [`LapData::no_front_slide`].
+    pub no_front_slide: bool,
     /// The same for [`LapData::no_steering`].
     pub no_steering: bool,
     /// [`crate::games::Capabilities::travel_is_droop`], for the dampers.
@@ -568,6 +582,7 @@ impl TelemetryAnalyzer {
             track_length_measured: false,
             windows_unproven: false,
             no_wheel_slip: false,
+            no_front_slide: false,
             no_steering: false,
             travel_is_droop: false,
             repeatable: None,
@@ -667,6 +682,7 @@ impl TelemetryAnalyzer {
     pub fn driven_in(&mut self, game: crate::games::Capabilities) {
         self.windows_unproven = game.windows_unproven;
         self.no_wheel_slip = !game.wheel_slip;
+        self.no_front_slide = !game.front_slide;
         self.no_steering = !game.steering;
         self.travel_is_droop = game.travel_is_droop;
     }
@@ -830,9 +846,14 @@ impl TelemetryAnalyzer {
                     steady,
                 );
                 oversteer_c.sample(slip_vals[2].abs() > 0.3 || slip_vals[3].abs() > 0.3, steady);
-                understeer_c.sample(slip_vals[0].abs() > 0.3 || slip_vals[1].abs() > 0.3, steady);
+                let front = !self.no_front_slide;
+                understeer_c.sample(
+                    front && (slip_vals[0].abs() > 0.3 || slip_vals[1].abs() > 0.3),
+                    steady,
+                );
 
-                let scrubbing = p.speed_kmh > 40.0
+                let scrubbing = front
+                    && p.speed_kmh > 40.0
                     && p.steer_angle.abs() > 0.15
                     && (slip_vals[0] > 0.15 || slip_vals[1] > 0.15);
                 scrubbing_c.sample(scrubbing, steady_long);
@@ -1122,6 +1143,7 @@ impl TelemetryAnalyzer {
         let lap_data = LapData {
             windows_unproven: self.windows_unproven,
             no_wheel_slip: self.no_wheel_slip,
+            no_front_slide: self.no_front_slide,
             no_steering: self.no_steering,
             z_south: true,
             lap_number,

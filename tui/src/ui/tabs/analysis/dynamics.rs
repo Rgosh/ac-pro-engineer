@@ -223,10 +223,15 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, lap: &ac_core::anal
         false => count.to_string(),
     };
 
+    let front = |count: i32| match lap.front_unseen() {
+        true => "—".to_string(),
+        false => count.to_string(),
+    };
+
     let stab_data = vec![
         Row::new(vec![
             Cell::from("Understeer|with the English beside it".tr(is_ru)),
-            Cell::from(slid(lap.understeer_count)).style(Style::default().fg(Color::Yellow)),
+            Cell::from(front(lap.understeer_count)).style(Style::default().fg(Color::Yellow)),
         ]),
         Row::new(vec![
             Cell::from("Oversteer|with the English beside it".tr(is_ru)),
@@ -238,11 +243,11 @@ pub fn render(f: &mut Frame<'_>, area: Rect, app: &AppState, lap: &ac_core::anal
         ]),
         Row::new(vec![
             Cell::from("Scrubbing".tr(is_ru)),
-            Cell::from(slid(lap.scrubbing_incidents)).style(Style::default().fg(Color::Yellow)),
+            Cell::from(front(lap.scrubbing_incidents)).style(Style::default().fg(Color::Yellow)),
         ]),
         Row::new(vec![
             Cell::from("Over-rotation".tr(is_ru)),
-            Cell::from(match lap.no_wheel_slip || lap.no_steering {
+            Cell::from(match lap.front_unseen() || lap.no_steering {
                 true => "—".to_string(),
                 false => format!("{:.0}°", lap.max_steering_over_rotation),
             })

@@ -623,7 +623,9 @@ fn render_sector_advice(
         let rl_brake_c = get_status_color(rl_brake, target_brake_temp, 150.0);
         let rr_brake_c = get_status_color(rr_brake, target_brake_temp, 150.0);
 
-        let is_oversteering = lap.oversteer_count > lap.understeer_count && lap.oversteer_count > 2;
+        let is_oversteering = !lap.front_unseen()
+            && lap.oversteer_count > lap.understeer_count
+            && lap.oversteer_count > 2;
         let is_understeering =
             lap.understeer_count > lap.oversteer_count && lap.understeer_count > 2;
         // The bottoming check moved into `ac_core::debrief`, where it reads

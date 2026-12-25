@@ -324,6 +324,10 @@ pub struct AppState {
     pub car_history: RingBuffer<Car>,
     pub session_history: RingBuffer<Session>,
     pub current_lap_cars: Vec<Car>,
+    /// Where the car was round the lap at the last reading, and how many
+    /// samples there were when it passed a line no lap was counted for.
+    last_position: f32,
+    uncounted_line: Option<usize>,
     pub current_lap_sessions: Vec<Session>,
     pub current_lap_number: i32,
     pub current_lap_sectors: [i32; 3],
@@ -633,6 +637,8 @@ impl AppState {
             car_history: RingBuffer::new(config.history_size),
             session_history: RingBuffer::new(config.history_size),
             current_lap_cars: Vec::with_capacity(36000),
+            last_position: 0.0,
+            uncounted_line: None,
             current_lap_sessions: Vec::with_capacity(36000),
             current_lap_number: -1,
             current_lap_sectors: [0; 3],
@@ -1322,6 +1328,7 @@ impl AppState {
                     windows_unproven: false,
                     z_south: true,
                     no_wheel_slip: false,
+                    no_front_slide: false,
                     no_steering: false,
                     // The three add up to the lap, which is what the sector table
                     // checks and what a driver adds up by eye.
@@ -1800,7 +1807,9 @@ impl AppState {
             self.current_lap_sessions.clear();
             self.current_lap_sectors = [0; 3];
             self.current_lap_number = completed_laps;
+            self.uncounted_line = None;
         }
+        self.drop_an_uncounted_lap(session.track_position);
 
         if (session.status.is_on_track() || self.is_demo_mode)
             && (car.speed_kmh > 1.0 || car.rpm > 1000)
@@ -1870,6 +1879,25 @@ impl AppState {
         }
     }
 
+    /// iRacing counts nothing at the line that ends a lap out of the pits, and
+    /// the lap after it then had both laps' samples. A game counts a lap within
+    /// a moment of the line or not at all.
+    fn drop_an_uncounted_lap(&mut self, position: f32) {
+        let was = std::mem::replace(&mut self.last_position, position);
+        if was > 0.9 && position < 0.1 && self.current_lap_cars.len() > 30 {
+            self.uncounted_line = Some(self.current_lap_cars.len());
+        }
+        let counted_by = 3_000 / self.config.update_rate.max(1) as usize;
+        if let Some(line) = self.uncounted_line
+            && self.current_lap_cars.len() >= line + counted_by
+        {
+            self.current_lap_cars.drain(..line);
+            self.current_lap_sessions
+                .drain(..line.min(self.current_lap_sessions.len()));
+            self.uncounted_line = None;
+        }
+    }
+
     /// Start the lap list again: the laps in it belong to another car, another
     /// circuit or another person.
     fn forget_the_laps(&mut self) {
@@ -1881,6 +1909,7 @@ impl AppState {
         self.current_lap_sessions.clear();
         self.current_lap_sectors = [0; 3];
         self.current_lap_number = -1;
+        self.uncounted_line = None;
     }
 
     /// Read what the engineer said last time, and write down what it says now.
@@ -2902,6 +2931,28 @@ mod tests {
         reading.fixed.car_model = "bmw_z4_gt3".to_string();
         reading.fixed.track = "spa".to_string();
         reading
+    }
+
+    /// iRacing counts nothing at the end of the lap out of the pits.
+    #[test]
+    fn a_lap_has_no_samples_of_the_uncounted_one_before_it() {
+        let mut app = AppState::new();
+        app.race_file = None;
+        app.config.auto_save = false;
+        app.config.keep_journal = false;
+        for step in 0..799 {
+            // Out of the pits, and one whole lap.
+            let round = (step % 400) as f32 / 400.0;
+            app.process_tick_logic(on_track(0, round));
+        }
+        let samples = app.current_lap_cars.len();
+        assert!((395..=400).contains(&samples), "{samples} for a lap of 400");
+        assert_eq!(app.current_lap_sessions.len(), samples);
+        let began = app.current_lap_sessions[0].track_position;
+        assert!(began < 0.01, "from the line, not {began}");
+
+        app.process_tick_logic(on_track(1, 0.0));
+        assert_eq!(app.analyzer.laps.len(), 1);
     }
 
     /// **A friend who stops sending gives the screens back.** The flag they

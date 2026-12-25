@@ -198,6 +198,7 @@ fn create_populated_app_state() -> AppState {
         windows_unproven: false,
         z_south: true,
         no_wheel_slip: false,
+        no_front_slide: false,
         no_steering: false,
         sectors: [24120, 28350, 28982],
         valid: true,

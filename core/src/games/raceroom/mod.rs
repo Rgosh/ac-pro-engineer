@@ -50,6 +50,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     other_cars: true,
     // How fast each tyre turns, and not how much it slips.
     wheel_slip: false,
+    front_slide: false,
     steering: true,
     force_feedback: true,
     wheels_off: true,

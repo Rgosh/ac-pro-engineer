@@ -2,8 +2,9 @@
 
 use super::session::SessionInfo;
 use super::variables::Row;
+use crate::games::Capabilities;
 use crate::games::around::{Around, Beside, OtherCar};
-use crate::games::page::{G, ms_of};
+use crate::games::page::{G, PSI_PER_KPA, ms_of};
 use crate::games::reading::{Car, Fixed, Reading, Session, Status};
 
 /// `irsdk_pitSpeedLimiter`, in `EngineWarnings`.
@@ -16,6 +17,15 @@ const UNLIMITED_SECONDS: f64 = 604_800.0;
 
 /// The four corners, in the program's order.
 const CORNERS: [&str; 4] = ["LF", "RF", "LR", "RR"];
+
+/// Half the width between the wheels and how far behind the car's middle the
+/// rear axle is, in metres. The sim gives neither. On the two recordings read
+/// so far a wheel that rolls free comes out within 0.2 % of the road with the
+/// first; the second is worth a hundredth of slip for every 0.3 m it is out.
+const HALF_TRACK_M: f64 = 0.8;
+const REAR_AXLE_M: f64 = 1.3;
+/// Slower than this a wheel has no slip worth a name.
+const ROLLING_MS: f64 = 3.0;
 
 fn status_of(row: &Row<'_>) -> Status {
     if row.is("IsReplayPlaying") {
@@ -76,11 +86,82 @@ fn car_of(row: &Row<'_>) -> Car {
         },
         force_feedback: row.float("SteeringWheelPctTorque").abs(),
         pit_limiter: row.int("EngineWarnings") & LIMITER != 0,
-        // The tyres' temperatures, wear and pressures are the last stop's and
-        // not this lap's; left out, with `tyre_edge_temps` and `tyre_wear`
+        // The wear and the carcass temperatures, `LFwearL` and `LFtempCL`, are
+        // the last stop's and not this lap's; left out, with `tyre_wear`
         // false. Zero is what the engineer takes as nobody measuring.
         ..Car::default()
     }
+}
+
+/// What the sim measures of the tyres on the move, and **writes only into its
+/// recording**: the tread's temperature, the pressure and each wheel's speed.
+/// Whichever of them the row has is put on the car and said to be measured, so
+/// a live page, which has none, is left as it was.
+pub fn put_tyres(row: &Row<'_>, car: &mut Car, can: &mut Capabilities) {
+    if tread_is_in(row) {
+        // `L`, `M` and `R` across the tread as the driver sees it, so the left
+        // tyres' outer edge is the left one and the right tyres' the right.
+        // The sim's own text says so too: `OMI` on the left, `IMO` on the
+        // right.
+        let across = |edge: &str| CORNERS.map(|corner| row.float(&format!("{corner}temp{edge}")));
+        let (left, middle, right) = (across("L"), across("M"), across("R"));
+        car.tyre_temp_middle_c = middle;
+        for wheel in 0..4 {
+            let (outer, inner) = match wheel % 2 {
+                0 => (left[wheel], right[wheel]),
+                _ => (right[wheel], left[wheel]),
+            };
+            car.tyre_temp_outer_c[wheel] = outer;
+            car.tyre_temp_inner_c[wheel] = inner;
+        }
+        can.tyre_edge_temps = true;
+    }
+    if row.has("LFpressure") {
+        car.tyre_pressure_psi = CORNERS.map(|corner| {
+            (f64::from(row.float(&format!("{corner}pressure"))) * PSI_PER_KPA) as f32
+        });
+    }
+    if let Some(slip) = slip_of(row) {
+        car.wheel_slip = slip;
+        can.wheel_slip = true;
+    }
+}
+
+fn tread_is_in(row: &Row<'_>) -> bool {
+    CORNERS.iter().all(|corner| {
+        ["L", "M", "R"]
+            .iter()
+            .all(|edge| row.has(&format!("{corner}temp{edge}")))
+    })
+}
+
+/// How fast each tyre slides over the road, against how fast the road goes by:
+/// 0 gripping, 1 locked — what rFactor 2's reader works out of its patches.
+///
+/// From each wheel's own speed against the speed of the car at that corner.
+/// The rear axle's sideways slide is in it. The front's is not: it needs the
+/// angle the wheels stand at, and a steering ratio learnt out of the driving
+/// itself fitted a GT4 to a hundredth and a Formula 4 not at all.
+fn slip_of(row: &Row<'_>) -> Option<[f32; 4]> {
+    let forwards = row.get("VelocityX")?;
+    let sideways = row.get("VelocityY")?;
+    let turning = row.get("YawRate")?;
+    let mut slip = [0.0; 4];
+    for (wheel, slip) in slip.iter_mut().enumerate() {
+        let rolls = row.get(&format!("{}speed", CORNERS[wheel]))?;
+        // Turning left, the left side goes slower than the middle.
+        let side = if wheel % 2 == 0 { -1.0 } else { 1.0 };
+        let along = forwards + side * turning * HALF_TRACK_M;
+        let across = match wheel {
+            0 | 1 => 0.0,
+            _ => sideways - turning * REAR_AXLE_M,
+        };
+        let road = along.hypot(across);
+        if road >= ROLLING_MS {
+            *slip = ((rolls - along).hypot(across) / road) as f32;
+        }
+    }
+    Some(slip)
 }
 
 /// `CarLeftRight`, the sim's own spotter: off, clear, left, right, both, two
@@ -147,13 +228,17 @@ pub fn reading_of(row: &Row<'_>, info: &SessionInfo) -> Reading {
     let completed_laps = row.int("LapCompleted").max(0);
 
     let mut capabilities = super::CAPABILITIES;
+    // Timed here, between two rows; a lap has room for three.
+    capabilities.sectors = (2..=3).contains(&info.sector_starts.len());
     capabilities.wind = row.has("WindVel");
     capabilities.ride_height = row.has("LFrideHeight");
     capabilities.aids = row.has("dcTractionControl") || row.has("dcABS");
     capabilities.lap_delta = row.has("LapDeltaToBestLap");
+    let mut car = car_of(row);
+    put_tyres(row, &mut car, &mut capabilities);
 
     Reading {
-        car: car_of(row),
+        car,
         session: Session {
             status: status_of(row),
             kind: info.kind(row.int("SessionNum")),
@@ -470,7 +555,69 @@ pub mod tests {
         ]);
         let c = full.capabilities;
         assert!(c.wind && c.ride_height && c.aids && c.lap_delta);
-        assert!(!c.tyre_wear && !c.tyre_edge_temps, "only at a stop");
+        assert!(!c.tyre_wear && !c.tyre_edge_temps, "not on the page");
+    }
+
+    /// Each corner's own numbers, and the two sides of the car turned the same
+    /// way: the sim counts across every tread from the driver's left.
+    #[test]
+    fn the_tyres_of_a_recording_are_read_edge_by_edge() {
+        let mut names = Vec::new();
+        for (corner, from) in [("LF", 60.0), ("RF", 70.0), ("LR", 80.0), ("RR", 90.0)] {
+            for (n, edge) in ["tempL", "tempM", "tempR"].into_iter().enumerate() {
+                names.push((format!("{corner}{edge}"), from + n as f32));
+            }
+            names.push((format!("{corner}pressure"), from * 2.0));
+        }
+        let vars: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), FLOAT, *v)).collect();
+        let r = read(&vars);
+        assert!(r.capabilities.tyre_edge_temps && !r.capabilities.tyre_wear);
+        assert_eq!(r.car.tyre_temp_outer_c, [60.0, 72.0, 80.0, 92.0]);
+        assert_eq!(r.car.tyre_temp_middle_c, [61.0, 71.0, 81.0, 91.0]);
+        assert_eq!(r.car.tyre_temp_inner_c, [62.0, 70.0, 82.0, 90.0]);
+        assert!((r.car.tyre_pressure_psi[0] - 17.4).abs() < 0.01);
+        assert!((r.car.tyre_pressure_psi[3] - 26.1).abs() < 0.01);
+
+        // One edge short is not a tread.
+        let r = read(&vars[1..]);
+        assert!(!r.capabilities.tyre_edge_temps);
+        assert_eq!(r.car.tyre_temp_middle_c, [0.0; 4]);
+    }
+
+    #[test]
+    fn slip_is_each_wheel_against_the_road_under_it() {
+        let slips = |vx, vy, yaw, wheels: [f32; 4]| {
+            let r = read(&[
+                ("VelocityX", FLOAT, vx),
+                ("VelocityY", FLOAT, vy),
+                ("YawRate", FLOAT, yaw),
+                ("LFspeed", FLOAT, wheels[0]),
+                ("RFspeed", FLOAT, wheels[1]),
+                ("LRspeed", FLOAT, wheels[2]),
+                ("RRspeed", FLOAT, wheels[3]),
+            ]);
+            assert!(r.capabilities.wheel_slip && !r.capabilities.front_slide);
+            r.car.wheel_slip
+        };
+        let near = |got: [f32; 4], want: [f32; 4]| {
+            let close = got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4);
+            assert!(close, "{got:?} is not {want:?}");
+        };
+        // One locked, one half gone, one spinning.
+        near(
+            slips(40.0, 0.0, 0.0, [0.0, 20.0, 40.0, 50.0]),
+            [1.0, 0.5, 0.0, 0.25],
+        );
+        // Turning left at half a radian a second and rolling free: the left
+        // wheels go slower and nothing slips. The rear follows round.
+        near(slips(40.0, 0.65, 0.5, [39.6, 40.4, 39.6, 40.4]), [0.0; 4]);
+        // The rear stepping out, with every wheel rolling: seen at the rear.
+        let out = slips(40.0, -20.0, 0.0, [40.0; 4]);
+        assert_eq!(&out[..2], [0.0; 2]);
+        assert!(out[2] > 0.4 && out[3] > 0.4, "{out:?}");
+        // Pushed about the garage.
+        near(slips(1.0, 0.0, 0.0, [0.0; 4]), [0.0; 4]);
+        assert!(!read(&[("LFspeed", FLOAT, 1.0)]).capabilities.wheel_slip);
     }
 
     /// A list is one name with a place per car, and the entry list says whose

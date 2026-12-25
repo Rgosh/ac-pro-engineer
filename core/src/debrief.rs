@@ -407,7 +407,10 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
 
     // Counted over the lap, so a single moment does not make a verdict. Two of
     // each is noise in a car being driven near the limit.
-    if lap.oversteer_count > lap.understeer_count && lap.oversteer_count > 2 {
+    // Between the two ends of the car, so nothing is said where only one was
+    // looked at.
+    if lap.front_unseen() {
+    } else if lap.oversteer_count > lap.understeer_count && lap.oversteer_count > 2 {
         push(
             "Balance".tr(ru),
             "Oversteer".tr(ru),

@@ -204,7 +204,27 @@ pub struct Engineer {
     alert_timers: HashMap<String, (Instant, Instant)>,
     /// Whether the car is warming up after standing — see [`crate::rejoin`].
     rejoin: crate::rejoin::Rejoin,
+    /// Where the car was round the lap at the last reading.
+    last_position: f32,
+    /// The line was passed and no lap was counted for it yet: the tank and the
+    /// tread there, and the seconds since.
+    uncounted_line: Option<(f32, [f32; 4], f32)>,
 }
+
+/// How long a game may take to count a lap after the line. Past it, it is not
+/// going to: the line at the end of a lap out of the pits, which iRacing
+/// counts as nothing. Taken from the garage, the fuel of two laps was the fuel
+/// of one, and a tank for eight laps was said to be good for four.
+const COUNTED_BY_S: f32 = 3.0;
+
+/// Cornering ticks the camber average looks back over: a minute of bends,
+/// which is a lap or two. The surface of a tread swings by thirty degrees
+/// inside one bend, and an average over the last second of them called the
+/// peak the tyre's state: "38 °C hotter" of an edge that was seven hotter over
+/// the lap, and eleven when the car stopped and it was measured.
+const CAMBER_LOOKS_BACK: u32 = 3600;
+/// Ticks a tread's own temperature is averaged over: half a minute.
+const TREAD_LOOKS_BACK: f32 = 1800.0;
 
 #[derive(Debug, Clone)]
 pub struct EngineerStats {
@@ -258,6 +278,8 @@ pub struct EngineerStats {
     /// load the right tyres and right-handers the left, so over a lap of a
     /// circuit both sides get their turn. An oval would skew it.
     pub camber_spread: [f32; 4],
+    /// How warm the two edges of each tread have been lately, in °C.
+    pub tread_c: [f32; 4],
     /// Ticks of cornering behind `camber_spread`. Below `CAMBER_MIN_FRAMES`
     /// the average is one corner's worth of noise and nothing is published.
     pub camber_frames: [u32; 4],
@@ -321,6 +343,7 @@ impl EngineerStats {
             low_speed_rake: 0.0,
             high_speed_rake: 0.0,
             camber_spread: [0.0; 4],
+            tread_c: [0.0; 4],
             camber_frames: [0; 4],
             base_tyre_wear: [100.0; 4],
             lowest_tyre_wear: [100.0; 4],
@@ -853,6 +876,8 @@ impl Engineer {
             held_at: None,
             alert_timers: HashMap::new(),
             rejoin: crate::rejoin::Rejoin::default(),
+            last_position: 0.0,
+            uncounted_line: None,
         }
     }
 
@@ -1143,6 +1168,15 @@ impl Engineer {
         // corner being driven; a lane change on a straight does not reach it,
         // and a straight is where the inner and outer edges of a correctly
         // cambered tyre read the same temperature.
+        if self.capabilities.tyre_edge_temps {
+            for (i, tread) in self.stats.tread_c.iter_mut().enumerate() {
+                let now = (car.tyre_temp_inner_c[i] + car.tyre_temp_outer_c[i]) / 2.0;
+                *tread = match *tread == 0.0 {
+                    true => now,
+                    false => *tread + (now - *tread) * ticks_norm as f32 / TREAD_LOOKS_BACK,
+                };
+            }
+        }
         if self.capabilities.tyre_edge_temps && car.speed_kmh > 50.0 && car.acc_g[0].abs() > 0.5 {
             let warm = edges_speak_from(
                 &self.config.alerts,
@@ -1150,18 +1184,23 @@ impl Engineer {
                 self.capabilities.windows_unproven,
             );
             for i in 0..4 {
-                let (inner, outer) = (car.tyre_temp_inner_c[i], car.tyre_temp_outer_c[i]);
-                if (inner + outer) / 2.0 < warm {
+                // The tyre, and not this instant of it: asked of the instant, a
+                // tread that is cool but for its peaks was heard only at them.
+                if self.stats.tread_c[i] < warm {
                     continue;
                 }
+                let (inner, outer) = (car.tyre_temp_inner_c[i], car.tyre_temp_outer_c[i]);
                 let spread = inner - outer;
-                self.stats.camber_spread[i] = match self.stats.camber_frames[i] {
-                    0 => spread,
-                    _ => self.stats.camber_spread[i] * 0.98 + spread * 0.02,
-                };
-                self.stats.camber_frames[i] =
-                    self.stats.camber_frames[i].saturating_add(ticks_norm);
+                let seen = self.stats.camber_frames[i].saturating_add(ticks_norm);
+                let share = ticks_norm as f32 / seen.min(CAMBER_LOOKS_BACK) as f32;
+                self.stats.camber_spread[i] += (spread - self.stats.camber_spread[i]) * share;
+                self.stats.camber_frames[i] = seen;
             }
+        } else if session.in_pit_lane && car.speed_kmh < 1.0 {
+            // Where a set or the camber itself is changed.
+            self.stats.camber_spread = [0.0; 4];
+            self.stats.tread_c = [0.0; 4];
+            self.stats.camber_frames = [0; 4];
         }
 
         // The same distinction for the tyres, which `analyze_tyre_wear` already
@@ -1186,6 +1225,7 @@ impl Engineer {
         }
 
         let current_laps = session.completed_laps;
+        self.watch_the_line(car, session, dt_sec);
         if current_laps != self.stats.last_lap_count {
             // One more than the last count is a lap that ended here. Anything
             // else — the first reading, a restart, laps this did not see — is
@@ -1254,7 +1294,11 @@ impl Engineer {
             let front_slip = car.wheel_slip[0].max(car.wheel_slip[1]);
             let rear_slip = car.wheel_slip[2].max(car.wheel_slip[3]);
 
-            if front_slip > 0.15 && front_slip > rear_slip + 0.05 && car.steer_angle.abs() > 0.15 {
+            if !self.front_unseen()
+                && front_slip > 0.15
+                && front_slip > rear_slip + 0.05
+                && car.steer_angle.abs() > 0.15
+            {
                 self.stats.understeer_frames += ticks_norm;
                 self.stats.scrubbing_frames += ticks_norm;
                 let excess = (car.steer_angle.abs() - 0.15) * 57.2958;
@@ -1337,6 +1381,32 @@ impl Engineer {
                 0.95 * self.driving_style.trail_braking + 0.05 * 100.0;
         } else {
             self.driving_style.trail_braking *= 0.98;
+        }
+    }
+
+    /// The rear's slide is measured and the front's is not, so which end lets
+    /// go first is not known.
+    fn front_unseen(&self) -> bool {
+        self.capabilities.wheel_slip && !self.capabilities.front_slide
+    }
+
+    /// Take the tank and the tread afresh at a line no lap is counted for.
+    fn watch_the_line(&mut self, car: &Car, session: &Session, dt_s: f32) {
+        let was = std::mem::replace(&mut self.last_position, session.track_position);
+        if session.completed_laps != self.stats.last_lap_count {
+            self.uncounted_line = None;
+        } else if was > 0.9 && session.track_position < 0.1 {
+            self.uncounted_line = Some((car.fuel_litres, car.tyre_wear, 0.0));
+        } else if let Some((fuel, wear, since_s)) = self.uncounted_line {
+            let since_s = since_s + dt_s;
+            self.uncounted_line = Some((fuel, wear, since_s));
+            if since_s >= COUNTED_BY_S {
+                self.uncounted_line = None;
+                self.stats.fuel_at_lap_start = fuel;
+                self.stats.fuel_from_the_line = true;
+                self.start_tyre_stint(wear);
+                self.stats.wear_from_the_line = true;
+            }
         }
     }
 
@@ -2113,10 +2183,9 @@ impl Engineer {
         car.camber_rad[corner].to_degrees()
     }
 
-    /// Cornering ticks needed before the camber average is worth publishing.
-    /// 60 ticks is a second of load, which is one long corner or two short
-    /// ones — enough that the average is not a single frame of noise.
-    const CAMBER_MIN_FRAMES: u32 = 60;
+    /// Cornering ticks needed before the camber average is worth publishing:
+    /// half a minute of load, most of a lap's bends to both sides.
+    const CAMBER_MIN_FRAMES: u32 = 1800;
 
     /// What the inner and outer edges of a tyre say about its camber.
     ///
@@ -2780,7 +2849,7 @@ impl Engineer {
         // being unsure rather than by saying both.
         let (understeer, oversteer) = (self.stats.understeer_frames, self.stats.oversteer_frames);
         let leaning = understeer.max(oversteer);
-        if leaning > 30 {
+        if leaning > 30 && !self.front_unseen() {
             let understeering = understeer >= oversteer;
             let margin = (leaning - understeer.min(oversteer)) as f32 / leaning as f32;
             // 0.5 when the two are level, and the 0.85 these rules have
@@ -3419,7 +3488,7 @@ mod tests {
         /// overheat and only one of them rests on a tread temperature.
         fn advice_about(engineer: &mut Engineer, car: &Car) -> Vec<String> {
             age_the_alerts(engineer);
-            drive(engineer, car, 120);
+            drive(engineer, car, 1900);
             age_the_alerts(engineer);
             engineer
                 .analyze_live(car, &Session::default(), None)
@@ -4176,7 +4245,7 @@ mod tests {
                 tyre_edge_temps: false,
                 ..Capabilities::all()
             });
-            drive(&mut engineer, &car, 120);
+            drive(&mut engineer, &car, 1900);
             assert_eq!(engineer.stats.camber_frames, [0; 4]);
             assert_eq!(engineer.stats.camber_spread, [0.0; 4]);
         }
@@ -4393,6 +4462,70 @@ mod tests {
         assert!(!wizard(CarClass::Road).is_empty());
     }
 
+    /// The surface of a tread swings by thirty degrees inside a bend. What the
+    /// tyre is like is the average of many, and one hot edge is not it.
+    #[test]
+    fn one_hot_moment_is_not_the_camber() {
+        let config = AppConfig::default();
+        let mut engineer = engineer_reading_a_complete_game(&config);
+        let bend = |inner: f32| Car {
+            speed_kmh: 140.0,
+            acc_g: [1.2, 0.0, 0.0],
+            tyre_temp_inner_c: [inner; 4],
+            tyre_temp_middle_c: [85.0; 4],
+            tyre_temp_outer_c: [80.0; 4],
+            ..Default::default()
+        };
+        drive(&mut engineer, &bend(87.0), 3000);
+        drive(&mut engineer, &bend(118.0), 60);
+        let spread = engineer.stats.camber_spread[0];
+        assert!((7.0..10.0).contains(&spread), "{spread}");
+        let mut recs = Vec::new();
+        engineer.analyze_camber(&bend(118.0), &mut recs);
+        assert!(recs.is_empty(), "{recs:?}");
+
+        // Changed at the stop, and so begun again there.
+        let stopped = Session {
+            in_pit_lane: true,
+            ..Session::default()
+        };
+        engineer.update(
+            &Car::default(),
+            &stopped,
+            &crate::session_info::SessionInfo::default(),
+        );
+        assert_eq!(engineer.stats.camber_frames, [0; 4]);
+    }
+
+    /// Out of the pits, round, and past the line with nothing counted: the
+    /// next lap's fuel is that lap's alone.
+    #[test]
+    fn a_lap_out_of_the_pits_is_not_a_lap_of_fuel() {
+        let config = AppConfig::default();
+        let mut engineer = Engineer::new(&config);
+        let info = crate::session_info::SessionInfo::default();
+        let mut fuel = 13.0;
+        for lap in 0..3 {
+            for step in 0..1000 {
+                fuel -= 1.3 / 1000.0;
+                let car = Car {
+                    speed_kmh: 150.0,
+                    fuel_litres: fuel,
+                    ..Car::default()
+                };
+                let session = Session {
+                    completed_laps: (lap - 1).max(0),
+                    track_position: step as f32 / 1000.0,
+                    ..Session::default()
+                };
+                engineer.update(&car, &session, &info);
+            }
+        }
+        let used = engineer.stats.recent_fuel_per_lap.clone();
+        assert_eq!(used.len(), 1);
+        assert!((used[0] - 1.3).abs() < 0.01, "{used:?}");
+    }
+
     /// A tyre says nothing about camber while the car is upright: both edges
     /// run the same temperature, the spread reads zero, and the old check read
     /// that as "contact patch inefficient" — four Info lines, on every
@@ -4437,7 +4570,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        drive(&mut engineer, &car, 120);
+        drive(&mut engineer, &car, 1900);
 
         let mut recs = Vec::new();
         engineer.analyze_camber(&car, &mut recs);
@@ -4480,7 +4613,7 @@ mod tests {
             tyre_temp_outer_c: [96.0; 4],
             ..Default::default()
         };
-        drive(&mut engineer, &car, 120);
+        drive(&mut engineer, &car, 1900);
 
         let mut recs = Vec::new();
         engineer.analyze_camber(&car, &mut recs);
@@ -4524,7 +4657,7 @@ mod tests {
             tyre_temp_outer_c: [90.0, 90.0, 82.0, 82.0],
             ..Default::default()
         };
-        drive(&mut engineer, &car, 120);
+        drive(&mut engineer, &car, 1900);
 
         let mut recs = Vec::new();
         engineer.analyze_camber(&car, &mut recs);
@@ -4556,7 +4689,7 @@ mod tests {
                 tyre_temp_outer_c: [outer; 4],
                 ..Default::default()
             };
-            drive(&mut engineer, &car, 600);
+            drive(&mut engineer, &car, 1900);
             let mut recs = Vec::new();
             engineer.analyze_camber(&car, &mut recs);
             recs.len()
@@ -4583,7 +4716,7 @@ mod tests {
                 tyre_temp_outer_c: [outer; 4],
                 ..Default::default()
             };
-            drive(&mut engineer, &car, 120);
+            drive(&mut engineer, &car, 1900);
             let mut recs = Vec::new();
             engineer.analyze_camber(&car, &mut recs);
             for one in recs {

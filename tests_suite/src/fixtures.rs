@@ -170,6 +170,12 @@ mod tests {
         assert!(app.analyzer.laps.len() >= 2);
 
         // 4. Verify Engineer engine generated advice for session
+        // — after more of the same driving: 630 samples are ten seconds, and it
+        // asks for half a minute of bends before it says a word about them.
+        for sample in fixture.samples.iter().cycle().take(630 * 8) {
+            app.engineer
+                .update(&sample.car, &sample.state, &sample.session);
+        }
         let last_sample = fixture.samples.last().expect("the fixture is not empty");
         let recs = app
             .engineer

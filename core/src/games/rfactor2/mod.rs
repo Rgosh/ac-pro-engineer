@@ -116,6 +116,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     other_cars: true,
     // The force has a page of its own in the plugin.
     wheel_slip: true,
+    front_slide: true,
     steering: true,
     force_feedback: true,
     wheels_off: true,

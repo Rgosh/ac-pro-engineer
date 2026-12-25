@@ -13,7 +13,7 @@ const BOOL: i32 = 1;
 const RATE: f64 = 60.0;
 const TRACK_M: f64 = 6000.0;
 
-const SESSION: &str = "---
+pub(super) const SESSION: &str = "---
 WeekendInfo:
  TrackLength: 6.00 km
  TrackDisplayName: Somewhere
@@ -42,10 +42,10 @@ SplitTimeInfo:
 ...
 ";
 
-type Sample = Vec<f64>;
+pub(super) type Sample = Vec<f64>;
 
 /// The variables of the drive below, in the order its samples are in.
-const VARS: &[(&str, i32)] = &[
+pub(super) const VARS: &[(&str, i32)] = &[
     ("SessionTime", DOUBLE),
     ("LapDistPct", FLOAT),
     ("Speed", FLOAT),
@@ -129,7 +129,7 @@ fn file_of(vars: &[(&str, i32)], session: &str, samples: &[Sample]) -> Vec<u8> {
 
 /// Laps of the given lengths at a steady pace, half a lap before them and a
 /// third of one after. The line falls between samples, as it does.
-fn drive(laps_s: &[f64]) -> Vec<Sample> {
+pub(super) fn drive(laps_s: &[f64]) -> Vec<Sample> {
     let mut ends = vec![15.0037];
     for lap in laps_s {
         ends.push(ends[ends.len() - 1] + lap);
@@ -412,13 +412,12 @@ fn every_wanted_variable_can_be_there() {
     for name in WANTED {
         // The corners' names are put together from two halves.
         let name = match name.get(..2) {
-            Some("LF" | "RF" | "LR" | "RR") => &name[2..],
+            Some("LF" | "RF" | "LR" | "RR") => name[2..].trim_end_matches(['L', 'M', 'R']),
             _ => name,
         };
-        assert!(
-            source.matches(&format!("\"{name}\"")).count() >= 1,
-            "{name}"
-        );
+        let whole = source.contains(&format!("\"{name}\""));
+        let half = ['"', '{'].map(|end| source.contains(&format!("}}{name}{end}")));
+        assert!(whole || half.contains(&true), "{name}");
     }
 }
 
@@ -611,4 +610,119 @@ fn recordings_are_found_newest_first_and_nothing_else_is() {
     assert_eq!(found(9), ["new.IBT", "middle.ibt", "old.ibt"]);
     assert_eq!(found(1), ["new.IBT"]);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The drive with more variables after the ones it has.
+pub(super) fn with(
+    samples: &[Sample],
+    more: &[(&'static str, i32)],
+    of: impl Fn(usize) -> Vec<f64>,
+) -> Vec<u8> {
+    let vars: Vec<_> = VARS.iter().chain(more).copied().collect();
+    let samples: Vec<Sample> = samples
+        .iter()
+        .enumerate()
+        .map(|(n, sample)| sample.iter().copied().chain(of(n)).collect())
+        .collect();
+    file_of(&vars, SESSION, &samples)
+}
+
+pub(super) const TYRES: &[(&str, i32)] = &[
+    ("LFtempL", FLOAT),
+    ("LFtempM", FLOAT),
+    ("LFtempR", FLOAT),
+    ("RFtempL", FLOAT),
+    ("RFtempM", FLOAT),
+    ("RFtempR", FLOAT),
+    ("LRtempL", FLOAT),
+    ("LRtempM", FLOAT),
+    ("LRtempR", FLOAT),
+    ("RRtempL", FLOAT),
+    ("RRtempM", FLOAT),
+    ("RRtempR", FLOAT),
+    ("LFpressure", FLOAT),
+    ("RFpressure", FLOAT),
+    ("LRpressure", FLOAT),
+    ("RRpressure", FLOAT),
+    ("VelocityX", FLOAT),
+    ("VelocityY", FLOAT),
+    ("YawRate", FLOAT),
+    ("LFspeed", FLOAT),
+    ("RFspeed", FLOAT),
+    ("LRspeed", FLOAT),
+    ("RRspeed", FLOAT),
+];
+
+/// Eighty degrees, 165 kPa, and the left front locked.
+pub(super) fn tyres() -> Vec<f64> {
+    let mut row = vec![80.0; 12];
+    row.extend([165.0; 4]);
+    row.extend([40.0, 0.0, 0.0, 0.0, 40.0, 40.0, 40.0]);
+    row
+}
+
+#[test]
+fn a_recorded_lap_has_its_tyres() {
+    let file = with(&drive(&[40.0]), TYRES, |_| tyres());
+    let recording = read(Cursor::new(file)).expect("a recording");
+    let can = recording.capabilities;
+    assert!(can.tyre_edge_temps && can.wheel_slip && !can.front_slide && !can.tyre_wear);
+    let lap = &recording.laps[0];
+    assert!((lap.avg_pressure.expect("measured") - 23.93).abs() < 0.01);
+    assert_eq!(lap.pressure_deviation, None, "nobody named a target");
+    assert!(!lap.no_wheel_slip && lap.no_front_slide && lap.front_unseen());
+    assert_eq!((lap.understeer_count, lap.scrubbing_incidents), (0, 0));
+    let point = &lap.telemetry_trace[10];
+    assert_eq!(point.detail.wheel_slip, [1.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_lap_behind_somebody_says_how_much_of_it() {
+    // 150 metres a second, and somebody a hundred metres up the road for the
+    // first quarter of the drive's samples or never.
+    let drive = drive(&[40.0, 40.0]);
+    let quarter = drive.len() / 4;
+    let of = |close: usize| {
+        let file = with(&drive, &[("CarDistAhead", FLOAT)], |n| {
+            vec![if n < close { 100.0 } else { 500_000.0 }]
+        });
+        read(Cursor::new(file)).expect("a recording")
+    };
+    assert!(of(0).in_traffic.is_empty());
+    let recording = of(quarter);
+    assert_eq!(recording.in_traffic.len(), 1);
+    let (number, share) = recording.in_traffic[0];
+    assert_eq!(number, 1);
+    assert!((25..35).contains(&share), "{share}");
+    let said = recording.summary(false);
+    assert!(
+        said.contains(&format!("{share} % of it close behind")),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_tread_is_what_the_last_stop_found() {
+    let wear: Vec<(&str, i32)> = [
+        "LFwearL", "LFwearM", "LFwearR", "RFwearL", "RFwearM", "RFwearR", "LRwearL", "LRwearM",
+        "LRwearR", "RRwearL", "RRwearM", "RRwearR",
+    ]
+    .map(|name| (name, FLOAT))
+    .to_vec();
+    let drive = drive(&[40.0, 40.0]);
+    let of = |after: f64| {
+        let last = drive.len() - 5;
+        let file = with(&drive, &wear, |n| {
+            let left = if n < last { 1.0 } else { after };
+            (0..12)
+                .map(|edge| left - f64::from(edge == 1 && n >= last) * 0.05)
+                .collect()
+        });
+        read(Cursor::new(file)).expect("a recording")
+    };
+    let recording = of(0.95);
+    let (left, laps) = recording.tread_left.expect("measured at the stop");
+    assert_eq!((left.map(f32::round), laps), ([90.0, 95.0, 95.0, 95.0], 3));
+    let said = recording.summary(false);
+    assert!(said.contains("front 90 and 95 %"), "{said}");
 }
