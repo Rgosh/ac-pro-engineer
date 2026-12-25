@@ -520,6 +520,8 @@ pub struct TelemetryAnalyzer {
     pub no_wheel_slip: bool,
     /// The same for [`LapData::no_steering`].
     pub no_steering: bool,
+    /// [`crate::games::Capabilities::travel_is_droop`], for the dampers.
+    travel_is_droop: bool,
     /// The session's corners measured over every clean lap, worked out when
     /// a lap is added rather than whenever a screen asks — it walks every
     /// lap's trace, and a front end draws sixty times a second. See
@@ -566,6 +568,7 @@ impl TelemetryAnalyzer {
             windows_unproven: false,
             no_wheel_slip: false,
             no_steering: false,
+            travel_is_droop: false,
             repeatable: None,
         }
     }
@@ -664,6 +667,7 @@ impl TelemetryAnalyzer {
         self.windows_unproven = game.windows_unproven;
         self.no_wheel_slip = !game.wheel_slip;
         self.no_steering = !game.steering;
+        self.travel_is_droop = game.travel_is_droop;
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -858,7 +862,8 @@ impl TelemetryAnalyzer {
                 sum_tyre_temp_o[i] += p.tyre_temp_outer_c[i];
                 sum_brake_temp_avg[i] += p.brake_temp_c[i];
 
-                let delta_travel = p.suspension_travel[i] - prev_susp_travel[i];
+                let grown = p.suspension_travel[i] - prev_susp_travel[i];
+                let delta_travel = if self.travel_is_droop { -grown } else { grown };
                 let dt_sec = update_rate_ms as f32 / 1000.0;
                 let vel_mm_s = (delta_travel / dt_sec) * 1000.0;
 
@@ -1590,6 +1595,42 @@ mod tests {
         };
         assert!(smoothness(all) >= 0.5, "half of it is the still wheel");
         assert!(smoothness(blind) < 0.05, "the throttle's own score alone");
+    }
+
+    /// Bump is the spring being pressed together, whichever end of its travel
+    /// the game measures from.
+    #[test]
+    fn bump_is_bump_from_either_end_of_the_travel() {
+        let bump = |travel_is_droop: bool| {
+            let mut analyzer = TelemetryAnalyzer::new();
+            analyzer.driven_in(crate::games::Capabilities {
+                travel_is_droop,
+                ..crate::games::Capabilities::all()
+            });
+            // Growing slowly, and at once back again.
+            let car: Vec<Car> = (0..60)
+                .map(|step| Car {
+                    speed_kmh: 120.0,
+                    suspension_travel: [0.02 + (step % 6) as f32 * 0.004; 4],
+                    ..Default::default()
+                })
+                .collect();
+            analyzer.process_lap(
+                1,
+                90_000,
+                &car,
+                &[Session::default()],
+                [0, 0, 0],
+                "test_car".to_string(),
+                "test_track".to_string(),
+                27.5,
+                16,
+            );
+            let [slow, fast, ..] = analyzer.laps.last().expect("a lap").damper_histograms[0];
+            slow + fast
+        };
+        assert!(bump(false) > 80.0, "{}", bump(false));
+        assert!(bump(true) < 20.0, "{}", bump(true));
     }
 
     /// A lap that never got above the speed gate has nothing to measure. It

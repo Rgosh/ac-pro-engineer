@@ -47,6 +47,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: false,
     steering: false,
     force_feedback: false,
+    wheels_off: false,
+    travel_is_droop: false,
 };
 
 pub struct BeamNg {

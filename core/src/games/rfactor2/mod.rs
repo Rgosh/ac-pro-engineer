@@ -118,6 +118,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: true,
     steering: true,
     force_feedback: true,
+    wheels_off: true,
+    travel_is_droop: false,
 };
 
 /// A connection to a running rFactor 2.

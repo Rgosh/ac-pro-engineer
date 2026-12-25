@@ -115,6 +115,9 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: true,
     steering: true,
     force_feedback: true,
+    // In the layout, and never moved over the recorded stint.
+    wheels_off: false,
+    travel_is_droop: false,
 };
 
 /// A connection to a running Assetto Corsa Competizione.

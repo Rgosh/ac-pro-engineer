@@ -53,6 +53,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: true,
     steering: true,
     force_feedback: false,
+    wheels_off: false,
+    travel_is_droop: false,
 };
 
 pub struct AssettoCorsaEvo {

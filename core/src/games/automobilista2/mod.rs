@@ -53,6 +53,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: false,
     steering: true,
     force_feedback: false,
+    wheels_off: true,
+    // It goes with the height of the car, 0.8 correlated over a lap at
+    // Interlagos; in AC EVO it goes against it.
+    travel_is_droop: true,
 };
 
 pub struct Automobilista2 {

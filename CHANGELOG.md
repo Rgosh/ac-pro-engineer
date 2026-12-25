@@ -69,6 +69,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **"The car is bottoming out" was about the wrong thing.** It was read from a
+  wheel with little suspension travel, and that is a wheel going light in a
+  corner. It is now said when the floor reaches the road, in the games that
+  publish how high the car is.
+- Automobilista 2: bump and rebound of the dampers were the other way about.
+- Wheels off the track are a dash, and not nought, in a game that does not
+  count them: Competizione and Assetto Corsa EVO.
 - **rFactor 2: the camber the advice names.** The game gives the same sign on
   both sides of the car and Assetto Corsa mirrors them; the program turned the
   right-hand wheels in both, so for a pair of wheels it named a camber near

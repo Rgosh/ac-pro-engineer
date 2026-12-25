@@ -62,6 +62,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: false,
     steering: true,
     force_feedback: true,
+    wheels_off: true,
+    travel_is_droop: false,
 };
 
 pub struct IRacing {

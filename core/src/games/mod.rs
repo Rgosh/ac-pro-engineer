@@ -186,6 +186,17 @@ pub struct Capabilities {
     /// clipping would say "not clipping" for the whole session.
     #[serde(default = "published")]
     pub force_feedback: bool,
+
+    /// How many wheels are off the track. Without it nought is a driver who
+    /// has never left the road, in a game that does not say.
+    #[serde(default = "published")]
+    pub wheels_off: bool,
+
+    /// The suspension's travel grows as the wheel drops, and not as the spring
+    /// is pressed together: Automobilista 2 alone. Bump and rebound are told
+    /// by which way it goes.
+    #[serde(default)]
+    pub travel_is_droop: bool,
 }
 
 impl Capabilities {
@@ -215,6 +226,8 @@ impl Capabilities {
             wheel_slip: true,
             steering: true,
             force_feedback: true,
+            wheels_off: true,
+            travel_is_droop: false,
         }
     }
 }

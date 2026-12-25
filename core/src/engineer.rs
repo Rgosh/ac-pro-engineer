@@ -462,6 +462,10 @@ pub(crate) fn edge_hotter(
     tr_fmt(what, ru, &[whose, &fmt.format_temp_delta(spread.abs())])
 }
 
+/// A floor nearer to the road than this touches it: a formula car runs at ten
+/// or fifteen millimetres and does not.
+const FLOOR_ON_THE_ROAD_M: f32 = 0.005;
+
 /// The least the two edges of a tyre have to differ by for the difference to
 /// mean anything, in °C.
 pub const EDGE_NOISE_C: f32 = 2.0;
@@ -1090,14 +1094,21 @@ impl Engineer {
             ));
         }
 
-        // **Exactly zero on all four is a game that publishes no travel**, not
-        // a car on its bump stops: BeamNG sends none, and its drivers were told
-        // "The car is bottoming out" a second into every session. One corner at
-        // zero still counts.
-        if car.suspension_travel.iter().any(|travel| *travel != 0.0) {
-            for i in 0..4 {
-                if car.suspension_travel[i] < 0.005 {
-                    self.stats.bottoming_frames[i] += ticks_norm;
+        // **By the height of the floor, and not by the suspension's travel.**
+        // A small travel was read as a car on its bump stops, and it is the
+        // other way about: in AC EVO the travel grows with the load on the
+        // wheel (0.6 to 0.8 correlated over a lap), so what was counted was
+        // the wheel going light, and a car 13 cm off the road was told that it
+        // was bottoming out. Automobilista 2 measures it from the other end.
+        //
+        // Nought on both axles is a frame nobody measured. The height is per
+        // axle, so both of its corners are counted.
+        let heights = car.ride_height_m;
+        if self.capabilities.ride_height && heights != [0.0; 2] && car.speed_kmh > 50.0 {
+            for (axle, height) in heights.into_iter().enumerate() {
+                if height < FLOOR_ON_THE_ROAD_M {
+                    self.stats.bottoming_frames[axle * 2] += ticks_norm;
+                    self.stats.bottoming_frames[axle * 2 + 1] += ticks_norm;
                 }
             }
         }
@@ -1528,7 +1539,7 @@ impl Engineer {
                 parameters: vec![],
                 confidence: 0.95,
                 chain: Some(Chain {
-                    cause: "the suspension is running out of travel over kerbs and compressions"
+                    cause: "the floor reaches the road over kerbs and compressions"
                         .tr(ru)
                         .to_string(),
                     effect: match ru {
@@ -5274,14 +5285,19 @@ mod tests {
         assert_eq!(go(4, 0.5, 97.0).0, 1);
     }
 
-    /// Four suspension travels of exactly zero are a game that publishes none.
-    /// One is a corner on its bump stop.
+    /// The floor on the road is the car bottoming out. A wheel with little
+    /// travel is one going light, and that is what used to be reported.
     #[test]
-    fn unpublished_suspension_travel_is_not_a_car_on_the_ground() {
-        let said = |travel: [f32; 4]| {
+    fn the_car_bottoms_out_when_its_floor_reaches_the_road() {
+        let said = |ride_height_m: [f32; 2], suspension_travel: [f32; 4], measured: bool| {
             let mut engineer = engineer_reading_a_complete_game(&AppConfig::default());
+            engineer.update_capabilities(Capabilities {
+                ride_height: measured,
+                ..Capabilities::all()
+            });
             let car = Car {
-                suspension_travel: travel,
+                ride_height_m,
+                suspension_travel,
                 speed_kmh: 150.0,
                 ..Default::default()
             };
@@ -5292,11 +5308,23 @@ mod tests {
                 .insert("bottoming".to_string(), (aged, std::time::Instant::now()));
             let mut recs = Vec::new();
             engineer.analyze_suspension(&car, &mut recs);
-            !recs.is_empty()
+            engineer
+                .stats
+                .bottoming_frames
+                .map(|ticks| ticks > 0 && !recs.is_empty())
         };
 
-        assert!(!said([0.0; 4]), "nobody measured");
-        assert!(said([0.0, 0.04, 0.05, 0.05]), "one corner is grounded");
+        let light = [0.001, 0.04, 0.05, 0.05];
+        assert_eq!(said([0.110, 0.130], light, true), [false; 4]);
+        assert_eq!(said([0.0, 0.0], light, true), [false; 4], "no height yet");
+        assert_eq!(
+            said([0.001, 0.040], light, false),
+            [false; 4],
+            "none at all"
+        );
+        let front = [true, true, false, false];
+        assert_eq!(said([0.001, 0.040], [0.05; 4], true), front);
+        assert_eq!(said([-0.002, 0.040], [0.05; 4], true), front, "into it");
     }
 
     /// acc_g is [lateral, vertical, longitudinal]. Aggression used indices 0
