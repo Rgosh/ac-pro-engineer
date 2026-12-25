@@ -293,7 +293,7 @@ fn heading(trace: &[TelemetryPoint], distance: f32) -> Option<(f32, f32)> {
     let (bx, by) = position(trace, (distance + HEADING_SPAN).min(1.0))?;
     let (dx, dy) = (bx - ax, by - ay);
     let length = (dx * dx + dy * dy).sqrt();
-    (length > 0.1).then(|| (dx / length, dy / length))
+    (length > 0.1).then_some((dx / length, dy / length))
 }
 
 /// Which way the reference turns between two places: `+1` for the side the

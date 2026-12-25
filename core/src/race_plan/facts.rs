@@ -353,7 +353,7 @@ impl Facts {
     pub fn lasts(&self, now: &Reading) -> Lasts {
         let over = |left: f64, each: Option<Known>| {
             let each = each.map(|known| known.value).filter(|each| *each > 0.0)?;
-            (left.is_finite() && left >= 0.0).then(|| left / each)
+            (left.is_finite() && left >= 0.0).then_some(left / each)
         };
         let tread = now.car.tyre_wear.iter().copied().fold(f32::MAX, f32::min);
         let measured = now.capabilities.tyre_wear && tread > 0.0 && tread <= 100.0;

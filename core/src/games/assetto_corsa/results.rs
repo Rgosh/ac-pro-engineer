@@ -205,22 +205,22 @@ pub struct Record {
 impl Record {
     /// Wins per counted race, 0 → 1. `None` before the first race.
     pub fn win_rate(&self) -> Option<f32> {
-        (self.races > 0).then(|| self.wins as f32 / self.races as f32)
+        (self.races > 0).then_some(self.wins as f32 / self.races as f32)
     }
 
     /// Podiums per counted race, 0 → 1.
     pub fn podium_rate(&self) -> Option<f32> {
-        (self.races > 0).then(|| self.podiums as f32 / self.races as f32)
+        (self.races > 0).then_some(self.podiums as f32 / self.races as f32)
     }
 
     /// The average place over counted races.
     pub fn average_finish(&self) -> Option<f32> {
-        (self.races > 0).then(|| self.places as f32 / self.races as f32)
+        (self.races > 0).then_some(self.places as f32 / self.races as f32)
     }
 
     /// Timed laps without a cut, 0 → 1. `None` before the first timed lap.
     pub fn clean_rate(&self) -> Option<f32> {
-        (self.timed_laps > 0).then(|| self.clean_laps as f32 / self.timed_laps as f32)
+        (self.timed_laps > 0).then_some(self.clean_laps as f32 / self.timed_laps as f32)
     }
 }
 

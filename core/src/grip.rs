@@ -378,7 +378,7 @@ pub fn read(lap: &[TelemetryPoint], corners: &[Corner], limit: &Limit) -> Option
             parts[part].0 += (combined(point) / can).min(1.0) * ms as f32;
             parts[part].1 += ms;
         }
-        let share = |(sum, ms): (f32, i32)| (ms > 0).then(|| sum / ms as f32);
+        let share = |(sum, ms): (f32, i32)| (ms > 0).then_some(sum / ms as f32);
         let all = parts
             .iter()
             .fold((0.0, 0), |all, part| (all.0 + part.0, all.1 + part.1));

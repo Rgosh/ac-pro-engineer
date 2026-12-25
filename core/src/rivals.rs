@@ -775,7 +775,7 @@ fn all_but_stopped(leader: &End<'_>, follower: &End<'_>) -> bool {
 fn over_distance(metres: f32, speed_kmh: Option<f32>) -> Option<f32> {
     let speed = speed_kmh.filter(|&kmh| kmh > STOPPED_KMH)? / 3.6;
     (metres > 0.0)
-        .then(|| metres / speed)
+        .then_some(metres / speed)
         .filter(|gap| *gap <= LONGEST_GAP_S)
 }
 

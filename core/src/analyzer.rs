@@ -934,8 +934,8 @@ impl TelemetryAnalyzer {
         let has_pressure_samples = pressure_sample_frames > 0;
         let pressure_sample_count = (pressure_sample_frames as f32 * 4.0).max(1.0);
         let pressure_deviation =
-            has_pressure_samples.then(|| press_dev_acc / pressure_sample_count);
-        let avg_pressure = has_pressure_samples.then(|| press_sum / pressure_sample_count);
+            has_pressure_samples.then_some(press_dev_acc / pressure_sample_count);
+        let avg_pressure = has_pressure_samples.then_some(press_sum / pressure_sample_count);
 
         let avg_wheels_pressure = [
             sum_wheels_pressure[0] / safe_div_len,
