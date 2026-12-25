@@ -569,6 +569,15 @@ fn joined_late(session_log: &[Session], lap_time_ms: i32) -> bool {
     began > (lap_time_ms / 20).max(3_000)
 }
 
+/// How many readings of a lap still carry the clock of the lap before.
+fn before_the_clock(session_log: &[Session]) -> usize {
+    session_log
+        .windows(2)
+        .take(5)
+        .position(|pair| pair[0].current_lap_ms > pair[1].current_lap_ms)
+        .map_or(0, |last| last + 1)
+}
+
 impl TelemetryAnalyzer {
     pub fn new() -> Self {
         Self {
@@ -707,6 +716,11 @@ impl TelemetryAnalyzer {
             info!("Lap {lap_number} was not seen from its start, and is not kept.");
             return;
         }
+        // Before the clock was put back: a reading at the line with the whole
+        // of the last lap on it, against which the next lap is 50 s up.
+        let late = before_the_clock(session_log);
+        let car_log = &car_log[late.min(car_log.len() - 1)..];
+        let session_log = &session_log[late..];
 
         info!(
             "Processing Lap {} | Time: {}ms | Car: {}",
@@ -1938,6 +1952,15 @@ mod tests {
         let mut late = from(0);
         late[0].current_lap_ms = 192_300;
         assert!(!joined_late(&late, 190_000));
+
+        let names = ("a car".to_string(), "a circuit".to_string());
+        let mut whole = TelemetryAnalyzer::new();
+        let cars = vec![Car::default(); 60];
+        whole.process_lap(
+            1, 190_000, &cars, &late, [0; 3], names.0, names.1, 27.5, 100,
+        );
+        let clock = whole.laps[0].telemetry_trace.iter().map(|at| at.time_ms);
+        assert!(clock.is_sorted(), "it began with the clock of the last one");
 
         let mut analyzer = TelemetryAnalyzer::new();
         let (car, session) = (vec![Car::default(); 60], from(177_000));

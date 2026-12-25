@@ -74,6 +74,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **The difference at the start of a lap.** Assetto Corsa puts the car at the
+  line a reading before it puts the clock back, so a lap began with the whole
+  time of the one before, and the next was a minute ahead of it for a moment.
 - **A stop begins where the brakes came on.** One more touch of the pedal at the
   apex was taken for the braking, and the stop before it was charged to the
   straight. A stop begun sixteen metres early at Les Combes read as four metres
