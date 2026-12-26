@@ -112,16 +112,18 @@ fn render_tyre_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         let summary_text = vec![
             Line::from(vec![
                 Span::styled("Avg Press: ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
+                measured(
+                    avg_pressure,
                     fmt.format_pressure(avg_pressure),
-                    Style::default().fg(verdicts.pressure(0, get_pressure_color(avg_pressure))),
+                    verdicts.pressure(0, get_pressure_color(avg_pressure)),
                 ),
             ]),
             Line::from(vec![
                 Span::styled("Avg Temp:  ", Style::default().fg(Color::DarkGray)),
-                Span::styled(
+                measured(
+                    avg_temp,
                     fmt.format_temp(avg_temp),
-                    Style::default().fg(verdicts.temp(get_tyre_color(avg_temp))),
+                    verdicts.temp(get_tyre_color(avg_temp)),
                 ),
             ]),
         ];
@@ -471,6 +473,12 @@ pub fn pad_on_the_wear_scale(app: &AppState, pad_mm: f32) -> f32 {
     critical + left * (100.0 - critical)
 }
 
+/// See [`or_dash`](super::super::widgets::or_dash).
+fn measured(value: f32, said: String, colour: Color) -> Span<'static> {
+    let (said, colour) = super::super::widgets::or_dash(value, said, colour);
+    Span::styled(said, Style::default().fg(colour))
+}
+
 fn render_tyre_widget(f: &mut Frame<'_>, area: Rect, idx: usize, app: &AppState, label: &str) {
     if let Some(data) = app.car() {
         let temp = data.avg_tyre_temp_c(idx);
@@ -515,13 +523,15 @@ fn render_tyre_widget(f: &mut Frame<'_>, area: Rect, idx: usize, app: &AppState,
         };
 
         let text = vec![
-            Line::from(Span::styled(
+            Line::from(measured(
+                temp,
                 fmt.format_temp(temp),
-                Style::default().fg(verdicts.temp(get_tyre_color(temp))),
+                verdicts.temp(get_tyre_color(temp)),
             )),
-            Line::from(Span::styled(
+            Line::from(measured(
+                press,
                 fmt.format_pressure(press),
-                Style::default().fg(verdicts.pressure(idx, get_pressure_color(press))),
+                verdicts.pressure(idx, get_pressure_color(press)),
             )),
             Line::from(third_line),
         ];

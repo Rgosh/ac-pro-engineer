@@ -649,17 +649,24 @@ fn render_sector_advice(
             car_body_style
         };
 
+        // Nought is a game that never said it, and has no colour.
+        let held = |psi: f32, colour: Color| {
+            let (said, colour) = crate::ui::widgets::or_dash(psi, fmt.format_pressure(psi), colour);
+            Span::styled(
+                format!(" [{said:>6}] "),
+                Style::default().fg(colour).add_modifier(Modifier::BOLD),
+            )
+        };
+        let braked = |temp: f32, colour: Color| {
+            let (said, colour) = crate::ui::widgets::or_dash(temp, fmt.format_temp(temp), colour);
+            Span::styled(format!(" (B: {said:>5}) "), Style::default().fg(colour))
+        };
+
         let car_visual = vec![
             Line::from(vec![
-                Span::styled(
-                    format!(" [{:>6}] ", fmt.format_pressure(fl_psi)),
-                    Style::default().fg(fl_psi_c).add_modifier(Modifier::BOLD),
-                ),
+                held(fl_psi, fl_psi_c),
                 Span::raw("              "),
-                Span::styled(
-                    format!(" [{:>6}] ", fmt.format_pressure(fr_psi)),
-                    Style::default().fg(fr_psi_c).add_modifier(Modifier::BOLD),
-                ),
+                held(fr_psi, fr_psi_c),
             ]),
             Line::from(vec![
                 Span::styled(
@@ -673,15 +680,9 @@ fn render_sector_advice(
                 ),
             ]),
             Line::from(vec![
-                Span::styled(
-                    format!(" (B: {:>5}) ", fmt.format_temp(fl_brake)),
-                    Style::default().fg(fl_brake_c),
-                ),
+                braked(fl_brake, fl_brake_c),
                 Span::raw("              "),
-                Span::styled(
-                    format!(" (B: {:>5}) ", fmt.format_temp(fr_brake)),
-                    Style::default().fg(fr_brake_c),
-                ),
+                braked(fr_brake, fr_brake_c),
             ]),
             Line::from(vec![
                 Span::styled(ride_left(fl_rh), Style::default().fg(Color::Cyan)),
@@ -727,15 +728,9 @@ fn render_sector_advice(
                 Span::styled("               ", car_body_style),
             ]),
             Line::from(vec![
-                Span::styled(
-                    format!(" (B: {:>5}) ", fmt.format_temp(rl_brake)),
-                    Style::default().fg(rl_brake_c),
-                ),
+                braked(rl_brake, rl_brake_c),
                 Span::raw("              "),
-                Span::styled(
-                    format!(" (B: {:>5}) ", fmt.format_temp(rr_brake)),
-                    Style::default().fg(rr_brake_c),
-                ),
+                braked(rr_brake, rr_brake_c),
             ]),
             Line::from(vec![
                 Span::styled(
@@ -749,15 +744,9 @@ fn render_sector_advice(
                 ),
             ]),
             Line::from(vec![
-                Span::styled(
-                    format!(" [{:>6}] ", fmt.format_pressure(rl_psi)),
-                    Style::default().fg(rl_psi_c).add_modifier(Modifier::BOLD),
-                ),
+                held(rl_psi, rl_psi_c),
                 Span::raw("              "),
-                Span::styled(
-                    format!(" [{:>6}] ", fmt.format_pressure(rr_psi)),
-                    Style::default().fg(rr_psi_c).add_modifier(Modifier::BOLD),
-                ),
+                held(rr_psi, rr_psi_c),
             ]),
         ];
 

@@ -154,6 +154,18 @@ pub fn get_fuel_color(laps_remaining: f32) -> Color {
     }
 }
 
+/// A pressure or a temperature, or a dash where it reads nought.
+///
+/// iRacing says neither of a tyre on the move and most of BeamNG.drive's tyres
+/// have no heat, and there is no capability for either: nought is how it is
+/// said. No tyre stands on no air, and none at nought degrees.
+pub fn or_dash(value: f32, said: String, colour: Color) -> (String, Color) {
+    match value == 0.0 {
+        true => ("—".to_string(), Color::DarkGray),
+        false => (said, colour),
+    }
+}
+
 pub fn render_tyre_widget(
     f: &mut Frame<'_>,
     area: Rect,
@@ -182,9 +194,13 @@ pub fn render_tyre_widget(
         let fmt = app.config.formatter();
         let verdicts = Verdicts::of(app);
         let pressure = data.tyre_pressure_psi[index];
-        let pressure_text = fmt.format_pressure(pressure);
+        let (pressure_text, pressure_colour) = or_dash(
+            pressure,
+            fmt.format_pressure(pressure),
+            verdicts.pressure(index, get_pressure_color(pressure)),
+        );
         let pressure_widget = Paragraph::new(pressure_text)
-            .style(Style::default().fg(verdicts.pressure(index, get_pressure_color(pressure))))
+            .style(Style::default().fg(pressure_colour))
             .alignment(Alignment::Center);
 
         // What the game measures decides what these two rows say. Every
@@ -210,8 +226,10 @@ pub fn render_tyre_widget(
             // same tyre taken further in, not a third of the tread.
             format!("core {:.0}", fmt.temp_val(avg_temp))
         };
+        let (temp_text, temp_colour) =
+            or_dash(avg_temp, temp_text, verdicts.temp(get_tyre_color(avg_temp)));
         let temp_widget = Paragraph::new(temp_text)
-            .style(Style::default().fg(verdicts.temp(get_tyre_color(avg_temp))))
+            .style(Style::default().fg(temp_colour))
             .alignment(Alignment::Center);
 
         // Tyre wear where a game reports it, and what is left of the brake pad
@@ -237,9 +255,13 @@ pub fn render_tyre_widget(
             .alignment(Alignment::Center);
 
         let brake_temp = data.brake_temp_c[index];
-        let brake_text = format!("B{}", fmt.format_temp(brake_temp));
+        let (brake_text, brake_colour) = or_dash(
+            brake_temp,
+            format!("B{}", fmt.format_temp(brake_temp)),
+            verdicts.brake(index, get_brake_color(brake_temp)),
+        );
         let brake_widget = Paragraph::new(brake_text)
-            .style(Style::default().fg(verdicts.brake(index, get_brake_color(brake_temp))))
+            .style(Style::default().fg(brake_colour))
             .alignment(Alignment::Center);
 
         f.render_widget(pressure_widget, layout[0]);
@@ -418,7 +440,18 @@ pub fn render_tab_hints(f: &mut Frame<'_>, area: Rect, app: &AppState) {
 
 #[cfg(test)]
 mod tests {
-    use super::{gear_label, safe_ratio};
+    use super::{gear_label, or_dash, safe_ratio};
+    use ratatui::style::Color;
+
+    /// A tyre the game says nothing of is a grey dash, never a cold tyre; one
+    /// it does speak of is left as it was, below freezing included.
+    #[test]
+    fn a_reading_of_nought_is_a_dash_without_a_verdict() {
+        let said = |value| or_dash(value, format!("{value:.0}°"), Color::Blue);
+        assert_eq!(said(0.0), ("—".to_string(), Color::DarkGray));
+        assert_eq!(said(82.0), ("82°".to_string(), Color::Blue));
+        assert_eq!(said(-4.0), ("-4°".to_string(), Color::Blue));
+    }
 
     /// Reverse and neutral are the two the reading renumbered, and the two
     /// every screen used to decode for itself.
