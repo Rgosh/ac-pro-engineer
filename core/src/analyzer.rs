@@ -578,6 +578,17 @@ fn before_the_clock(session_log: &[Session]) -> usize {
         .map_or(0, |last| last + 1)
 }
 
+/// How many readings of a lap are of the road before the line comes round
+/// again. The game puts the place back to zero a reading or two before it
+/// counts the lap.
+fn up_to_the_line(session_log: &[Session]) -> usize {
+    let tail = session_log.len().saturating_sub(6);
+    session_log[tail..]
+        .windows(2)
+        .position(|pair| pair[0].track_position - pair[1].track_position > 0.5)
+        .map_or(session_log.len(), |last| tail + last + 1)
+}
+
 impl TelemetryAnalyzer {
     pub fn new() -> Self {
         Self {
@@ -721,6 +732,15 @@ impl TelemetryAnalyzer {
         let late = before_the_clock(session_log);
         let car_log = &car_log[late.min(car_log.len() - 1)..];
         let session_log = &session_log[late..];
+        // And past the line already, with the clock of the lap just ended:
+        // sorted by place it came first, and the lap's first eighth took
+        // 142 s less than nothing.
+        let over = up_to_the_line(session_log);
+        let car_log = match over < session_log.len() {
+            true => &car_log[..over.min(car_log.len())],
+            false => car_log,
+        };
+        let session_log = &session_log[..over];
 
         info!(
             "Processing Lap {} | Time: {}ms | Car: {}",
@@ -1509,11 +1529,11 @@ pub fn calculate_ghost_delta(
 
 #[cfg(test)]
 mod tests {
-    use super::joined_late;
     use super::{
         Episodes, LapData, TelemetryAnalyzer, TelemetryPoint, TelemetryTrace, samples_per_incident,
         without_sentinel,
     };
+    use super::{joined_late, up_to_the_line};
 
     fn point(distance: f32, time_ms: i32, speed: f32) -> TelemetryPoint {
         TelemetryPoint {
@@ -2021,6 +2041,28 @@ mod tests {
         );
         let clock = whole.laps[0].telemetry_trace.iter().map(|at| at.time_ms);
         assert!(clock.is_sorted(), "it began with the clock of the last one");
+
+        // The place back at the start, the clock not yet.
+        let mut round = from(0);
+        for (n, at) in round.iter_mut().enumerate() {
+            at.track_position = n as f32 / 60.0;
+        }
+        round[58].track_position = 0.000_1;
+        round[59].track_position = 0.000_4;
+        assert_eq!(up_to_the_line(&round), 58);
+        assert_eq!(up_to_the_line(&round[..58]), 58, "nothing to leave out");
+        assert_eq!(up_to_the_line(&[]), 0);
+        let names = ("a car".to_string(), "a circuit".to_string());
+        // A pedal at the very end, so that those readings are kept whatever
+        // the step is.
+        let mut cars = cars;
+        cars[58].throttle = 1.0;
+        cars[59].brake = 1.0;
+        whole.process_lap(
+            2, 190_000, &cars, &round, [0; 3], names.0, names.1, 27.5, 100,
+        );
+        let clock = whole.laps[1].telemetry_trace.iter().map(|at| at.time_ms);
+        assert!(clock.is_sorted(), "it began with its own last reading");
 
         let mut analyzer = TelemetryAnalyzer::new();
         let (car, session) = (vec![Car::default(); 60], from(177_000));
