@@ -1012,6 +1012,11 @@ fn fetch_json<T: serde::de::DeserializeOwned + Send>(url: &str) -> Result<T, Str
     })
 }
 
+/// What [`fetch_json`] says when there is nothing at the address.
+fn no_such_file() -> String {
+    format!("HTTP status {}", reqwest::StatusCode::NOT_FOUND)
+}
+
 fn fetch_manifest() -> Result<Vec<ManifestItem>, String> {
     let url = format!(
         "https://raw.githubusercontent.com/{}/{}/manifest.json",
@@ -1043,7 +1048,12 @@ fn setups_url(car: &str) -> Option<String> {
 
 fn fetch_server_setups(car: &str) -> Result<Vec<CarSetup>, String> {
     let url = setups_url(car).ok_or("not the name of a car")?;
-    let found: Vec<serde_json::Value> = fetch_json(&url)?;
+    // Nobody has shared a setup for most cars, and the server says so with a
+    // 404. That is an answer, not a fault worth asking about again and again.
+    let found: Vec<serde_json::Value> = match fetch_json(&url) {
+        Err(why) if why == no_such_file() => Vec::new(),
+        other => other?,
+    };
     let read = found.into_iter().map(CarSetup::from_json);
     let mut setups = read
         .collect::<Result<Vec<CarSetup>, _>>()
@@ -1217,6 +1227,15 @@ mod tests {
                 unreachable!("there is a manifest already")
             });
         }
+    }
+
+    /// A car nobody has shared a setup for answers 404, and that has to be told
+    /// from a server that is not there.
+    #[test]
+    fn a_car_without_shared_setups_is_not_a_broken_server() {
+        assert_eq!(no_such_file(), "HTTP status 404 Not Found");
+        let nobody = fetch_json::<Vec<CarSetup>>("http://127.0.0.1:1/nobody.json");
+        assert_ne!(nobody.err(), Some(no_such_file()));
     }
 
     #[test]

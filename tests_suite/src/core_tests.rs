@@ -518,7 +518,7 @@ fn test_31_session_timing_ui_and_engine_same_result() {
 #[test]
 fn test_32_session_timing_format_minutes() {
     use ac_core::session_info::SessionTiming;
-    let formatted = SessionTiming::format_time_left_minutes(1_800_000.0);
+    let formatted = SessionTiming::left(1_800_000.0, 0, 0);
     assert_eq!(formatted, "30.0 min");
 }
 

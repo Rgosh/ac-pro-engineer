@@ -410,10 +410,19 @@ fn render_info_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         ]),
         Line::from(""),
         Line::from(vec![
-            Span::styled("Time Left: ", Style::default().fg(Color::Gray)),
             Span::styled(
-                ac_core::session_info::SessionTiming::format_time_left_minutes(
+                if gfx.session_time_left_ms <= 0.0 && gfx.total_laps > 0 {
+                    "Lap: "
+                } else {
+                    "Time Left: "
+                },
+                Style::default().fg(Color::Gray),
+            ),
+            Span::styled(
+                ac_core::session_info::SessionTiming::left(
                     gfx.session_time_left_ms,
+                    gfx.total_laps,
+                    gfx.completed_laps,
                 ),
                 Style::default().fg(Color::Yellow),
             ),

@@ -132,16 +132,34 @@ impl SessionTiming {
         format!("{}:{:02}", minutes, seconds)
     }
 
-    /// Format session time left (in milliseconds) as "{X} min" string.
-    pub fn format_time_left_minutes(session_time_left_ms: f32) -> String {
-        let minutes = session_time_left_ms / 60_000.0;
-        format!("{:.1} min", minutes)
+    /// What is left of a session: minutes where it runs by the clock, laps
+    /// where it runs by laps. A race over laps leaves the clock counting below
+    /// nothing, and "-1.7 min" was what the terminal said about one.
+    pub fn left(session_time_left_ms: f32, total_laps: i32, completed_laps: i32) -> String {
+        if session_time_left_ms > 0.0 {
+            format!("{:.1} min", session_time_left_ms / 60_000.0)
+        } else if total_laps > 0 {
+            format!(
+                "{} / {total_laps}",
+                (completed_laps + 1).clamp(1, total_laps)
+            )
+        } else {
+            "—".to_string()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::SessionTiming;
+
+    #[test]
+    fn a_race_over_laps_is_not_minutes_below_nothing() {
+        assert_eq!(SessionTiming::left(-102_000.0, 9, 3), "4 / 9");
+        assert_eq!(SessionTiming::left(-102_000.0, 9, 9), "9 / 9");
+        assert_eq!(SessionTiming::left(90_000.0, 0, 3), "1.5 min");
+        assert_eq!(SessionTiming::left(0.0, 0, 3), "—");
+    }
 
     /// The display fraction is what it always was.
     #[test]
