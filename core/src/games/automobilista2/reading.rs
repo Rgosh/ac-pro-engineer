@@ -100,7 +100,10 @@ fn car_of(p: &[u8], version: u32) -> Car {
             true => [(ride[0] + ride[1]) / 200.0, (ride[2] + ride[3]) / 200.0],
             false => [0.0; 2],
         },
-        brake_bias: f32_at(p, at::BRAKE_BIAS).max(0.0),
+        brake_bias: match f32_at(p, at::BRAKE_BIAS) {
+            rear if rear > 0.0 => 1.0 - rear,
+            _ => 0.0,
+        },
         air_temp_c: f32_at(p, at::AIR_TEMP),
         road_temp_c: f32_at(p, at::TRACK_TEMP),
         tc_level: setting(at::TC_SETTING),
@@ -308,7 +311,7 @@ pub mod tests {
             (6872, -0.125),
             (7292, 22.0),
             (7296, 33.0),
-            (19_380, 0.5625),
+            (19_380, 0.4375),
         ] {
             put(&mut p, offset, value);
         }

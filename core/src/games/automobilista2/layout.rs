@@ -90,6 +90,9 @@ pub mod everybody {
     /// Sixty-four bytes each.
     pub const CLASS: usize = 15_152;
 }
+/// The rear's share, which the header does not say. A stock car published 0.39
+/// at Interlagos while its front brakes took two thirds of the heat of every
+/// stop.
 pub const BRAKE_BIAS: usize = 19_380;
 pub const TYRE_COMPOUND: usize = 19_388;
 

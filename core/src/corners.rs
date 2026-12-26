@@ -693,6 +693,8 @@ fn stop_for(
     const SAME_STOP_MS: i32 = 1_000;
     /// km/h.
     const NOT_DRIVEN_ON: f32 = 5.0;
+    /// km/h.
+    const TOOK_NOTHING: f32 = 3.0;
 
     let earliest = trace.get(entry_index)?.distance - BRAKE_LOOKBACK;
     let mut presses: Vec<Press> = Vec::new();
@@ -733,6 +735,11 @@ fn stop_for(
             (most, over) = (taken_off(&before), before.last);
         }
         first = before;
+    }
+    // A touch of the pedal that took nothing off is not a stop: "from 56 to
+    // 59 km/h", a tenth of a second long.
+    if trace[first.on].speed - slowest.speed < TOOK_NOTHING {
+        return None;
     }
     Some(Stop {
         start: trace[first.on].distance,
@@ -1969,6 +1976,9 @@ mod tests {
         // It has been driven on since: "from 158 to 175" is no stop at all.
         let found = drive([117.0, 175.0]);
         assert!(found[0].braking.is_some() && found[1].braking.is_none());
+        // A touch that took nothing off.
+        let found = drive([248.5, 250.0]);
+        assert!(found.iter().all(|corner| corner.braking.is_none()));
         // A kink on the way into a hairpin.
         let found = drive([235.0, 80.0]);
         assert!(found[0].braking.is_none() && found[1].braking.is_some());

@@ -84,7 +84,7 @@ All notable changes to this project will be documented in this file.
 - **One stop belongs to one corner.** Two corners close together both took the
   same press of the brakes for theirs: Raidillon was told twice to brake
   seventeen metres later, and a corner nobody braked for had a stop "from 158
-  to 175 km/h".
+  to 175 km/h". A touch of the pedal that takes nothing off is no stop either.
 - **The difference at the start of a lap.** Assetto Corsa puts the car at the
   line a reading before it puts the clock back, so a lap began with the whole
   time of the one before, and the next was a minute ahead of it for a moment.
