@@ -203,7 +203,7 @@ fn from_the_seat(one: &Recommendation) -> Option<&'static str> {
             "Brake a little earlier for a lap: the brakes are too hot."
         }
         () if category("Overheat") => "Ease off for a few corners: the tyres are too hot.",
-        () if category("Temperature") && !brakes => "Take it gently until the tyres warm up.",
+        () if category("Temperature") && !brakes => "Careful at first: the tyres are still cold.",
         () if category("Wear") && brakes => "Brake gently and plan a stop: the brakes are worn.",
         () if category("Wear") => "Drive gently and plan a stop: the tyres are worn.",
         () if category("Overdriving") => "Turn the wheel less: the front tyres are sliding.",

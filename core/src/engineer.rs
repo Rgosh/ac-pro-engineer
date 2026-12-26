@@ -293,6 +293,90 @@ pub struct EngineerStats {
     pub stint_laps: i32,
     pub last_lap_count: i32,
     pub tyre_laps_remaining: [f32; 4],
+    /// What the tyres gained as they warmed, this time out.
+    pub warming: Warming,
+}
+
+/// The pressure a set was sent out at and the one it came to.
+///
+/// How much a tyre gains is the car's and the day's own: the usual five psi
+/// were seven for a GT-R at Spa, and what is worked out from five puts two too
+/// many in. Where both ends of it were seen, it does not have to be guessed.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Warming {
+    cold_psi: Option<[f32; 4]>,
+    last_psi: [f32; 4],
+    /// The lap under way: the pressures added up, and how many times.
+    adding: [f64; 4],
+    ticks: u32,
+    laps: u32,
+    hot_psi: Option<[f32; 4]>,
+}
+
+impl Warming {
+    /// Degrees over the warmer of the air and the road that are still cold.
+    const COLD_WITHIN_C: f32 = 6.0;
+    /// A lap to warm them, and one to measure.
+    const ENOUGH_LAPS: u32 = 2;
+    /// More than this between two readings of a car that stands is air let in
+    /// or out, psi.
+    const TOUCHED_PSI: f32 = 0.5;
+
+    fn see(&mut self, car: &Car, session: &Session) {
+        let psi = car.tyre_pressure_psi;
+        let before = std::mem::replace(&mut self.last_psi, psi);
+        if psi.iter().any(|one| *one <= 0.0) || car.tyre_core_temp_c.iter().any(|one| *one <= 0.0) {
+            return;
+        }
+        let warmest = car.air_temp_c.max(car.road_temp_c);
+        let cold = warmest > 0.0
+            && (car.tyre_core_temp_c.iter()).all(|one| *one <= warmest + Self::COLD_WITHIN_C);
+        if cold {
+            *self = Self {
+                cold_psi: Some(psi),
+                last_psi: psi,
+                ..Self::default()
+            };
+            return;
+        }
+        let touched = car.speed_kmh < 1.0
+            && (0..4).any(|i| before[i] > 0.0 && (psi[i] - before[i]).abs() > Self::TOUCHED_PSI);
+        if touched {
+            *self = Self {
+                last_psi: psi,
+                ..Self::default()
+            };
+        }
+        if self.cold_psi.is_some() && !session.in_pit_lane {
+            for (sum, one) in self.adding.iter_mut().zip(psi) {
+                *sum += f64::from(one);
+            }
+            self.ticks += 1;
+        }
+    }
+
+    fn lap_over(&mut self) {
+        if self.cold_psi.is_none() || self.ticks == 0 {
+            return;
+        }
+        self.laps += 1;
+        if self.laps >= Self::ENOUGH_LAPS {
+            let mean = |sum: f64| (sum / f64::from(self.ticks)) as f32;
+            self.hot_psi = Some(self.adding.map(mean));
+        }
+        self.adding = [0.0; 4];
+        self.ticks = 0;
+    }
+
+    /// What the front and the rear gained, psi, once a warm lap was driven on
+    /// a set that was seen cold.
+    pub fn gained(&self) -> Option<[f32; 2]> {
+        let (cold, hot) = (self.cold_psi?, self.hot_psi?);
+        let axle = |a: usize, b: usize| (hot[a] - cold[a] + hot[b] - cold[b]) / 2.0;
+        let gained = [axle(0, 1), axle(2, 3)];
+        // Less than nothing is a leak or a mistake, and not a tyre warming.
+        gained.iter().all(|one| *one > 0.0).then_some(gained)
+    }
 }
 
 impl Default for EngineerStats {
@@ -355,6 +439,7 @@ impl EngineerStats {
             // perfectly good answer, so a tyre with ninety-nine laps in it read
             // as no data.
             tyre_laps_remaining: [-1.0; 4],
+            warming: Warming::default(),
         }
     }
 }
@@ -1215,6 +1300,7 @@ impl Engineer {
                 (0..4).any(|i| car.tyre_wear[i] > self.stats.lowest_tyre_wear[i] + NEW_TYRE_RISE);
             if changed {
                 self.start_tyre_stint(car.tyre_wear);
+                self.stats.warming = Warming::default();
                 self.stats.tyre_laps_remaining = [-1.0; 4];
                 self.stats.wear_from_the_line = false;
             }
@@ -1224,6 +1310,8 @@ impl Engineer {
             }
         }
 
+        self.stats.warming.see(car, session);
+
         let current_laps = session.completed_laps;
         self.watch_the_line(car, session, dt_sec);
         if current_laps != self.stats.last_lap_count {
@@ -1232,6 +1320,9 @@ impl Engineer {
             // a lap already under way.
             let first_reading = self.stats.last_lap_count == -1;
             let crossed_the_line = !first_reading && current_laps == self.stats.last_lap_count + 1;
+            if crossed_the_line {
+                self.stats.warming.lap_over();
+            }
             if crossed_the_line && self.stats.fuel_from_the_line {
                 self.record_fuel_for_completed_lap(car.fuel_litres);
             } else {
@@ -1959,6 +2050,19 @@ impl Engineer {
         }
     }
 
+    /// Under the window it works in. **Its pressure is low because of that**:
+    /// "add a little air" was said forty seconds into a race, of four tyres
+    /// that were gaining it by themselves.
+    fn is_cold(&self, car: &Car, wheel: usize) -> bool {
+        let temp = self.judged_tyre_temp(car, wheel);
+        judged_tyre_window(
+            &self.config.alerts,
+            self.car_class,
+            self.capabilities.windows_unproven,
+        )
+        .is_some_and(|(least, _)| temp > 0.0 && temp < least)
+    }
+
     fn analyze_tyre_pressure(
         &mut self,
         car: &Car,
@@ -2000,10 +2104,10 @@ impl Engineer {
                 continue;
             }
 
-            if pressure < *want {
-                low.push(i);
-            } else {
+            if pressure >= *want {
                 high.push(i);
+            } else if !self.is_cold(car, i) {
+                low.push(i);
             }
         }
 
@@ -4782,6 +4886,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_cold_tyre_is_not_asked_for_air() {
+        let config = AppConfig::default();
+        let said = |temp: f32| {
+            let mut engineer = engineer_reading_a_complete_game(&config);
+            engineer.car_tyres = Some((26.0, 26.0));
+            age_the_alerts(&mut engineer);
+            let car = Car {
+                speed_kmh: 180.0,
+                tyre_temp_inner_c: [temp; 4],
+                tyre_temp_middle_c: [temp; 4],
+                tyre_temp_outer_c: [temp; 4],
+                tyre_pressure_psi: [19.0; 4],
+                ..Default::default()
+            };
+            let mut recs = Vec::new();
+            engineer.analyze_tyre_pressure(&car, &Session::default(), &mut recs);
+            recs.len()
+        };
+        assert_eq!(said(55.0), 0, "it is gaining it by itself");
+        assert_eq!(said(88.0), 1, "and warm it is a finding");
+    }
+
+    /// A GT-R at Spa went out at sixteen psi and came to twenty three, where
+    /// the usual rule allows for five.
+    #[test]
+    fn what_a_tyre_gains_is_measured_where_both_ends_were_seen() {
+        use crate::engineer::{ColdPressureCalculator, Warming};
+        let at = |core: f32, psi: f32, kmh: f32| Car {
+            speed_kmh: kmh,
+            air_temp_c: 24.0,
+            road_temp_c: 31.0,
+            tyre_core_temp_c: [core; 4],
+            tyre_pressure_psi: [psi, psi, psi + 0.6, psi + 0.6],
+            ..Default::default()
+        };
+        let session = Session::default();
+        let mut warming = Warming::default();
+        warming.see(&at(26.0, 16.0, 0.0), &session);
+        for (core, psi) in [(60.0, 21.0), (72.0, 23.1)] {
+            assert_eq!(warming.gained(), None);
+            for _ in 0..100 {
+                warming.see(&at(core, psi, 180.0), &session);
+            }
+            warming.lap_over();
+        }
+        let gained = warming.gained().expect("cold and warm were both seen");
+        assert!((gained[0] - 7.1).abs() < 0.05 && (gained[1] - 7.1).abs() < 0.05);
+        let set = ColdPressureCalculator::from_today(26.0, gained[0]);
+        assert!((set.recommended_cold_psi - 18.9).abs() < 0.05);
+        // Air let in at a stop: what it was cold is not known any more.
+        warming.see(&at(70.0, 25.0, 0.0), &session);
+        assert_eq!(warming.gained(), None);
+        // And tyres that were never seen cold are not guessed about.
+        let mut blankets = Warming::default();
+        for _ in 0..3 {
+            blankets.see(&at(80.0, 25.0, 180.0), &session);
+            blankets.lap_over();
+        }
+        assert_eq!(blankets.gained(), None);
+    }
+
     /// Two of four is still one line, and it names the axle rather than
     /// listing wheels.
     #[test]
@@ -5590,6 +5756,18 @@ impl ColdPressureCalculator {
             recommended_cold_psi: (recommended_cold_psi * 10.0).round() / 10.0,
             delta_temp_psi: (delta_temp_psi * 10.0).round() / 10.0,
             delta_grip_psi: (delta_grip_psi * 10.0).round() / 10.0,
+        }
+    }
+
+    /// The same from what this set gained today, see [`Warming`]. The road and
+    /// the air are in that already.
+    pub fn from_today(target_hot_psi: f32, gained_psi: f32) -> ColdPressureEstimate {
+        let tenths = |value: f32| (value * 10.0).round() / 10.0;
+        ColdPressureEstimate {
+            target_hot_psi,
+            recommended_cold_psi: tenths((target_hot_psi - gained_psi).max(10.0)),
+            delta_temp_psi: tenths(gained_psi),
+            delta_grip_psi: 0.0,
         }
     }
 }

@@ -487,11 +487,39 @@ pub fn detect(trace: &[TelemetryPoint]) -> Vec<Corner> {
         give_over(stretch, trace);
     }
 
-    stretches
+    let mut corners: Vec<Corner> = stretches
         .iter()
         .enumerate()
         .filter_map(|(index, stretch)| measure(stretch, trace, index + 1))
-        .collect()
+        .collect();
+    one_stop_one_corner(&mut corners);
+    corners
+}
+
+/// Leave a stop to the one corner it was made for.
+///
+/// Two corners close together both find the same press behind them. Raidillon
+/// was told twice to brake seventeen metres later, for one touch of the pedal,
+/// and the loss on it was there to be charged twice. It belongs to whichever
+/// of the two took more of the speed: the first as a rule, and the second
+/// where the first is only a kink on the way into it.
+fn one_stop_one_corner(corners: &mut [Corner]) {
+    for second in (1..corners.len()).rev() {
+        let (before, after) = corners.split_at_mut(second);
+        let (Some(first), Some(second)) = (before.last_mut(), after.first_mut()) else {
+            continue;
+        };
+        let (Some(stop), Some(same)) = (first.braking, second.braking) else {
+            continue;
+        };
+        if stop.start != same.start {
+            continue;
+        }
+        let kink = first.min_speed - second.min_speed > stop.entry_speed - first.min_speed;
+        let other = if kink { first } else { second };
+        other.brake_point = None;
+        other.braking = None;
+    }
 }
 
 /// Join stretches that are one corner, and drop what is too short to be one.
@@ -607,7 +635,7 @@ fn measure(stretch: &Stretch, trace: &[TelemetryPoint], number: usize) -> Option
     let throttle_delay_ms =
         throttle.and_then(|point| Some(time_at(trace, point)? - time_at(trace, slowest.distance)?));
 
-    let stop = stop_for(trace, stretch.start, slowest.distance);
+    let stop = stop_for(trace, stretch.start, slowest);
 
     Some(Corner {
         number,
@@ -655,7 +683,12 @@ struct Stop {
 /// than a second and the car had not picked up speed in it.
 ///
 /// It is over where the press that took the most speed off is.
-fn stop_for(trace: &[TelemetryPoint], entry_index: usize, apex: f32) -> Option<Stop> {
+fn stop_for(
+    trace: &[TelemetryPoint],
+    entry_index: usize,
+    slowest: &TelemetryPoint,
+) -> Option<Stop> {
+    let apex = slowest.distance;
     /// Milliseconds with the pedal up.
     const SAME_STOP_MS: i32 = 1_000;
     /// km/h.
@@ -685,6 +718,11 @@ fn stop_for(trace: &[TelemetryPoint], entry_index: usize, apex: f32) -> Option<S
 
     let taken_off = |press: &Press| trace[press.on].speed - trace[press.last].speed;
     let mut first = presses.pop()?;
+    // Off the brakes and gaining speed all the way: that stop was for the
+    // corner before.
+    if slowest.speed - trace[first.last].speed > NOT_DRIVEN_ON {
+        return None;
+    }
     let (mut most, mut over) = (taken_off(&first), first.last);
     while let Some(before) = presses.pop() {
         let (up, down) = (&trace[before.last], &trace[first.on]);
@@ -1892,6 +1930,48 @@ mod tests {
             assert!((0..=1).contains(&split.sections[0].delta_ms));
             assert!(split.sections[1].delta_ms >= 199);
         }
+    }
+
+    /// Two bends close together with one touch of the brakes before them, as
+    /// Raidillon has: both were told to brake seventeen metres later.
+    #[test]
+    fn one_stop_is_for_one_corner() {
+        let drive = |speeds: [f32; 2]| -> Vec<Corner> {
+            let trace: Vec<TelemetryPoint> = (0..=1000)
+                .map(|step| {
+                    let at = step as f32 / 1000.0;
+                    let braking = (0.37..0.40).contains(&at);
+                    let speed = match at {
+                        at if at < 0.37 => 250.0,
+                        at if at < 0.40 => 250.0 - (250.0 - speeds[0]) * (at - 0.37) / 0.03,
+                        at if at < 0.42 => speeds[0],
+                        at if at < 0.45 => speeds[1],
+                        _ => 250.0,
+                    };
+                    TelemetryPoint {
+                        lat_g: match at {
+                            at if (0.40..0.42).contains(&at) => 1.5,
+                            at if (0.42..0.45).contains(&at) => -1.5,
+                            _ => 0.0,
+                        },
+                        brake: if braking { 0.9 } else { 0.0 },
+                        ..point(at, step * 90, speed)
+                    }
+                })
+                .collect();
+            detect(&trace)
+        };
+        // The car goes on slowing a little without the pedal.
+        let found = drive([199.0, 196.0]);
+        assert_eq!(found.len(), 2);
+        assert!(found[0].braking.is_some() && found[0].brake_point.is_some());
+        assert!(found[1].braking.is_none() && found[1].brake_point.is_none());
+        // It has been driven on since: "from 158 to 175" is no stop at all.
+        let found = drive([117.0, 175.0]);
+        assert!(found[0].braking.is_some() && found[1].braking.is_none());
+        // A kink on the way into a hairpin.
+        let found = drive([235.0, 80.0]);
+        assert!(found[0].braking.is_none() && found[1].braking.is_some());
     }
 
     /// Flat through a bend both times, and quicker at the other end of it the

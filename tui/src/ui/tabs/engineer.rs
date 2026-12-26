@@ -1022,8 +1022,15 @@ fn render_pressures(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
         return;
     };
-    for (label, target) in [("Front".tr(is_ru), front), ("Rear".tr(is_ru), rear)] {
-        let estimate = ColdPressureCalculator::calculate(target, ambient, grip);
+    let gained = app.engineer.stats.warming.gained();
+    for (axle, (label, target)) in [("Front".tr(is_ru), front), ("Rear".tr(is_ru), rear)]
+        .into_iter()
+        .enumerate()
+    {
+        let estimate = match gained {
+            Some(gained) => ColdPressureCalculator::from_today(target, gained[axle]),
+            None => ColdPressureCalculator::calculate(target, ambient, grip),
+        };
         lines.push(Line::from(vec![
             Span::styled(
                 format!("  {:<6} ", label),

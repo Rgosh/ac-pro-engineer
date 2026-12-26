@@ -290,7 +290,10 @@ impl Trouble {
             Trouble::PadsDone => gone(wheel.pad),
             Trouble::PadsLow => is(wheel.pad, Stands::Low) && !gone(wheel.pad),
             Trouble::DiscsThin => is(wheel.disc, Stands::Low),
-            Trouble::PressureLow => is(wheel.pressure, Stands::Low),
+            // A cold tyre is low because it is cold: air is not what it needs.
+            Trouble::PressureLow => {
+                is(wheel.pressure, Stands::Low) && !is(wheel.heat(), Stands::Low)
+            }
             Trouble::PressureHigh => is(wheel.pressure, Stands::High),
         }
     }
@@ -312,7 +315,7 @@ impl Trouble {
         match self {
             Trouble::BrakesHot => "Brake a little earlier for a lap.",
             Trouble::TyresHot => "Ease off for a few corners.",
-            Trouble::TyresCold => "Take it gently until they warm up.",
+            Trouble::TyresCold => "Careful at first: braking and cornering warm them up.",
             Trouble::WornOut | Trouble::WearingOut => "Drive gently and plan a stop.",
             Trouble::PadsDone | Trouble::PadsLow | Trouble::DiscsThin => {
                 "Brake gently and plan a stop."
@@ -791,6 +794,23 @@ mod tests {
             answer.why,
             "106 °C across the tread, and the tyre works at 75–100."
         );
+    }
+
+    /// Forty seconds into a race the page asked for air at the next stop, for
+    /// four tyres that were gaining it by themselves.
+    #[test]
+    fn a_cold_tyre_is_cold_before_it_is_soft() {
+        let mut car = fine();
+        car.tyre_temp_inner_c = [55.0; 4];
+        car.tyre_temp_middle_c = [54.0; 4];
+        car.tyre_temp_outer_c = [53.0; 4];
+        car.tyre_pressure_psi = [19.0; 4];
+        let answer = asked(&car, &Capabilities::all());
+        assert_eq!(answer.trouble, Some(Trouble::TyresCold));
+        // Too much in one that is cold will only be more.
+        car.tyre_pressure_psi = [33.0; 4];
+        let answer = asked(&car, &Capabilities::all());
+        assert_eq!(answer.trouble, Some(Trouble::PressureHigh));
     }
 
     /// Somebody who reads bar everywhere else is not told a psi here.

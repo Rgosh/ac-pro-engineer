@@ -74,6 +74,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Four cold tyres are no longer asked for air.** Forty seconds into a race the
+  advice was to add a little pressure at the next stop, to tyres that were
+  gaining it by themselves. A cold tyre is cold first, and its pressure is
+  judged when it has warmed.
+- **What to set cold is measured where it can be.** The usual five psi a tyre
+  gains were seven for a GT-R at Spa, and the advice came out two too high.
+  After two laps on tyres that started cold, their own gain is used.
+- **One stop belongs to one corner.** Two corners close together both took the
+  same press of the brakes for theirs: Raidillon was told twice to brake
+  seventeen metres later, and a corner nobody braked for had a stop "from 158
+  to 175 km/h".
 - **The difference at the start of a lap.** Assetto Corsa puts the car at the
   line a reading before it puts the clock back, so a lap began with the whole
   time of the one before, and the next was a minute ahead of it for a moment.
