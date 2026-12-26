@@ -7,6 +7,8 @@ drift.quiet	calm	Copy, you're drifting. I'll keep quiet about grip.
 lap.ever	praise	That's the fastest you've ever been here. New personal record.
 lap.off.{t}	report	{t} off your best.	t=0.1..1.5
 lap.steady	praise	Three laps within three tenths. That's the rhythm, keep it there.
+coach.corner.{n}	calm	You're early into turn {n}.	n=1..30
+coach.later.{n}	calm	Brake {n} metres later.	n=3..40
 race.laps.{n}	report	{n} laps to go.	n=2..15
 race.last	urgent	Last lap. Bring it home.
 race.minutes.{n}	report	{n} minutes to go.	n=2..15

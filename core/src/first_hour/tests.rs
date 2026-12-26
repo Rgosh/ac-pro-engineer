@@ -33,6 +33,7 @@ fn focus(corner: usize, lost_ms: i32, phase: Option<Phase>) -> Focus {
         corner,
         lost_ms,
         phase,
+        later_m: Some(12.0),
         instruction: format!("Brake 12 m later into T{corner}"),
         because: String::new(),
         check: "next lap".to_string(),

@@ -13,7 +13,8 @@
 //!    three steady laps, fuel every few laps, the start of a drift — and in a
 //!    race, the laps or minutes left, a place gained or lost, and the calls
 //!    of the race plan the driver chose to follow. One line
-//!    about pace a lap, the best news of them. A finding is said once and then
+//!    about pace a lap, the best news of them. And the coach's one thing
+//!    for the next lap, when it is a braking point with a distance to it. A finding is said once and then
 //!    not again for [`REPEAT_AFTER`], unless it gets worse.
 //! 2. **What first.** Urgent before anything (a locking rear, fuel gone),
 //!    then the engineer's own order — most severe first, which is the order
@@ -69,6 +70,10 @@ pub const CLOSE_MS: i32 = 300;
 /// The slowest lap the radio still says the gap for — beyond it the gap is
 /// a mistake, not pace, and the driver knows.
 pub const OFF_SAID_UP_TO_MS: i32 = 1500;
+/// Between two clips of one line in a [`Call::key`]: "coach.corner.7" and
+/// "coach.later.14" are one sentence, and one clip for every corner at every
+/// distance would be a pack of thousands.
+pub const AND_THEN: char = '+';
 /// Laps left in a race that are said: the last five, ten and fifteen.
 const LAPS_SAID: [i32; 6] = [15, 10, 5, 4, 3, 2];
 /// Minutes left in a race to a clock that are said.
@@ -114,6 +119,8 @@ pub struct Moment<'a> {
     /// What the race plan has to say, while there is something — see
     /// [`crate::race_plan::live`]. Held from tick to tick; said once.
     pub plan: Option<crate::race_plan::live::Call>,
+    /// The coach's one thing for this lap, while there is one.
+    pub coach: Option<&'a crate::coach::Focus>,
     /// What the spotter has to say this tick.
     pub spotted: Option<Spotted>,
     /// Somebody is alongside.
@@ -195,6 +202,8 @@ pub struct Radio {
     was_drifting: bool,
     /// The last call of the race plan passed on.
     planned: Option<crate::race_plan::live::Call>,
+    /// The corner and the metres the coach's last braking point was said with.
+    coached: Option<(usize, u32)>,
     russian: bool,
     /// How long each clip lasts, from the voice pack, for when the subtitle
     /// comes down. Without a pack a line is timed by its words.
@@ -222,6 +231,7 @@ impl Radio {
         self.russian = m.russian;
         self.notice_events(m);
         self.notice_the_plan(m);
+        self.notice_the_coach(m);
         self.notice_advice(m);
 
         let calm = m.brake < 0.05 && m.lateral_g.abs() < 0.6;
@@ -261,10 +271,11 @@ impl Radio {
 
     /// The channel is this line's until it has been said. Returns when.
     fn say(&mut self, call: &Call, now: u64) -> u64 {
-        let seconds = self
-            .lengths
-            .get(&call.key)
-            .copied()
+        let seconds = call
+            .key
+            .split(AND_THEN)
+            .map(|clip| self.lengths.get(clip).copied())
+            .sum::<Option<f32>>()
             .unwrap_or_else(|| estimated_seconds(&call.said));
         // The clip, and the radio around it: the lead-in, the button's click
         // either side, and the time a player takes to start.
@@ -382,6 +393,51 @@ impl Radio {
             Plan::SaveFuel { .. } => Event::PlanSave,
         };
         self.event(event, None, m.now_ms, call.detail(m.russian));
+    }
+
+    /// The coach's braking point, once for each corner and distance.
+    ///
+    /// Only that one of the coach's instructions: it is a number to try at a
+    /// place, and it can be taken in without looking. The rest stay on the
+    /// screen, which the driver reads in the pits. A corner or a distance the
+    /// voice has no clip for stays there too.
+    fn notice_the_coach(&mut self, m: &Moment<'_>) {
+        let Some(focus) = m.coach else {
+            return;
+        };
+        let Some(metres) = focus.later_m.map(|by| by.round().max(0.0) as u32) else {
+            return;
+        };
+        let this = (focus.corner, metres);
+        if self.coached == Some(this) {
+            return;
+        }
+        let (Some(at), Some(later)) = (
+            lines::for_event(Event::AtCorner),
+            lines::for_event(Event::BrakeLater),
+        ) else {
+            return;
+        };
+        let corner = focus.corner as u32;
+        let has = |line: &Line, n: u32| line.values.is_some_and(|(a, b)| (a..=b).contains(&n));
+        if !has(at, corner) || !has(later, metres) {
+            return;
+        }
+        self.coached = Some(this);
+        // Last lap's corner, still waiting for a straight, is old news.
+        self.queue.retain(|w| w.id != later.id);
+        self.enqueue(later, Some(metres), m.now_ms, focus.because.clone(), 0);
+        if let Some(waiting) = self.queue.iter_mut().find(|w| w.id == later.id) {
+            let call = &mut waiting.call;
+            call.key = format!(
+                "{}{AND_THEN}{}",
+                lines::clip_key(at, Some(corner)),
+                call.key
+            );
+            call.said = format!("{} {}", lines::spoken(at, Some(corner)), call.said);
+            // The coach's own sentence, in the screen's language.
+            call.subtitle.text = focus.instruction.clone();
+        }
     }
 
     /// Minutes left in a race to a clock, and a place that has changed.
@@ -638,6 +694,7 @@ pub struct Station {
     /// there, read from the records once each time the place changes.
     here: Option<([String; 3], i32)>,
     plan: Option<crate::race_plan::live::Call>,
+    coach: Option<crate::coach::Focus>,
     /// See [`Self::hold_clock`].
     held_ms: Option<u64>,
     rivals: Rivals,
@@ -664,6 +721,7 @@ impl Station {
             started: std::time::Instant::now(),
             here: None,
             plan: None,
+            coach: None,
             held_ms: None,
             rivals: Rivals::default(),
             spotter: Spotter::default(),
@@ -676,6 +734,14 @@ impl Station {
     /// [`Station::tick`], every tick or when it changes.
     pub fn set_plan(&mut self, call: Option<crate::race_plan::live::Call>) {
         self.plan = call;
+    }
+
+    /// The coach's one thing for this lap. Set before [`Station::tick`], every
+    /// tick or when it changes.
+    pub fn set_coach(&mut self, focus: Option<&crate::coach::Focus>) {
+        if self.coach.as_ref() != focus {
+            self.coach = focus.cloned();
+        }
     }
 
     /// Look at the cars around, before [`Self::tick`] on the same reading.
@@ -773,6 +839,7 @@ impl Station {
             fuel_laps: (fuel > 0.0).then_some(fuel),
             drifting: engineer.drifting(session),
             plan: self.plan,
+            coach: self.coach.as_ref(),
             spotted: spotted.filter(|_| config.spotter),
             alongside: config.spotter && (beside.left || beside.right),
             russian: engineer.is_ru(),
@@ -935,6 +1002,74 @@ mod tests {
             .map(|c| c.key.as_str())
             .filter(|k| *k != "radio.check")
             .collect()
+    }
+
+    fn later(corner: usize, metres: Option<f32>) -> crate::coach::Focus {
+        crate::coach::Focus {
+            corner,
+            lost_ms: 240,
+            phase: None,
+            later_m: metres,
+            instruction: format!("Brake later into T{corner}"),
+            because: "T7 cost 0.24 s".to_string(),
+            check: String::new(),
+            progress: crate::coach::Progress::New,
+        }
+    }
+
+    /// What is said over a minute with one thing to work on.
+    fn coached(radio: &mut Radio, from: u64, focus: &crate::coach::Focus) -> Vec<Call> {
+        let mut said = Vec::new();
+        for tick in 0..1_200 {
+            let mut m = moment(from + tick * 50, &[]);
+            m.coach = Some(focus);
+            said.extend(radio.tick(&m).filter(|c| c.key != "radio.check"));
+        }
+        said
+    }
+
+    #[test]
+    fn a_braking_point_is_said_with_its_corner_and_its_metres() {
+        let mut radio = Radio::new();
+        let said = coached(&mut radio, 0, &later(7, Some(14.2)));
+        assert_eq!(keys(&said), ["coach.corner.7+coach.later.14"], "once");
+        let call = said.first().unwrap();
+        assert_eq!(
+            call.said,
+            "You're early into turn seven. Brake fourteen metres later."
+        );
+        assert_eq!(call.subtitle.text, "Brake later into T7");
+        assert_eq!(call.subtitle.detail, "T7 cost 0.24 s");
+        // The next lap it is nine metres: that is a new thing to say.
+        let said = coached(&mut radio, 90_000, &later(7, Some(9.0)));
+        assert_eq!(keys(&said), ["coach.corner.7+coach.later.9"]);
+    }
+
+    #[test]
+    fn a_thing_with_no_distance_or_no_clip_stays_on_the_screen() {
+        for focus in [
+            later(7, None),
+            later(7, Some(1.0)),
+            later(7, Some(90.0)),
+            later(73, Some(14.0)),
+        ] {
+            let said = coached(&mut Radio::new(), 0, &focus);
+            assert!(keys(&said).is_empty(), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_two_clips_lasts_as_long_as_both() {
+        let lengths = [("a", 1.0), ("b", 2.0)].map(|(k, s)| (k.to_string(), s));
+        let mut radio = Radio::new().with_lengths(HashMap::from(lengths));
+        let call = Call {
+            key: "a+b".to_string(),
+            style: Style::Calm,
+            said: String::new(),
+            subtitle: Subtitle::default(),
+            over_another: false,
+        };
+        assert_eq!(radio.say(&call, 0), 3_000 + RADIO_AROUND_MS);
     }
 
     #[test]

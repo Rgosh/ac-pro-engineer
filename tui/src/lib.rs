@@ -1500,6 +1500,8 @@ impl AppState {
         self.race_plan
             .observe(reading, &self.analyzer.laps, &self.race_typed, &settings);
         self.radio.set_plan(self.race_plan.call());
+        self.radio
+            .set_coach(self.focus.as_ref().map(|(_, focus)| focus));
     }
 
     /// Whether this program's own numbers for tyres and brakes were never held

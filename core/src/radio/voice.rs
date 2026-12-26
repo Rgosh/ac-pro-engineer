@@ -214,9 +214,28 @@ pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     out
 }
 
+/// The breath between two clips said as one line, in seconds.
+const BREATH: f32 = 0.12;
+
+/// The clean voice for a key — one clip, or several joined by
+/// [`super::AND_THEN`] and said in one breath. **All of them or nothing**:
+/// "brake fourteen metres later" without the corner is worse than silence.
+pub fn clean(pack: &Pack, key: &str) -> Option<(Vec<f32>, u32)> {
+    let mut said = Vec::new();
+    for (at, one) in key.split(super::AND_THEN).enumerate() {
+        let (samples, rate) = decode(pack.clip(one)?).ok()?;
+        if at > 0 {
+            let breath = (BREATH * rate as f32) as usize;
+            said.extend(std::iter::repeat_n(0.0, breath));
+        }
+        said.extend(samples);
+    }
+    Some((said, pack.rate()))
+}
+
 /// A line, ready for the speakers: decoded, on the radio, as a WAV.
 pub fn render(pack: &Pack, key: &str, sound: Sound) -> Option<Vec<u8>> {
-    let (clean, rate) = decode(pack.clip(key)?).ok()?;
+    let (clean, rate) = clean(pack, key)?;
     let samples = if sound.radio {
         on_the_radio(&clean, rate, sound.volume)
     } else {

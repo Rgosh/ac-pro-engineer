@@ -74,6 +74,9 @@ pub struct Focus {
     /// What it cost against the best lap, in milliseconds.
     pub lost_ms: i32,
     pub phase: Option<Phase>,
+    /// How many metres later to brake, when that is the instruction and it
+    /// was measured — for the radio, which speaks a number and not a sentence.
+    pub later_m: Option<f32>,
     /// What to do: "Brake 12 m later into T5".
     pub instruction: String,
     /// The measurement behind it.
@@ -1123,8 +1126,12 @@ fn describe(
     .tr(ru)
     .to_string();
 
-    let instruction =
-        Change::at(section, split, report, lap, reference).said(&corner, &against, ru);
+    let change = Change::at(section, split, report, lap, reference);
+    let later_m = match change {
+        Change::BrakeLater(metres) => metres,
+        _ => None,
+    };
+    let instruction = change.said(&corner, &against, ru);
 
     let because = match worst_part {
         // The rest of the corner gave some of it back, and a part of a loss
@@ -1161,6 +1168,7 @@ fn describe(
         corner: number,
         lost_ms: section.delta_ms,
         phase,
+        later_m,
         instruction,
         because,
         check,

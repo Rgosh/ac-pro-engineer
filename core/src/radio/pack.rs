@@ -1,9 +1,8 @@
 //! The engineer's voices, carried inside the program.
 //!
 //! **Embedded, not downloaded.** A pack is the whole of one voice — every
-//! line of [`super::lines::LINES`] as a short Ogg clip — and about 1.2 MB.
-//! Both voices together are less than a single screenshot on the site, and
-//! carried in the binary they work offline, on the first start, with nothing
+//! line of [`super::lines::LINES`] as a short Ogg clip — and under 3 MB.
+//! Carried in the binary they work offline, on the first start, with nothing
 //! to fetch or to keep in step with the program's version.
 //!
 //! The file is what `tools/voicebank/build.sh --pack core/data/radio` writes:

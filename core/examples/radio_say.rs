@@ -4,11 +4,13 @@
 //!     cargo run -p ac_core --example radio_say -- tyres.hot female out.wav
 //!     cargo run -p ac_core --example radio_say -- all male demo.wav
 //!
+//! Two keys joined by `+` are said in one breath.
+//!
 //! `all` puts every line without a value in a row, a second apart.
 
 use ac_core::radio::lines::LINES;
 use ac_core::radio::pack::{Pack, Voice};
-use ac_core::radio::voice::{Sound, decode, on_the_radio, wav};
+use ac_core::radio::voice::{Sound, clean, on_the_radio, wav};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -35,10 +37,8 @@ fn main() -> anyhow::Result<()> {
     let mut samples = Vec::new();
     let mut rate = pack.rate();
     for key in &keys {
-        let clip = pack
-            .clip(key)
-            .ok_or_else(|| anyhow::anyhow!("no line called {key}"))?;
-        let (clean, r) = decode(clip)?;
+        let (clean, r) =
+            clean(&pack, key).ok_or_else(|| anyhow::anyhow!("no line called {key}"))?;
         rate = r;
         samples.extend(on_the_radio(&clean, r, sound.volume));
         samples.extend(std::iter::repeat_n(0.0, r as usize));

@@ -88,6 +88,11 @@ pub enum Event {
     /// The same plan needs a stop more than it has, and a saving a driver can
     /// make would spare it.
     PlanSave,
+    /// Which corner the coach is about to speak of; said before
+    /// [`Event::BrakeLater`], in one breath with it.
+    AtCorner,
+    /// The coach's one thing, when it is the braking point: metres later.
+    BrakeLater,
     /// The spotter's, from [`crate::spotter::Spotted`].
     CarLeft,
     CarRight,
@@ -189,6 +194,21 @@ pub const LINES: &[Line] = &[
         Event::Steady,
         "Three laps within three tenths. That's the rhythm, keep it there.",
     ),
+    // ── The one thing for the next lap ───────────────────────────────────
+    Line {
+        id: "coach.corner",
+        style: Calm,
+        trigger: Trigger::Event(Event::AtCorner),
+        said: "You're early into turn {n}.",
+        values: Some((1, 30)),
+    },
+    Line {
+        id: "coach.later",
+        style: Calm,
+        trigger: Trigger::Event(Event::BrakeLater),
+        said: "Brake {n} metres later.",
+        values: Some((3, 40)),
+    },
     // ── The race ─────────────────────────────────────────────────────────
     Line {
         id: "race.laps",
@@ -450,18 +470,7 @@ pub const LINES: &[Line] = &[
 /// line out of here when `tools/voicebank/build.sh --pack core/data/radio`
 /// has spoken it — a test fails while a line here has a clip, and while a
 /// line without one is not here.
-pub const NOT_RECORDED: &[&str] = &[
-    "plan.box",
-    "plan.window",
-    "plan.save",
-    "spot.left",
-    "spot.right",
-    "spot.both",
-    "spot.clear",
-    "spot.clear.left",
-    "spot.clear.right",
-    "spot.faster",
-];
+pub const NOT_RECORDED: &[&str] = &[];
 
 /// The line for a piece of advice, if there is one.
 ///

@@ -201,7 +201,8 @@ ONES = "zero one two three four five six seven eight nine ten eleven twelve thir
 TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
 SOUNDS_ALIKE = {"for": "four", "to": "two", "too": "two", "won": "one", "ate": "eight", "oh": "zero",
                # The same word in American spelling, which is how recognition writes it.
-               "tires": "tyres", "tire": "tyre", "curbs": "kerbs", "curb": "kerb"}
+               "tires": "tyres", "tire": "tyre", "curbs": "kerbs", "curb": "kerb",
+               "meters": "metres", "meter": "metre", "break": "brake"}
 
 
 def spoken_number(n: int) -> str:
@@ -236,7 +237,7 @@ def likeness(heard: str, meant: str) -> float:
 CONTEXT = {
     "en": "Race engineer on the team radio: box this lap, stay out, yellow flag, "
           "fuel, laps, gap, seconds, tenths, front left, rear right, tyres, kerbs, "
-          "turn, apex, brake, throttle, rear wing, personal best.",
+          "turn, apex, brake, throttle, rear wing, personal best, car left, car right, clear left, clear right.",
 }
 
 
