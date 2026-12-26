@@ -77,6 +77,10 @@ All notable changes to this project will be documented in this file.
 - **The difference at the start of a lap.** Assetto Corsa puts the car at the
   line a reading before it puts the clock back, so a lap began with the whole
   time of the one before, and the next was a minute ahead of it for a moment.
+- **"Brake 15 m later", and "10 m later" for the same lap.** One reading in five
+  is kept of a lap, which is six metres at 260 km/h, and the braking point fell
+  on whichever that was. The reading where a pedal goes down or comes up is
+  always kept now.
 - **The terminal's session clock.** A race over laps read "Time Left: -1.7 min";
   it says which lap of how many now.
 - **"Cloud Error" where nothing was wrong.** A car nobody has shared a setup for

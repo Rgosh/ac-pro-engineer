@@ -64,11 +64,11 @@ const MERGE_GAP: f32 = 0.004;
 const MATCH_WINDOW: f32 = 0.010;
 
 /// Pedal pressure that counts as being on the brakes.
-const BRAKE_ON: f32 = 0.05;
+pub(crate) const BRAKE_ON: f32 = 0.05;
 
 /// Throttle that counts as being back on the power, rather than feeding it in
 /// to balance the car.
-const THROTTLE_ON: f32 = 0.50;
+pub(crate) const THROTTLE_ON: f32 = 0.50;
 
 /// How far back from a corner's entry to look for the braking point, as a
 /// fraction of a lap. About 250 m on a 5 km track, which is longer than any

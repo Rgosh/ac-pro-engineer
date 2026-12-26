@@ -1073,6 +1073,17 @@ impl TelemetryAnalyzer {
         let mut trace = Vec::new();
 
         let step = 5;
+        // **And the instant a pedal is pressed or let go of.** One reading in
+        // five is six metres apart at 260 km/h, so the braking point fell on
+        // whichever reading happened to be kept: the same lap, read twice,
+        // said "brake 15 m later" once and "10 m later" the other time.
+        let pedals = |car: &Car| {
+            (
+                car.brake > crate::corners::BRAKE_ON,
+                car.throttle >= crate::corners::THROTTLE_ON,
+            )
+        };
+        let mut before = car_log.first().map(pedals);
 
         let mut min_x = f32::MAX;
         let mut max_x = f32::MIN;
@@ -1080,7 +1091,10 @@ impl TelemetryAnalyzer {
         let mut max_y = f32::MIN;
 
         for (i, p) in car_log.iter().enumerate() {
-            if i % step == 0 {
+            let now = Some(pedals(p));
+            let turned = now != before;
+            before = now;
+            if i % step == 0 || turned {
                 let g = if i < session_log.len() {
                     &session_log[i]
                 } else {
@@ -1887,6 +1901,52 @@ mod tests {
         assert_eq!(lap.bounds_max_x, 0.0);
         assert_eq!(lap.bounds_min_y, 0.0);
         assert_eq!(lap.bounds_max_y, 0.0);
+    }
+
+    /// The same lap, read from one reading later, brakes at the same place.
+    ///
+    /// One reading in five is kept, which is six metres at 260 km/h, and the
+    /// braking point used to be the first of those with the pedal down: a tape
+    /// of one lap at Spa said "brake 15 m later" and then "10 m later".
+    #[test]
+    fn the_braking_point_does_not_hang_on_which_readings_were_kept() {
+        let braked_at = |skipped: usize| {
+            let car: Vec<Car> = (skipped..200)
+                .map(|tick| Car {
+                    speed_kmh: 260.0,
+                    throttle: if tick < 103 { 1.0 } else { 0.0 },
+                    brake: if tick < 103 { 0.0 } else { 1.0 },
+                    ..Default::default()
+                })
+                .collect();
+            let session: Vec<Session> = (skipped..200)
+                .map(|tick| Session {
+                    track_position: tick as f32 / 200.0,
+                    current_lap_ms: tick as i32 * 16,
+                    ..Default::default()
+                })
+                .collect();
+            let mut analyzer = TelemetryAnalyzer::new();
+            analyzer.process_lap(
+                1,
+                90_000,
+                &car,
+                &session,
+                [0, 0, 0],
+                "test_car".to_string(),
+                "test_track".to_string(),
+                27.5,
+                16,
+            );
+            let lap = analyzer.laps.last().expect("the lap is recorded");
+            lap.telemetry_trace
+                .iter()
+                .find(|point| point.brake > crate::corners::BRAKE_ON)
+                .map(|point| point.distance)
+        };
+        for skipped in 0..5 {
+            assert_eq!(braked_at(skipped), Some(103.0 / 200.0));
+        }
     }
 
     /// A lap whose split was never captured leaves a zero in the array, and
