@@ -84,7 +84,7 @@ impl TelemetrySessionFixture {
                 };
 
                 let state = Session {
-                    status: Status::Replay,
+                    status: Status::Live,
                     completed_laps: lap,
                     track_position: progress,
                     current_lap_ms: (progress * lap_time_sec * 1000.0) as i32,

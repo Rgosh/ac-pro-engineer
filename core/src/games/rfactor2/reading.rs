@@ -48,6 +48,16 @@ impl Default for Snapshot {
 const KELVIN: f64 = 273.15;
 const G: f64 = 9.806_65;
 
+/// Nought kelvin is a wheel nobody measured: under the game's own driver every
+/// tyre was drawn at −273 °C.
+fn celsius(kelvin: f64) -> f32 {
+    if kelvin > 0.0 {
+        (kelvin - KELVIN) as f32
+    } else {
+        0.0
+    }
+}
+
 fn f64_at(bytes: &[u8], at: usize) -> f64 {
     f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default())
 }
@@ -98,7 +108,7 @@ fn wheel_at(i: usize) -> usize {
 /// the hotter edge of each tyre is the one this calls inner, on all four.
 pub fn tread_of(t: &[u8], i: usize) -> (f32, f32, f32) {
     let at = wheel_at(i) + wheel::TEMPERATURE;
-    let [left, centre, right] = vec3_at(t, at).map(|k| (k - KELVIN) as f32);
+    let [left, centre, right] = vec3_at(t, at).map(celsius);
     let on_left_side = matches!(i, FL | RL);
     if on_left_side {
         (right, centre, left)
@@ -190,11 +200,11 @@ fn car_of(s: &Snapshot) -> Car {
         wheel_load: per_wheel(&|i| at(i, wheel::TIRE_LOAD) as f32),
         tyre_pressure_psi: per_wheel(&|i| (at(i, wheel::PRESSURE) * PSI_PER_KPA) as f32),
         tyre_wear: per_wheel(&|i| (at(i, wheel::WEAR) * 100.0) as f32),
-        tyre_core_temp_c: per_wheel(&|i| (at(i, wheel::TIRE_CARCASS_TEMPERATURE) - KELVIN) as f32),
+        tyre_core_temp_c: per_wheel(&|i| celsius(at(i, wheel::TIRE_CARCASS_TEMPERATURE))),
         tyre_temp_inner_c: per_wheel(&|i| tread[i].0),
         tyre_temp_middle_c: per_wheel(&|i| tread[i].1),
         tyre_temp_outer_c: per_wheel(&|i| tread[i].2),
-        brake_temp_c: per_wheel(&|i| (at(i, wheel::BRAKE_TEMP) - KELVIN) as f32),
+        brake_temp_c: per_wheel(&|i| celsius(at(i, wheel::BRAKE_TEMP))),
         // Not published: rFactor 2 has no brake wear. `brake_wear: false`.
         brake_pad_mm: [0.0; 4],
         brake_disc_mm: [0.0; 4],
@@ -417,6 +427,7 @@ mod tests {
         let reading = reading_of(&s);
         assert_eq!(reading.session.status, Status::Off);
         assert!(!reading.capabilities.tyre_edge_temps);
+        assert_eq!(reading.car.tyre_core_temp_c, [0.0; 4], "nought kelvin");
 
         s.scoring[sv::CONTROL] = 0;
         let reading = reading_of(&s);

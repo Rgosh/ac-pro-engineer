@@ -560,6 +560,12 @@ impl Reading {
         !self.fixed.car_model.trim().is_empty() || self.fixed.max_rpm > 0
     }
 
+    /// Whether the driver has the car: not the game's own driver, not a replay
+    /// and not a menu.
+    pub fn is_driven(&self) -> bool {
+        matches!(self.session.status, Status::Live | Status::Paused)
+    }
+
     /// A reading from another machine, with every number and name held to what
     /// a game could have published.
     ///

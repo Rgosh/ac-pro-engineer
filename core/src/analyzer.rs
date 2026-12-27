@@ -727,6 +727,13 @@ impl TelemetryAnalyzer {
             info!("Lap {lap_number} was not seen from its start, and is not kept.");
             return;
         }
+        // A game that has to be shown the road first has no place on it for the
+        // lap that shows it. Kept, all of it stood at the line: a reference
+        // every later lap was half a minute up on.
+        if session_log.len() > 30 && session_log.iter().all(|at| at.track_position <= 0.0) {
+            info!("Lap {lap_number} has no place on the road, and is not kept.");
+            return;
+        }
         // Before the clock was put back: a reading at the line with the whole
         // of the last lap on it, against which the next lap is 50 s up.
         let late = before_the_clock(session_log);
@@ -2016,6 +2023,27 @@ mod tests {
     }
 
     #[test]
+    fn a_lap_without_places_is_not_kept() {
+        let clock = |n: i32| Session {
+            current_lap_ms: n * 100,
+            ..Session::default()
+        };
+        let mut lap: Vec<_> = (0..60).map(clock).collect();
+        let cars = vec![Car::default(); 60];
+        let mut analyzer = TelemetryAnalyzer::new();
+        for (number, kept) in [(1, 0), (2, 1)] {
+            let names = ("a car".to_string(), "a circuit".to_string());
+            analyzer.process_lap(
+                number, 78_000, &cars, &lap, [0; 3], names.0, names.1, 27.5, 100,
+            );
+            assert_eq!(analyzer.laps.len(), kept);
+            for (n, at) in lap.iter_mut().enumerate() {
+                at.track_position = n as f32 / 60.0;
+            }
+        }
+    }
+
+    #[test]
     fn a_lap_joined_halfway_is_not_a_lap() {
         let from = |ms: i32| {
             let at = |n: i32| Session {
@@ -2032,6 +2060,9 @@ mod tests {
         let mut late = from(0);
         late[0].current_lap_ms = 192_300;
         assert!(!joined_late(&late, 190_000));
+        for (n, at) in late.iter_mut().enumerate() {
+            at.track_position = n as f32 / 60.0;
+        }
 
         let names = ("a car".to_string(), "a circuit".to_string());
         let mut whole = TelemetryAnalyzer::new();
