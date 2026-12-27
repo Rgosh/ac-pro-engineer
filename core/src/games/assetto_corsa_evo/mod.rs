@@ -15,8 +15,8 @@
 pub mod layout;
 pub mod reading;
 
-use super::page::{self, Page, i32_at, settled};
-use crate::games::reading::Session;
+use super::page::{self, Page, i32_at, settled, text_at};
+use crate::games::reading::{Session, SessionKind};
 use crate::games::{Capabilities, GameId, Reading, Source};
 
 pub const GAME_ID: GameId = "assetto_corsa_evo";
@@ -63,6 +63,35 @@ pub struct AssettoCorsaEvo {
     graphics: Page<{ layout::GRAPHICS.1 }>,
     fixed: Page<{ layout::STATIC.1 }>,
     clock: LapClock,
+    grid: Grid,
+}
+
+/// Whether this session began on a grid.
+///
+/// **A race on time in a race weekend has nothing of its own on the page**: no
+/// laps to go, and the name is still "Practice". What it does have is its
+/// start, in the phase's words, and every other session begins by waiting for
+/// one. So the last of the two is remembered.
+///
+/// A program opened after the start has only the lights to go by. They are
+/// right except in an event begun again after its race.
+#[derive(Default)]
+struct Grid {
+    race: Option<bool>,
+}
+
+impl Grid {
+    fn is_a_race(&mut self, graphics: &[u8]) -> bool {
+        let lights = i32_at(graphics, layout::graphics::START_LIGHTS);
+        match text_at(graphics, layout::graphics::PHASE, 33).as_str() {
+            phase if phase.starts_with("Start_") => self.race = Some(true),
+            "Waiting_For_Start" => self.race = Some(false),
+            // Another event has been loaded: the page starts from nothing.
+            "" if lights == 0 => self.race = None,
+            _ => {}
+        }
+        self.race.unwrap_or(lights != 0)
+    }
 }
 
 /// The lap's clock, kept going where the game starts it again.
@@ -140,6 +169,7 @@ impl AssettoCorsaEvo {
             graphics: Page::connect(graphics)?,
             fixed: Page::connect(fixed)?,
             clock: LapClock::default(),
+            grid: Grid::default(),
         })
     }
 }
@@ -158,7 +188,16 @@ impl Source for AssettoCorsaEvo {
         let packet = |bytes: &[u8]| Some(i32_at(bytes, 0) as u32);
         let physics = settled(self.physics.live()?, packet);
         let graphics = settled(self.graphics.live()?, packet);
+        let race = self.grid.is_a_race(&graphics);
         let mut reading = reading::reading_of(&physics, &graphics, self.fixed.live()?)?;
+        if race {
+            reading.session.kind = SessionKind::Race;
+        }
+        if reading::has_not_begun(&graphics) {
+            // The next session's clock is its own, and not the last one's gone
+            // back: for a packet the car stands in the same box, out of it.
+            self.clock = LapClock::default();
+        }
         self.clock.keep(&mut reading);
         Some(reading)
     }
@@ -176,6 +215,44 @@ mod tests {
             telemetry_is_reachable(),
             on_this_machine("acevo_pmf_physics")
         );
+    }
+
+    /// A weekend at Paul Ricard on 27 December: the phase and the lights of a
+    /// practice, a qualifying, a race on time, and the event begun again.
+    #[test]
+    fn a_race_on_time_is_a_race() {
+        let page = |phase: &str, lights: i32| {
+            let mut g = vec![0u8; layout::GRAPHICS.1];
+            g[layout::graphics::PHASE..][..phase.len()].copy_from_slice(phase.as_bytes());
+            g[layout::graphics::START_LIGHTS..][..4].copy_from_slice(&lights.to_le_bytes());
+            g
+        };
+        let mut grid = Grid::default();
+        for (phase, lights, race) in [
+            ("", 0, false),
+            ("Waiting_For_Start", 0, false),
+            ("Session", 0, false),
+            ("Waiting_For_Start", 0, false),
+            ("Session", 0, false),
+            ("", -1, false),
+            ("Start_Spawn_On_Position", -1, true),
+            ("Start_Countdown_Lights_On", 0, true),
+            ("Start_Countdown_Lights_On", 3, true),
+            ("Start_Countdown_Lights_Off", 4, true),
+            ("Session", -1, true),
+            ("Waiting_For_Start", -1, false),
+            ("Session", -1, false),
+            ("", 0, false),
+        ] {
+            assert_eq!(
+                grid.is_a_race(&page(phase, lights)),
+                race,
+                "{phase} {lights}"
+            );
+        }
+        let mut opened_late = Grid::default();
+        assert!(opened_late.is_a_race(&page("Session", -1)));
+        assert!(!Grid::default().is_a_race(&page("Session", 0)));
     }
 
     #[test]
@@ -243,6 +320,27 @@ mod tests {
         physics.write(0, &10i32.to_le_bytes());
         physics.write(layout::physics::SPEED_KMH, &99f32.to_le_bytes());
         assert_eq!(game.poll().expect("a packet").car.speed_kmh, 99.0);
+
+        // Five minutes in the box of a practice, and then the grid.
+        let clock = |ms: i32| graphics.write(layout::graphics::CURRENT_LAP_MS, &ms.to_le_bytes());
+        graphics.write(layout::graphics::TOTAL_LAPS, &0i32.to_le_bytes());
+        graphics.write(layout::graphics::TIME_LEFT_MS, &3_000i32.to_le_bytes());
+        clock(286_000);
+        let _ = game.poll();
+        clock(0);
+        graphics.write(layout::graphics::PHASE, b"Start_Spawn_On_Position\0");
+        let grid = game.poll().expect("a packet").session;
+        assert_eq!((grid.current_lap_ms, grid.session_time_left_ms), (0, 0.0));
+        assert_eq!(grid.kind, SessionKind::Race);
+        graphics.write(layout::graphics::PHASE, b"Session\0");
+        graphics.write(layout::graphics::TIME_LEFT_MS, &299_800i32.to_le_bytes());
+        clock(207);
+        let race = game.poll().expect("a packet").session;
+        assert_eq!(
+            (race.current_lap_ms, race.session_time_left_ms),
+            (207, 299_800.0)
+        );
+        assert_eq!(race.kind, SessionKind::Race);
         // The bridge's pages before the game has written any.
         physics.write(0, &[0; 4]);
         graphics.write(0, &[0; 4]);

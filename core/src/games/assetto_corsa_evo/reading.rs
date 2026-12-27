@@ -20,9 +20,9 @@ fn status_of(raw: i32) -> Status {
 /// **A race is told by its laps.** The page with the session's number and name
 /// is written when the event is loaded and never again: all through a race
 /// weekend it says number 0, "Practice". So a qualifying session after a
-/// practice reads as practice, which asks the engineer for the same things —
-/// and so does a race against the clock, which nothing here tells apart. The
-/// start lights do not: they stay as the last race left them.
+/// practice reads as practice, which asks the engineer for the same things. A
+/// race against the clock is told by what came before it: see
+/// [`super::Grid`].
 fn session_kind_of(g: &[u8], s: &[u8]) -> SessionKind {
     if i32_at(g, gx::TOTAL_LAPS) > 0 {
         return SessionKind::Race;
@@ -211,9 +211,20 @@ pub fn reading_of(p: &[u8], g: &[u8], s: &[u8]) -> Option<Reading> {
     })
 }
 
+/// On the grid, under the lights, or waiting for the session to open.
+pub(super) fn has_not_begun(g: &[u8]) -> bool {
+    let phase = text_at(g, gx::PHASE, NAME);
+    phase == "Waiting_For_Start" || phase.starts_with("Start_")
+}
+
 /// **A race of laps has no time left to it.** The page counts one down all the
 /// same, half an hour for ten laps, and the game's own screen shows the laps.
+/// Before the start it counts the seconds to the start: a race of five minutes
+/// was planned as one of three seconds.
 fn time_left_of(g: &[u8]) -> f32 {
+    if has_not_begun(g) {
+        return 0.0;
+    }
     match i32_at(g, gx::TOTAL_LAPS) {
         laps if laps > 0 => 0.0,
         _ => i32_at(g, gx::TIME_LEFT_MS).max(0) as f32,

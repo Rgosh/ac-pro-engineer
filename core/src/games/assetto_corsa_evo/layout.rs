@@ -75,9 +75,16 @@ pub mod graphics {
     pub const CARS: usize = 2_392;
     pub const LAST_LAP_MS: usize = 2_396;
     pub const BEST_LAP_MS: usize = 2_400;
+    /// What the session is doing, in words: `Waiting_For_Start`, `Session`,
+    /// and `Start_...` for the grid and the lights of a race.
+    pub const PHASE: usize = 2_476;
     pub const TIME_LEFT_MS: usize = 2_476 + 48;
     /// Nought outside a race.
     pub const TOTAL_LAPS: usize = 2_476 + 68;
+    /// How many start lights are lit, and -1 from the first race on, for as
+    /// long as the event is loaded: in the practice of an event begun again
+    /// too.
+    pub const START_LIGHTS: usize = 2_476 + 76;
     pub const DRIVER_NAME: usize = 3_020;
     pub const DRIVER_SURNAME: usize = 3_053;
     pub const CAR_MODEL: usize = 3_086;
