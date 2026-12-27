@@ -373,6 +373,40 @@ pub enum Change {
     Unnamed,
 }
 
+/// How much later than the reference the throttle has to come in to be the
+/// reason, in seconds.
+const LATE_THROTTLE_S: f32 = 0.05;
+
+/// How much longer than the reference a lap may roll past the apex on no pedal
+/// at all before that is the reason, in seconds.
+const WAITED_S: f32 = 0.2;
+
+/// Seconds this lap rolled on neither pedal, past the apex, beyond what the
+/// reference did there.
+///
+/// **Not the same as a late throttle after the slowest point**, which is what
+/// [`corners::Corner::throttle_delay_s`] times: a car nobody is driving keeps
+/// slowing, so its slowest point moves to wherever the foot came back and the
+/// delay from there is nought. Counted over the same road in both laps.
+fn waited_s(
+    section: &CornerComparison,
+    range: std::ops::Range<f32>,
+    lap: &LapData,
+    reference: &LapData,
+) -> Option<f32> {
+    let from = section.corner.apex.min(section.reference.as_ref()?.apex);
+    let rolled = |lap: &LapData| -> i32 {
+        lap.telemetry_trace
+            .windows(2)
+            .filter(|pair| pair[0].distance >= from && pair[1].distance < range.end)
+            .filter(|pair| pair[0].gas < 0.2 && pair[0].brake < 0.05)
+            .map(|pair| (pair[1].time_ms - pair[0].time_ms).max(0))
+            .sum()
+    };
+    let more = (rolled(lap) - rolled(reference)) as f32 / 1000.0;
+    (more > WAITED_S).then_some(more)
+}
+
 impl Change {
     /// What to change at one corner of `lap` against `reference`.
     pub fn at(
@@ -388,6 +422,17 @@ impl Change {
             .find(|at| at.number == section.corner.number)
             .and_then(braking::AtCorner::change);
         let phase = part_of(section, split, lap, reference).map(|(part, _)| Phase::named(part));
+        // Seen in the pedals themselves, so it stands before anything read
+        // off the speeds. Not where the time went on the way in.
+        if phase != Some(Phase::Braking)
+            && let Some(late) = split
+                .sections
+                .iter()
+                .position(|one| one.corner.number == section.corner.number)
+                .and_then(|index| waited_s(section, split.range(index), lap, reference))
+        {
+            return Change::ThrottleSooner(Some(late));
+        }
         Self::of(section, pedal, phase, lap.track_length_m)
     }
 
@@ -397,6 +442,16 @@ impl Change {
         phase: Option<Phase>,
         track_m: f32,
     ) -> Self {
+        // **The pedal answers for the part of the corner the pedal is in.** A
+        // tenth of a g short on the way in is true and beside the point when
+        // the time went between the apex and the next corner, and it used to
+        // win there: a driver who waited a second with the throttle was told
+        // to brake harder.
+        let late = section.throttle_delta_s().filter(|s| *s > LATE_THROTTLE_S);
+        let slow_out = section
+            .speed_deltas()
+            .is_some_and(|(_, _, exit)| exit < -1.0);
+        let pedal = pedal.filter(|_| phase != Some(Phase::Exit) || (late.is_none() && !slow_out));
         match (pedal, phase) {
             // The braking analysis named it, and says what to do about it in
             // the units a driver can feel.
@@ -408,7 +463,7 @@ impl Change {
                     .filter(|kmh| *kmh < -1.0)
                     .map(|kmh| -kmh),
             ),
-            (None, Some(Phase::Exit)) => match section.throttle_delta_s().filter(|s| *s > 0.05) {
+            (None, Some(Phase::Exit)) => match late {
                 Some(late) => Change::ThrottleSooner(Some(late)),
                 None => match section
                     .speed_deltas()
@@ -1669,6 +1724,66 @@ mod tests {
     }
 
     /// The braking analysis's finding becomes an instruction in metres.
+    /// Two laps of one corner, the same to the apex; the second rolls on no
+    /// pedal for a second there. Its slowest point moves with the foot, so the
+    /// throttle's own delay is nought in both.
+    #[test]
+    fn a_foot_that_waits_is_told_about_the_throttle_and_not_the_brake() {
+        let trace = |wait_ms: i32| -> Vec<crate::analyzer::TelemetryPoint> {
+            (0..400)
+                .map(|i| {
+                    let time_ms = i * 50;
+                    let (gas, brake) = match time_ms - 5_000 {
+                        ..0 => (1.0, 0.0),
+                        0..3_000 => (0.0, 0.8),
+                        from if from < 3_000 + wait_ms => (0.0, 0.0),
+                        _ => (0.8, 0.0),
+                    };
+                    crate::analyzer::TelemetryPoint {
+                        distance: i as f32 / 400.0,
+                        time_ms,
+                        gas,
+                        brake,
+                        speed: 90.0,
+                        gear: 2,
+                        steer: 0.0,
+                        lat_g: 0.0,
+                        lon_g: 0.0,
+                        slip_avg: 0.0,
+                        x: 0.0,
+                        y: 0.0,
+                        rpms: 5_000,
+                        detail: Default::default(),
+                    }
+                })
+                .collect()
+        };
+        let with = |wait_ms| LapData {
+            telemetry_trace: trace(wait_ms),
+            ..lap(1)
+        };
+        let mut split = split(&[(1, 0.40, 500)]);
+        split.sections[0].reference = Some(split.sections[0].corner.clone());
+        let one = &split.sections[0];
+        let waited = waited_s(one, 0.3..0.9, &with(1_200), &with(200));
+        assert!(waited.is_some_and(|s| (s - 1.0).abs() < 0.11), "{waited:?}");
+        assert_eq!(waited_s(one, 0.3..0.9, &with(200), &with(200)), None);
+
+        // And a pedal's fault stays out of a corner lost on the way out.
+        let mut slow_out = one.clone();
+        slow_out.corner.exit_speed = 100.0;
+        slow_out.reference.as_mut().expect("set above").exit_speed = 115.0;
+        let soft = Some(Change::BrakeHarder(Some(0.15)));
+        assert_eq!(
+            Change::of(&slow_out, soft, Some(Phase::Exit), 5_000.0),
+            Change::LeaveFaster(15.0)
+        );
+        assert_eq!(
+            Change::of(&slow_out, soft, Some(Phase::Braking), 5_000.0),
+            Change::BrakeHarder(Some(0.15))
+        );
+    }
+
     #[test]
     fn an_early_brake_is_said_in_metres() {
         let mut coach = Coach::default();
