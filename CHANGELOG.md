@@ -26,7 +26,13 @@ All notable changes to this project will be documented in this file.
   and whether it counts, tyres across the tread, their wear and the load on
   each, brakes, fuel, the pits and everybody around you. There is nothing to
   switch on in the game. It publishes no wheel slip, and its setups are not read.
-- **Drafted readers for BeamNG.drive, Forza Horizon 4 and 5 and DiRT Rally.**
+- **BeamNG.drive**, driven round Hirochi Raceway by the game's own driver, with
+  both programs open beside it: the car and the circuit by name, laps, the map
+  and the corners, pedals, tyre pressures, brakes, wheel slip and fuel. It needs
+  one file of ours in the game's folder of protocols, which the launcher writes
+  at a press. The first whole lap teaches it the road. It publishes no tyre
+  wear, no sectors and no other cars, and its setups are not read.
+- **Drafted readers for Forza Horizon 4 and 5 and DiRT Rally.**
   These send their telemetry over the network themselves, so on Linux they
   need no bridge. Tested on made-up packets only, and planned like the others.
 - **The licences of everything built in** come with the archive and are printed
@@ -108,6 +114,13 @@ All notable changes to this project will be documented in this file.
   wheel with little suspension travel, and that is a wheel going light in a
   corner. It is now said when the floor reaches the road, in the games that
   publish how high the car is.
+- **A lap the game drove is not yours.** With the car handed to the game's own
+  driver, or a replay on, the laps went on being kept, and the quickest of them
+  as your record.
+- **rFactor 2: tyres at −273 °C.** While the game's own driver has the car the
+  tyres are not measured; they are a dash.
+- **Assetto Corsa EVO: a race on time in a race weekend is a race.** It read as
+  a practice, and the plan and the fuel to the finish with it.
 - Automobilista 2: bump and rebound of the dampers were the other way about.
 - Wheels off the track are a dash, and not nought, in a game that does not
   count them: Competizione and Assetto Corsa EVO.

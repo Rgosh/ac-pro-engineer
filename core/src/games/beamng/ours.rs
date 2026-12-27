@@ -59,7 +59,9 @@ pub fn reading_of(p: &[u8], round: &mut Round) -> Option<Reading> {
     }
     let speed_ms = f32_at(p, SPEED);
     let air_temp_c = f32_at(p, AIR);
-    let [left, up, forward] = f32s_at::<3>(p, ACCELERATION);
+    // Their upright axis grows downwards: a car pressed into the road by a dip
+    // read as one thrown off it.
+    let [left, down, forward] = f32s_at::<3>(p, ACCELERATION);
     let [x, y, z] = f32s_at::<3>(p, POSITION);
     let place = [x, z, -y];
     let map = text_at(p, CAR + CAR_LONG, MAP_LONG);
@@ -82,7 +84,7 @@ pub fn reading_of(p: &[u8], round: &mut Round) -> Option<Reading> {
             // Degrees, and theirs grow to the left.
             steer_angle: -f32_at(p, STEERING).to_radians(),
             fuel_litres: f32_at(p, FUEL),
-            acc_g: [left / G, up / G, forward / G],
+            acc_g: [left / G, -down / G, forward / G],
             local_velocity_ms: f32s_at(p, VELOCITY),
             // How fast the rubber slides, against how fast the road goes by.
             wheel_slip: f32s_at::<4>(p, SLIP).map(|ms| ms.abs() / speed_ms.abs().max(ROLLING_MS)),
@@ -174,6 +176,14 @@ pub mod tests {
             assert!((-5.0..0.0).contains(&car.camber_rad[1].to_degrees()));
             assert!(car.acc_g.iter().all(|g| g.abs() < 4.0), "{:?}", car.acc_g);
         }
+        // What pushes the car up is what the tyres carry.
+        let pushed = |up: bool| {
+            let of = readings.iter().map(|(_, r)| &r.car);
+            let some = of.filter(|car| (car.acc_g[1] > 0.0) == up);
+            let loads: Vec<f32> = some.map(|car| car.wheel_load.iter().sum()).collect();
+            loads.iter().sum::<f32>() / loads.len() as f32
+        };
+        assert!(pushed(true) > pushed(false) * 1.05);
         let hot = |wheel: usize| {
             let all = readings.iter().map(|(_, r)| r.car.brake_temp_c[wheel]);
             all.fold(0.0, f32::max)
@@ -218,22 +228,24 @@ pub mod tests {
         }
     }
 
-    /// The first lap teaches the road, and the second has places on it.
+    /// A whole lap teaches the road, and the next has places on it.
     #[test]
     fn a_lap_is_counted_timed_and_placed() {
         let readings = readings();
-        let second: Vec<_> = readings
-            .iter()
-            .filter(|(_, r)| r.session.completed_laps == 1)
-            .collect();
-        assert!(second.len() > 200, "{}", second.len());
-        for (_, reading) in &second {
+        let on = |lap: i32| {
+            let rows = readings.iter();
+            rows.filter(move |(_, r)| r.session.completed_laps == lap)
+        };
+        assert!(on(1).all(|(_, r)| r.session.track_position == 0.0));
+        let placed: Vec<_> = on(2).collect();
+        assert!(placed.len() > 200, "{}", placed.len());
+        for (_, reading) in &placed {
             let session = &reading.session;
-            assert_eq!((session.last_lap_ms, session.best_lap_ms), (78_342, 78_342));
+            assert_eq!((session.last_lap_ms, session.best_lap_ms), (77_605, 77_605));
             assert_eq!(session.kind, SessionKind::Hotlap);
             assert!((1500.0..3000.0).contains(&reading.fixed.track_length_m));
         }
-        let places: Vec<f32> = second
+        let places: Vec<f32> = placed
             .iter()
             .map(|(_, r)| r.session.track_position)
             .collect();

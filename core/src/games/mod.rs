@@ -268,6 +268,16 @@ pub trait Source {
     /// the game is not running, or has not published yet — which is a normal
     /// state and not an error.
     fn poll(&mut self) -> Option<Reading>;
+
+    /// Whether it waits on a port for the game to send, rather than looking at
+    /// what the game keeps written.
+    ///
+    /// **One that does is kept through a `None`.** Opened afresh every tick, the
+    /// port was closed again before anything could arrive: beside a running
+    /// BeamNG.drive the window said for a minute that nothing came.
+    fn listens(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

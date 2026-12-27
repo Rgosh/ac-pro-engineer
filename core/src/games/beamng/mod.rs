@@ -19,7 +19,9 @@ pub mod reading;
 mod round;
 
 use super::datagram::{Latest, Listener};
+use crate::games::reading::Status;
 use crate::games::{Capabilities, GameId, Reading, Source};
+use crate::process::ProcessWatcher;
 use std::time::Instant;
 
 pub const GAME_ID: GameId = "beamng_drive";
@@ -73,6 +75,7 @@ pub struct BeamNg {
     round: round::Round,
     gauge: Latest,
     motion: Latest,
+    game: ProcessWatcher,
 }
 
 impl BeamNg {
@@ -87,7 +90,24 @@ impl BeamNg {
             round: round::Round::default(),
             gauge: Latest::default(),
             motion: Latest::default(),
+            game: ProcessWatcher::new(PROCESS_NAMES),
         })
+    }
+}
+
+impl BeamNg {
+    /// **Paused, the game sends nothing at all.** Its last word stands for as
+    /// long as it runs: taken for the end of the drive, a pause threw away the
+    /// lap it was made on.
+    fn silence(&mut self) -> Option<Reading> {
+        let packet = self.ours.last()?;
+        if !self.game.is_running() {
+            self.ours = Latest::default();
+            return None;
+        }
+        let mut reading = ours::reading_of(packet, &mut self.round)?;
+        reading.session.status = Status::Paused;
+        Some(reading)
     }
 }
 
@@ -98,6 +118,10 @@ impl Source for BeamNg {
 
     fn capabilities(&self) -> Capabilities {
         CAPABILITIES
+    }
+
+    fn listens(&self) -> bool {
+        true
     }
 
     fn poll(&mut self) -> Option<Reading> {
@@ -115,7 +139,10 @@ impl Source for BeamNg {
         if let Some(packet) = self.ours.fresh(now) {
             return ours::reading_of(packet, &mut self.round);
         }
-        reading::reading_of(self.gauge.fresh(now)?, self.motion.fresh(now))
+        if let Some(gauge) = self.gauge.fresh(now) {
+            return reading::reading_of(gauge, self.motion.fresh(now));
+        }
+        self.silence()
     }
 }
 
@@ -135,5 +162,22 @@ mod tests {
         send(port, &reading::tests::gauge());
         let reading = poll_until(&mut game, |r| r.session.car_position_m[0] != 0.0);
         assert_eq!(reading.car.rpm, 6100);
+    }
+
+    /// A process with a name of its own stands for the game.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_silent_game_is_paused_and_a_closed_one_is_gone() {
+        let myself = std::env::args().next().expect("a name");
+        let name = myself.rsplit('/').next().expect("a file");
+        let packet = ours::tests::drive().remove(0).1;
+        for (process, expected) in [(name, Some(Status::Paused)), ("no such game", None)] {
+            let mut game = BeamNg::on(0).expect("a free port");
+            game.game = ProcessWatcher::new(&[process]);
+            assert!(game.listens() && game.silence().is_none(), "nothing yet");
+            game.ours.keep(&packet, Instant::now());
+            let said = game.silence().map(|reading| reading.session.status);
+            assert_eq!(said, expected, "{process}");
+        }
     }
 }

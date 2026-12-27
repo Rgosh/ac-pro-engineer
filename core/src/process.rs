@@ -96,9 +96,16 @@ fn matches_process_name(cmdline_first: &str, target_lower: &str) -> bool {
             return true;
         }
         // A whole trailing component, under either platform's separator.
-        candidate
-            .strip_suffix(*name)
-            .is_some_and(|prefix| prefix.ends_with('/') || prefix.ends_with('\\'))
+        let ends = |line: &str| {
+            line.strip_suffix(*name)
+                .is_some_and(|prefix| prefix.ends_with('/') || prefix.ends_with('\\'))
+        };
+        // BeamNG.drive's own build for Linux writes its whole command line
+        // over the first word of it, options and all.
+        ends(&candidate)
+            || candidate
+                .match_indices(" -")
+                .any(|(at, _)| ends(&candidate[..at]))
     })
 }
 
@@ -294,6 +301,23 @@ mod watcher_tests {
     fn a_unix_path_is_matched() {
         assert!(matches_process_name("/usr/bin/acs.exe", "acs.exe"));
         assert!(matches_process_name("acs.exe", "acs.exe"));
+    }
+
+    /// BeamNG.drive 0.41 for Linux, started with options: found nowhere, and
+    /// the window beside it said the game was not running.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_name_with_its_options_in_one_word_is_matched() {
+        let line = "/games/BeamNG.drive/BinLinux/BeamNG.drive.x64 -userpath -nosteam /home/a";
+        assert!(matches_process_name(line, "beamng.drive.x64.exe"));
+        assert!(!matches_process_name(
+            "/usr/bin/less -N /games/acs.exe.txt",
+            "acs.exe"
+        ));
+        assert!(!matches_process_name(
+            "/games/my_acs.exe -window",
+            "acs.exe"
+        ));
     }
 
     /// A Linux build drops the .exe the callers ask for.

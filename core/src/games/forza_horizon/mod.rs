@@ -82,6 +82,10 @@ impl Source for ForzaHorizon {
         CAPABILITIES
     }
 
+    fn listens(&self) -> bool {
+        true
+    }
+
     fn poll(&mut self) -> Option<Reading> {
         let now = Instant::now();
         let latest = &mut self.latest;

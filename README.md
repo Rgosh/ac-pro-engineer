@@ -1,4 +1,4 @@
-# 🏎️ Pro Engineer — Assetto Corsa, AC EVO, ACC, rFactor 2, Automobilista 2 & RaceRoom Telemetry, Race Engineer & In-Game Overlay
+# 🏎️ Pro Engineer — Assetto Corsa, AC EVO, ACC, rFactor 2, Automobilista 2, RaceRoom & BeamNG Telemetry, Race Engineer & In-Game Overlay
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/Rgosh/ac-pro-engineer)](https://github.com/Rgosh/ac-pro-engineer/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue)](LICENSE)
@@ -8,7 +8,7 @@
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Release](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml/badge.svg)](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml)
 
-> ### 🆕 rFactor 2, Automobilista 2, Assetto Corsa EVO and RaceRoom are supported — on `main` now, in the next release
+> ### 🆕 rFactor 2, Automobilista 2, Assetto Corsa EVO, RaceRoom and BeamNG.drive are supported — on `main` now, in the next release
 >
 > rFactor 2 is read through its shared-memory plugin: dashboard, tyres across
 > the tread, wear, brakes, ride height, sectors, track limits, strategy and lap
@@ -36,17 +36,22 @@
 > track limits, tyres across the tread, their wear and the load on each, brakes,
 > fuel, the pits and everybody around you.
 >
+> BeamNG.drive needs one file of ours in the folder the game keeps for such
+> things; the launcher puts it there at a press and touches nothing else. With
+> it the car and the circuit by name, laps, the map, pedals, tyre pressures,
+> brake temperatures, wheel slip and fuel are read.
+>
 > Assetto Corsa Competizione has been supported since v0.4.0.
 
 **Pro Engineer** is a free, open-source **Assetto Corsa telemetry app** and
 **virtual race engineer** for sim racing, and it reads **Assetto Corsa
-Competizione**, **Assetto Corsa EVO**, **rFactor 2**, **Automobilista 2** and **RaceRoom** too. It takes the game's shared memory directly, analyses tyre
+Competizione**, **Assetto Corsa EVO**, **rFactor 2**, **Automobilista 2**, **RaceRoom** and **BeamNG.drive** too. It takes the game's telemetry directly, analyses tyre
 temperatures and pressures, brake heat, fuel, lap deltas and driving style, and
 gives you spoken-plain engineering advice while you drive — in a fast terminal
 dashboard on your second screen **and**, on Assetto Corsa, in an **in-game
 overlay** built as a Custom Shaders Patch (CSP) Lua app.
 
-**Six simulators do not measure the same things**, and the program says which
+**Seven simulators do not measure the same things**, and the program says which
 is which rather than filling the gaps in: ACC and AC EVO publish no tyre wear,
 and ACC no temperatures across the tread, so the wear and camber advice go quiet
 there and brake pad life takes their place; rFactor 2 publishes no driver aids and no
@@ -60,7 +65,7 @@ It runs on **Windows** and on **Linux / Steam Deck under Proton**, costs about
 overlay app.
 
 > **Keywords:** Assetto Corsa telemetry, ACC telemetry, rFactor 2 telemetry,
-> Assetto Corsa EVO telemetry, AC EVO telemetry app, Automobilista 2 telemetry, AMS2 telemetry app, RaceRoom telemetry, R3E telemetry app, rF2 telemetry app, rF2 shared memory plugin, Assetto Corsa
+> Assetto Corsa EVO telemetry, AC EVO telemetry app, Automobilista 2 telemetry, AMS2 telemetry app, RaceRoom telemetry, R3E telemetry app, BeamNG.drive telemetry, rF2 telemetry app, rF2 shared memory plugin, Assetto Corsa
 > Competizione telemetry app, AC telemetry app, sim racing telemetry software,
 > virtual race engineer, GT3 brake wear, tyre pressure calculator, cold pressure
 > calculator, fuel strategy calculator, stint planner, FFB clipping meter,
@@ -170,34 +175,38 @@ started inside the chosen game's own Proton prefix. There is nothing
 to detect at the moment it matters, and a wrong guess is expensive: the helper
 in the wrong prefix, or a race engineer running the other game's thresholds.
 
-| What the game reports | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Tyre pressures and temperature | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Tyre wear | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Brake temperatures | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Brake pad and disc wear** | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Ride height | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Wind | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
-| Track grip as a number | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Wheel slip — **wheelspin and lock-ups** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Track limits — whether the lap counted | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Sector times | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
-| TC, ABS and engine map | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
-| A live delta of the game's own¹ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Bodywork damage | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
-| Setups read from disk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| The in-game panel | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Track length in metres | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| What the game reports | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom | BeamNG.drive |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Tyre pressures and temperature | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅³ |
+| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Tyre wear | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| Brake temperatures | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Brake pad and disc wear** | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Ride height | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Wind | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| Track grip as a number | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Wheel slip — **wheelspin and lock-ups** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
+| Track limits — whether the lap counted | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Sector times | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| TC, ABS and engine map | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
+| A live delta of the game's own¹ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Bodywork damage | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| Setups read from disk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| The in-game panel | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Track length in metres | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅³ |
 
 ¹ Where the game has none, the delta is measured against your own best lap of
 the session, and shows a dash until there is one.
 
 ² Competizione publishes where the other cars are and nothing else: no names,
 classes, places or laps.
+
+³ BeamNG.drive works out no heat for most of its tyres: they stay as warm as the
+air, and then only the pressure is shown. The length is known once a whole lap
+has been driven.
 
 **A cross is a feature, not a gap.** A field a game does not publish reads as
 zero, and zero is a confident wrong answer — four tyres with no tread left, a
@@ -277,6 +286,20 @@ And three about RaceRoom:
 - **Its numbers are measured, its thresholds are not.** Every value was
   compared with the game's own screen in one weekend at the Algarve under
   Proton, in an Alpine A110 Cup.
+
+And three about BeamNG.drive:
+
+- **One file has to be in its folder.** The game can be taught a protocol of
+  telemetry by a file in `lua/vehicle/protocols/` of its user folder, and ours
+  is one. *SET UP EVERYTHING* on the launcher writes it; start the game once
+  before, because it makes that folder itself, and restart it after. Nothing
+  else has to be switched on. Without the file the game's own OutGauge and
+  MotionSim work as a dashboard, sent to port 4444.
+- **A lap has to be timed by the game**, as its time trials and hotlapping do.
+  The first whole lap teaches the program the road; the map, the corners and
+  the lap traces begin with the next one.
+- **What is not read.** Its setups, sectors, damage and other cars. Tyre wear it
+  does not have. An electric car's charge is not shown as fuel.
 
 Other simulators are entries in the registry with a sentence each about what
 stands in the way — see [For developers](docs/guide/developers.md#for-developers).

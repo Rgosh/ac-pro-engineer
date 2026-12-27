@@ -178,9 +178,32 @@ option has to be switched on in the game once:
 
 | Game | Folder | Port | Where to switch it on |
 |---|---|---|---|
-| BeamNG.drive | `beamng` | 4444 | Nothing with our file in `lua/vehicle/protocols/` of the game's user folder; without it, Options → Other → Protocols: OutGauge and MotionSim, for a dashboard only |
+| BeamNG.drive (supported) | `beamng` | 4444 | Nothing with our file in `lua/vehicle/protocols/` of the game's user folder; without it, Options → Other → Protocols: OutGauge and MotionSim, for a dashboard only |
 | Forza Horizon 4, 5 | `forza_horizon` | 20440 | HUD settings: Data Out, to 127.0.0.1 |
 | DiRT Rally | `dirt_rally` | 20777 | `hardware_settings_config.xml`: `<udp enabled="true" extradata="3" ip="127.0.0.1" port="20777" delay="1" />` |
+
+What 27 December established about rFactor 2, in a race of nineteen Skip Barbers
+at Loch Drummond with the game's own driver in our car:
+
+- The gaps to the cars either side came within 0.04 s of the ones worked out
+  from the game's own list on average, and within 0.16 s at worst.
+- The spotter's sides were right each time a car drew alongside.
+- The gear is the game's own: 0 is neutral.
+- A car the game drives has nought kelvin on every tyre and nought pressure.
+
+What 27 December established about BeamNG.drive, driven round Hirochi Raceway
+by the game's own driver:
+
+- **It goes silent when paused.** Not a packet for as long as the pause lasts,
+  so silence from a running game is a pause and not its end.
+- **The port has to stay open.** Opened afresh every tick it was closed again
+  before a packet could arrive: see `Source::listens`.
+- The Linux build writes its whole command line as one word, options and all,
+  which is why `process::matches_process_name` looks at the first word too.
+- An electric car gives its charge in the place of litres, in kWh. The file in
+  the game's folder says nought for it.
+- The place round the lap is known from the second lap on: the first whole one
+  teaches the road.
 
 What that settled without the games:
 
@@ -275,8 +298,13 @@ playable since then**; the pages are in `tests_suite/src/assetto_corsa_evo_pages
 - `carDamage` counts something on a car nobody has touched: not read.
 - The clock of the first race lap began again at 73 seconds, on the game's own
   screen too; the lap was still given its whole time.
-- **Not seen yet:** a race against the clock, another car's class, rain, a pit
-  stop with work done, more than one player.
+- **A race against the clock** (seen on 27 December, in a weekend and as a quick
+  race) has no laps to go and is still called "Practice" in a weekend. Its
+  start is what tells it: the phase says `Start_Spawn_On_Position` and
+  `Start_Countdown_Lights_On`, where every other session begins with
+  `Waiting_For_Start`. A quick race is called "Race" on the static page.
+- **Not seen yet:** another car's class, rain, a pit stop with work done, more
+  than one player.
 
 #### What 25 December established about RaceRoom
 

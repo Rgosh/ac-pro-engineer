@@ -290,11 +290,17 @@ pub static GAMES: &[Game] = &[
         id: super::beamng::GAME_ID,
         name: "BeamNG.drive",
         short_name: "BeamNG",
-        support: Support::Planned {
-            needs: "A reader is drafted from the game's documentation and has not met it. It sends a \
-                    dashboard over UDP and names no car, track or lap, so this will be \
-                    instruments and not advice.",
-        },
+        support: Support::Playable(Backend {
+            capabilities: super::beamng::CAPABILITIES,
+            processes: super::beamng::PROCESS_NAMES,
+            app_id: super::beamng::APP_ID,
+            // It sends to a port, which cannot be asked whether anything will
+            // come without taking it. Its process is the evidence.
+            telemetry_is_reachable: || true,
+            connect: || Ok(Box::new(super::beamng::BeamNg::connect()?) as Box<dyn Source + Send>),
+            scan_cars: |_| Vec::new(),
+            setups: None,
+        }),
     },
     Game {
         id: super::forza_horizon::HORIZON_5,
@@ -754,15 +760,17 @@ mod tests {
             );
         }
         // rFactor 2 left this list on 7 December, Automobilista 2, Assetto
-        // Corsa EVO and RaceRoom on the 25th: read, with a recording.
+        // Corsa EVO and RaceRoom on the 25th, BeamNG.drive on the 27th: read,
+        // with a recording.
         for id in [
             "rfactor2",
             "automobilista_2",
             "assetto_corsa_evo",
             "raceroom",
+            "beamng_drive",
         ] {
             assert!(by_id(id).is_some_and(Game::is_playable), "{id}");
         }
-        assert_eq!(playable().count(), 6);
+        assert_eq!(playable().count(), 7);
     }
 }

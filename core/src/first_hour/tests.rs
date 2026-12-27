@@ -462,6 +462,13 @@ fn every_state_is_told_apart_and_says_the_next_step() {
             },
             Standing::PluginMissing(game()),
         ),
+        (
+            Facts {
+                file_missing: true,
+                ..base.clone()
+            },
+            Standing::FileMissing(game()),
+        ),
         // In another game, whatever this one is short of.
         (
             Facts {

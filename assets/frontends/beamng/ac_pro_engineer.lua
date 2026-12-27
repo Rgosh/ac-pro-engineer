@@ -97,6 +97,14 @@ local function pressureOf(wheel)
   return group and math.max((obj:getGroupPressure(group) - obj:getEnvPressure()) * PSI, 0) or 0
 end
 
+-- An electric car's "volume" is kilowatt-hours, and those are no litres.
+local function burnsFuel()
+  for _, storage in pairs(energyStorage.getStorages()) do
+    if storage.type == "fuelTank" then return true end
+  end
+  return false
+end
+
 local function fillStruct(o, dt)
   local e = electrics.values
   if not e.watertemp then return end
@@ -117,7 +125,8 @@ local function fillStruct(o, dt)
   o.gear = number(e.gearIndex)
   o.throttle, o.brake, o.clutch = number(e.throttle), number(e.brake), number(e.clutch)
   o.steering = number(e.steering)
-  o.fuel, o.tank = number(e.fuelVolume), number(e.fuelCapacity)
+  o.fuel, o.tank = 0, 0
+  if burnsFuel() then o.fuel, o.tank = number(e.fuelVolume), number(e.fuelCapacity) end
   o.air = number(obj:getEnvTemperature() - KELVIN)
   o.wheelForce = number(hydros and hydros.forceAtDriverNorm)
   o.abs, o.tc = number(e.absActive), number(e.tcsActive)

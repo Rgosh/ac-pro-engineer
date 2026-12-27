@@ -52,7 +52,7 @@ fn sends_by_itself() -> bool {
     true
 }
 
-static DRAFTS: [(super::GameId, Backend); 6] = [
+static DRAFTS: [(super::GameId, Backend); 5] = [
     (
         le_mans_ultimate::GAME_ID,
         Backend {
@@ -82,16 +82,6 @@ static DRAFTS: [(super::GameId, Backend); 6] = [
             iracing::APP_ID,
             iracing::telemetry_is_reachable,
             || Ok(Box::new(iracing::IRacing::connect()?) as Box<dyn Source + Send>),
-        ),
-    ),
-    (
-        beamng::GAME_ID,
-        draft(
-            beamng::CAPABILITIES,
-            beamng::PROCESS_NAMES,
-            beamng::APP_ID,
-            sends_by_itself,
-            || Ok(Box::new(beamng::BeamNg::connect()?) as Box<dyn Source + Send>),
         ),
     ),
     (
@@ -156,7 +146,7 @@ pub fn pages_of(app_id: u32) -> Vec<(&'static str, usize)> {
     }
 }
 
-/// Whether this draft's game sends its telemetry to a port, so that there is
+/// Whether this game sends its telemetry to a port, so that there is
 /// no mapping to hold and no bridge to start.
 pub fn by_network(app_id: u32) -> bool {
     matches!(
@@ -275,14 +265,18 @@ mod tests {
         for (id, app_id) in [
             ("le_mans_ultimate", 2_399_420),
             ("iracing", 266_410),
-            ("beamng_drive", 284_160),
             ("forza_horizon_5", 1_551_360),
             ("forza_horizon_4", 1_293_830),
             ("dirt_rally", 310_560),
         ] {
             assert_eq!(of(id).map(|draft| draft.app_id), Some(app_id), "{id}");
         }
-        for playable in ["assetto_corsa", "assetto_corsa_evo", "raceroom"] {
+        for playable in [
+            "assetto_corsa",
+            "assetto_corsa_evo",
+            "raceroom",
+            "beamng_drive",
+        ] {
             assert!(of(playable).is_none(), "{playable} is no draft");
         }
     }
@@ -314,7 +308,7 @@ mod tests {
             .iter()
             .filter(|(_, draft)| by_network(draft.app_id))
             .collect();
-        assert_eq!(senders.len(), 4);
+        assert_eq!(senders.len(), 3);
         for (id, draft) in senders {
             assert!((draft.telemetry_is_reachable)(), "{id}");
         }

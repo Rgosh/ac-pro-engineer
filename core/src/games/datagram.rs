@@ -39,6 +39,11 @@ impl Latest {
             .filter(|&at| now.saturating_duration_since(at) <= STALE)
             .map(|_| self.bytes.as_slice())
     }
+
+    /// The packet, however old it is.
+    pub fn last(&self) -> Option<&[u8]> {
+        self.at.map(|_| self.bytes.as_slice())
+    }
 }
 
 /// The port a game was told to send to.

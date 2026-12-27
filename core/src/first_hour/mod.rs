@@ -938,6 +938,9 @@ pub struct Facts<'a> {
     pub bridge: Bridge,
     /// The game needs a plugin that is not in place.
     pub plugin_missing: bool,
+    /// The game needs a file of ours in its folder, and it is not there or is
+    /// another version's.
+    pub file_missing: bool,
     /// Another game of ours is up, and the chosen one is not: its name.
     pub another: Option<&'a str>,
     /// The game is up and publishes nothing, which one of its own options
@@ -969,6 +972,7 @@ pub enum Standing {
     BridgeMissing,
     BridgeTooOld,
     PluginMissing(String),
+    FileMissing(String),
     KeptToItself(String),
     /// Running, and no car in it yet.
     NoCar,
@@ -1007,6 +1011,9 @@ impl Standing {
         }
         if facts.plugin_missing {
             return Standing::PluginMissing(game.to_string());
+        }
+        if facts.file_missing {
+            return Standing::FileMissing(game.to_string());
         }
         match facts.running {
             false => Standing::NotRunning(game.to_string()),
@@ -1088,6 +1095,14 @@ impl Standing {
                         .to_string(),
                 ));
             }
+            Standing::FileMissing(game) => {
+                return Some((
+                    tr_fmt("{0} needs one file of ours", ru, &[game]),
+                    "Press SET UP EVERYTHING on the start screen, then restart the game."
+                        .tr(ru)
+                        .to_string(),
+                ));
+            }
             Standing::NoCar => ("The game is running", "Take a car on track."),
         };
         Some((title.tr(ru).to_string(), next.tr(ru).to_string()))
@@ -1101,6 +1116,7 @@ impl Standing {
                 | Standing::BridgeMissing
                 | Standing::BridgeTooOld
                 | Standing::PluginMissing(_)
+                | Standing::FileMissing(_)
         )
     }
 }
