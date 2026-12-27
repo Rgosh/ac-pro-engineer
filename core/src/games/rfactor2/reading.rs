@@ -197,6 +197,8 @@ fn car_of(s: &Snapshot) -> Car {
                 at(i, wheel::LATERAL_GROUND_VEL).hypot(at(i, wheel::LONGITUDINAL_GROUND_VEL));
             (patch / ground.max(1.0)) as f32
         }),
+        // The slip above is already a ratio of speeds: 1 is a locked wheel.
+        wheel_turning: None,
         wheel_load: per_wheel(&|i| at(i, wheel::TIRE_LOAD) as f32),
         tyre_pressure_psi: per_wheel(&|i| (at(i, wheel::PRESSURE) * PSI_PER_KPA) as f32),
         tyre_wear: per_wheel(&|i| (at(i, wheel::WEAR) * 100.0) as f32),

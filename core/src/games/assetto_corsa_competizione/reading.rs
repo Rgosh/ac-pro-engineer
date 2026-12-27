@@ -76,6 +76,8 @@ fn car_of(p: &AccPhysics, g: &AccGraphics) -> Car {
         wheel_slip: p.wheel_slip,
         // Not published: `wheel_load` is zero for the whole session, so the
         // load ratio on every screen is zero rather than wrong.
+        // Its own wheel speeds have not been checked against a recorded lap yet.
+        wheel_turning: None,
         wheel_load: p.wheel_load,
         tyre_pressure_psi: p.wheel_pressure,
         // Not published either, and this one is dangerous: the default is

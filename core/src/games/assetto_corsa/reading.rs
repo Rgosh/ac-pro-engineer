@@ -79,6 +79,19 @@ fn session_kind_of(raw: i32) -> SessionKind {
     }
 }
 
+/// Each tyre's surface speed over the car's own, from the wheel's turning and
+/// the radius on the static page. Nothing below walking pace, where the ratio
+/// is noise, and nothing from a page without a radius.
+fn wheel_turning(p: &AcPhysics, radius: &[f32; 4]) -> Option<[f32; 4]> {
+    let ground = p.speed_kmh / 3.6;
+    if ground < 3.0 || radius.iter().any(|r| !(0.1..1.0).contains(r)) {
+        return None;
+    }
+    Some(std::array::from_fn(|i| {
+        p.wheel_angular_speed[i].abs() * radius[i] / ground
+    }))
+}
+
 impl From<&AcPhysics> for Car {
     fn from(p: &AcPhysics) -> Self {
         let (tread_inner, tread_outer) = tread_across_the_car(p.tyre_temp_i, p.tyre_temp_o);
@@ -96,6 +109,8 @@ impl From<&AcPhysics> for Car {
             acc_g: p.acc_g,
 
             wheel_slip: p.wheel_slip,
+            // Needs the tyre's radius, which is on the static page.
+            wheel_turning: None,
             wheel_load: p.wheel_load,
             tyre_pressure_psi: p.wheels_pressure,
             tyre_wear: p.tyre_wear,
@@ -196,7 +211,10 @@ impl From<&AcStatic> for Fixed {
 /// that speaks for the game as a whole.
 pub fn reading_of(physics: &AcPhysics, graphics: &AcGraphics, stat: &AcStatic) -> Reading {
     Reading {
-        car: physics.into(),
+        car: Car {
+            wheel_turning: wheel_turning(physics, &stat.tyre_radius),
+            ..physics.into()
+        },
         session: graphics.into(),
         fixed: stat.into(),
         capabilities: Default::default(),
@@ -208,6 +226,52 @@ pub fn reading_of(physics: &AcPhysics, graphics: &AcGraphics, stat: &AcStatic) -
 mod tests {
     use super::*;
     use crate::games::reading::{FL, FR, RL, RR};
+
+    /// Two stops from 219 km/h at Laguna Seca, the GT-R GT3 without ABS, as the
+    /// game published them. The slip number is past 0.2 on nearly every wheel
+    /// in both; only in the first is one of them standing still.
+    #[test]
+    fn a_locked_wheel_is_told_from_a_hard_braked_one() {
+        use crate::engineer::locking;
+        let stat = AcStatic {
+            tyre_radius: [0.355; 4],
+            ..Default::default()
+        };
+        let stop = |speed_kmh, wheel_slip, wheel_angular_speed| {
+            let page = AcPhysics {
+                brake: 0.52,
+                speed_kmh,
+                wheel_slip,
+                wheel_angular_speed,
+                ..Default::default()
+            };
+            let car = reading_of(&page, &AcGraphics::default(), &stat).car;
+            [FL, FR, RL, RR].map(|wheel| locking(&car, wheel))
+        };
+        let bias_forward = stop(
+            158.0,
+            [31463.7, 0.61, 0.11, 0.23],
+            [0.0, 117.0, 122.0, 122.0],
+        );
+        assert_eq!(bias_forward, [true, false, false, false]);
+        let bias_moved_back = stop(
+            153.0,
+            [0.38, 0.55, 0.22, 0.25],
+            [115.3, 113.6, 117.0, 117.0],
+        );
+        assert_eq!(bias_moved_back, [false; 4]);
+    }
+
+    /// A page without a radius, or a car standing still, says nothing of it.
+    #[test]
+    fn wheels_are_not_judged_by_a_speed_that_is_not_there() {
+        let page = AcPhysics {
+            speed_kmh: 150.0,
+            ..Default::default()
+        };
+        assert_eq!(wheel_turning(&page, &[0.0; 4]), None);
+        assert_eq!(wheel_turning(&AcPhysics::default(), &[0.355; 4]), None);
+    }
 
     /// The same fault, a second time, from a different car and a different
     /// circuit — and the reason this test exists beside the one below it.

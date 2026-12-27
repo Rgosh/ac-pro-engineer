@@ -244,6 +244,14 @@ pub struct Car {
     pub acc_g: [f32; 3],
 
     pub wheel_slip: [f32; 4],
+    /// How fast each tyre's surface turns against how fast the car goes: 1 is
+    /// rolling, 0 is a locked wheel, above 1 is one spinning under power.
+    ///
+    /// `None` where the reader has no wheel speeds. **`wheel_slip` cannot stand
+    /// in for it everywhere:** Assetto Corsa's is the slip against the most the
+    /// tyre can hold, which passes 0.2 on every ordinary stop, on all four.
+    #[serde(default)]
+    pub wheel_turning: Option<[f32; 4]>,
     pub wheel_load: [f32; 4],
     pub tyre_pressure_psi: [f32; 4],
     /// Percent of tread left: **100 is a new tyre and it counts down.**

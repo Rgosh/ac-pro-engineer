@@ -933,14 +933,34 @@ pub(crate) const PAD_CRITICAL_MM: f32 = 8.0;
 pub(crate) const DISC_WARNING_MM: f32 = 29.0;
 pub(crate) const DISC_CRITICAL_MM: f32 = 27.5;
 
+/// A braked wheel turning at less than this part of the road's speed is locked:
+/// a tyre at its best under the brakes turns at nine tenths of it or so.
+const LOCKED_BELOW: f32 = 0.5;
+/// ...and a driven one above this is spinning.
+const SPINNING_ABOVE: f32 = 1.15;
+
 /// Whether this wheel is locked under the brakes this instant.
+///
+/// By how fast the wheel turns where the game gives it. In Assetto Corsa the
+/// slip number alone called all four locked on every stop, so the front never
+/// stood out from the rear and the brake balance was never spoken of.
 pub fn locking(car: &Car, wheel: usize) -> bool {
-    car.speed_kmh > 30.0 && car.brake > 0.1 && car.wheel_slip[wheel].abs() > 0.2
+    car.speed_kmh > 30.0
+        && car.brake > 0.1
+        && match car.wheel_turning {
+            Some(turning) => turning[wheel] < LOCKED_BELOW,
+            None => car.wheel_slip[wheel].abs() > 0.2,
+        }
 }
 
 /// Whether this wheel is spinning under power this instant.
 pub fn spinning(car: &Car, wheel: usize) -> bool {
-    car.speed_kmh < 120.0 && car.throttle > 0.3 && car.wheel_slip[wheel] > 0.15
+    car.speed_kmh < 120.0
+        && car.throttle > 0.3
+        && match car.wheel_turning {
+            Some(turning) => turning[wheel] > SPINNING_ABOVE,
+            None => car.wheel_slip[wheel] > 0.15,
+        }
 }
 
 impl Engineer {
