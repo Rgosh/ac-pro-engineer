@@ -341,6 +341,13 @@ mod tests {
             (207, 299_800.0)
         );
         assert_eq!(race.kind, SessionKind::Race);
+        graphics.write(layout::graphics::PHASE, b"Overtime_Waiting_For_Leader\0");
+        graphics.write(layout::graphics::TIME_LEFT_MS, &188_690i32.to_le_bytes());
+        let over = game.poll().expect("a packet").session;
+        assert_eq!(
+            (over.session_time_left_ms, over.kind),
+            (0.0, SessionKind::Race)
+        );
         // The bridge's pages before the game has written any.
         physics.write(0, &[0; 4]);
         graphics.write(0, &[0; 4]);

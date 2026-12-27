@@ -220,9 +220,11 @@ pub(super) fn has_not_begun(g: &[u8]) -> bool {
 /// **A race of laps has no time left to it.** The page counts one down all the
 /// same, half an hour for ten laps, and the game's own screen shows the laps.
 /// Before the start it counts the seconds to the start: a race of five minutes
-/// was planned as one of three seconds.
+/// was planned as one of three seconds. And when the five are over it counts
+/// how long the leader has to come round, three minutes more.
 fn time_left_of(g: &[u8]) -> f32 {
-    if has_not_begun(g) {
+    let phase = text_at(g, gx::PHASE, NAME);
+    if !phase.is_empty() && phase != "Session" {
         return 0.0;
     }
     match i32_at(g, gx::TOTAL_LAPS) {

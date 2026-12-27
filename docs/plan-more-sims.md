@@ -303,6 +303,9 @@ playable since then**; the pages are in `tests_suite/src/assetto_corsa_evo_pages
   start is what tells it: the phase says `Start_Spawn_On_Position` and
   `Start_Countdown_Lights_On`, where every other session begins with
   `Waiting_For_Start`. A quick race is called "Race" on the static page.
+- **`time_left` is not always the time left.** It counts to the start on the
+  grid, and in `Overtime_Waiting_For_Leader` how long the leader has to finish.
+  It is the session's only in the phase `Session`.
 - **Not seen yet:** another car's class, rain, a pit stop with work done, more
   than one player.
 
