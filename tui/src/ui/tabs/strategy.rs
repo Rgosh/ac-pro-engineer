@@ -251,7 +251,7 @@ fn render_fuel_calculator(
         Row::new(vec![
             Cell::from("Fuel Rem.".tr_lang(lang).to_string()),
             Cell::from(format!("{:.1} L", current_fuel))
-                .style(Style::default().fg(get_fuel_color(app.engineer.stats.fuel_laps_remaining))),
+                .style(Style::default().fg(get_fuel_color(&app.engineer.stats))),
         ]),
         Row::new(vec![
             Cell::from("Fuel Needed".tr_lang(lang).to_string()),
@@ -506,6 +506,11 @@ fn render_environment(
             .style(Style::default().fg(Color::DarkGray))
     };
 
+    let degrees = |c: f32, colour: Color| {
+        let said = fmt.format_temp_prec(c, 1);
+        let (said, colour) = crate::ui::widgets::or_dash(c, said, colour);
+        Cell::from(said).style(Style::default().fg(colour))
+    };
     let rows = vec![
         Row::new(vec![
             Cell::from("Track Grip".tr_lang(lang).to_string()),
@@ -513,13 +518,11 @@ fn render_environment(
         ]),
         Row::new(vec![
             Cell::from("Air Temp".tr_lang(lang).to_string()),
-            Cell::from(fmt.format_temp_prec(phys.air_temp_c, 1))
-                .style(Style::default().fg(Color::Cyan)),
+            degrees(phys.air_temp_c, Color::Cyan),
         ]),
         Row::new(vec![
             Cell::from("Road Temp".tr_lang(lang).to_string()),
-            Cell::from(fmt.format_temp_prec(phys.road_temp_c, 1))
-                .style(Style::default().fg(Color::Yellow)),
+            degrees(phys.road_temp_c, Color::Yellow),
         ]),
         Row::new(vec![
             Cell::from("Wind Spd".tr_lang(lang).to_string()),
@@ -543,8 +546,11 @@ fn render_environment(
     f.render_widget(table, inner);
 }
 
-fn get_fuel_color(laps: f32) -> Color {
-    if laps > 3.0 {
+fn get_fuel_color(stats: &ac_core::engineer::EngineerStats) -> Color {
+    let laps = stats.fuel_laps_remaining;
+    if stats.fuel_consumption_rate <= 0.0 {
+        Color::White
+    } else if laps > 3.0 {
         Color::Green
     } else if laps > 1.5 {
         Color::Yellow

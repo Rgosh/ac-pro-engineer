@@ -1813,7 +1813,15 @@ impl AppState {
         }
         self.drop_an_uncounted_lap(session.track_position);
 
-        if (session.status.is_on_track() || self.is_demo_mode)
+        let driven = matches!(session.status, Status::Live | Status::Paused);
+        if !driven && !self.is_demo_mode && car.speed_kmh > 20.0 {
+            // The game's own driver has the car, or a replay is on. What is
+            // left of the lap after that is a lap joined halfway.
+            self.current_lap_cars.clear();
+            self.current_lap_sessions.clear();
+            self.uncounted_line = None;
+        }
+        if (driven || self.is_demo_mode)
             && (car.speed_kmh > 1.0 || car.rpm > 1000)
             && self.current_lap_cars.len() < 36000
         {
@@ -2098,6 +2106,11 @@ impl AppState {
             // a file nobody writes — the panel waited for a car that was on
             // track until somebody restarted this program. Nothing else is
             // thrown away: a new session announces itself when it arrives.
+            //
+            // One that waits on a port says it only when its game has closed.
+            if source.listens() {
+                self.disconnect();
+            }
             self.source = None;
             self.is_connected = false;
             self.publish_overlay_idle();
@@ -2420,7 +2433,7 @@ impl AppState {
         let Some(reading) = self.relay_source.as_mut().and_then(|source| source.poll()) else {
             // Refused — another game's pages, or pages made again. The next
             // tick opens them afresh.
-            self.relay_source = None;
+            self.relay_source = self.relay_source.take().filter(|source| source.listens());
             return;
         };
         if reading.car_is_loaded() {
@@ -2624,16 +2637,25 @@ impl AppState {
     }
 
     pub fn connect_memory(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.source.is_none() {
+        if self.source.is_none() || !self.is_connected {
             let backend = self
                 .game
                 .backend()
                 .ok_or("this build cannot read the selected game")?;
-            let mut source = (backend.connect)()?;
+            let mut source = match self.source.take() {
+                Some(waiting) if waiting.listens() => waiting,
+                _ => (backend.connect)()?,
+            };
             // One reading before anything is believed: connecting only proves
             // the mappings exist, and on Linux they can exist with nothing in
             // them yet — the bridge creates them before the game has published.
             let Some(reading) = source.poll() else {
+                // A port has to stay open for something to arrive at it, and
+                // a game that has not sent yet is no error.
+                if source.listens() {
+                    self.source = Some(source);
+                    return Ok(());
+                }
                 return Err(format!("connected to {} but read nothing", self.game.name).into());
             };
 

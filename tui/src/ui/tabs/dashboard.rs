@@ -28,6 +28,13 @@ fn render_waiting_panel(f: &mut Frame<'_>, area: Rect, app: &AppState, title: &s
         }
     }
 
+    if app.game.id == ac_core::games::beamng::GAME_ID
+        && let Some(problem) = ac_core::games::beamng::protocol::problem_here()
+    {
+        message.push_str("\n\n");
+        message.push_str(problem.describe().tr(is_ru));
+    }
+
     let block = Block::default()
         .title(format!(" {} ", title))
         .borders(Borders::ALL)
@@ -294,7 +301,8 @@ fn render_central_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
         render_simple_tile(f, row2[0], "MAP", "—".to_string(), Color::DarkGray);
     }
 
-    render_simple_tile(f, row2[1], "BIAS", format!("{:.1}%", bias), Color::Cyan);
+    let (said, colour) = super::super::widgets::or_dash(bias, format!("{:.1}%", bias), Color::Cyan);
+    render_simple_tile(f, row2[1], "BIAS", said, colour);
 }
 
 fn render_status_tile(
@@ -437,7 +445,7 @@ fn render_info_panel(f: &mut Frame<'_>, area: Rect, app: &AppState) {
             ),
             Span::styled(
                 format!("{:.1} L", phys.fuel_litres),
-                Style::default().fg(get_fuel_color(app.engineer.stats.fuel_laps_remaining)),
+                Style::default().fg(get_fuel_color(&app.engineer.stats)),
             ),
         ]),
     ];
@@ -561,8 +569,12 @@ fn get_pressure_color(press: f32) -> Color {
 fn get_wear_color(wear: f32) -> Color {
     super::super::widgets::get_wear_color(wear)
 }
-fn get_fuel_color(laps: f32) -> Color {
-    if laps < 2.0 {
+/// White until a lap has said what one costs: a full tank was red until then.
+fn get_fuel_color(stats: &ac_core::engineer::EngineerStats) -> Color {
+    let laps = stats.fuel_laps_remaining;
+    if stats.fuel_consumption_rate <= 0.0 {
+        Color::White
+    } else if laps < 2.0 {
         Color::Red
     } else if laps < 5.0 {
         Color::Yellow
