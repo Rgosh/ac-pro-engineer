@@ -862,6 +862,44 @@ impl Track {
     }
 }
 
+/// Assetto Corsa EVO, 27 December: the time ran out, the race was begun again
+/// from the pits, and the plan was still the old one's.
+#[test]
+fn a_race_begun_again_is_planned_again() {
+    let mut race = Track::new(0, 60.0, Typed::default());
+    let length = |race: &Track| match race.planner.board().unwrap().facts.length {
+        Some((Length::Time { seconds, .. }, _)) => seconds,
+        _ => 0.0,
+    };
+    race.reading.session.session_time_left_ms = 1_800_000.0;
+    race.look();
+    assert_eq!(length(&race), 1_800.0);
+    race.reading.session.in_pit_lane = true;
+    race.reading.car.speed_kmh = 0.0;
+    race.reading.session.session_time_left_ms = 1_500_000.0;
+    race.look();
+    assert_eq!(length(&race), 1_800.0, "not from inside a stop");
+    race.reading.session.in_pit_lane = false;
+    race.reading.session.session_time_left_ms = 1_799_000.0;
+    race.look();
+    assert_eq!(length(&race), 1_799.0);
+    race.reading.session.session_time_left_ms = 0.0;
+    race.look();
+    race.reading.session.session_time_left_ms = 1_800_000.0;
+    race.look();
+    assert_eq!(length(&race), 1_800.0);
+
+    // Opened when the time had run out, standing in the pits.
+    let mut late = Track::new(0, 60.0, Typed::default());
+    late.reading.session.in_pit_lane = true;
+    late.reading.car.speed_kmh = 0.0;
+    late.look();
+    late.reading.session.in_pit_lane = false;
+    late.reading.session.session_time_left_ms = 300_000.0;
+    late.look();
+    assert_eq!(length(&late), 300.0);
+}
+
 #[test]
 fn a_race_driven_to_the_plan_holds_and_calls_its_stop_once() {
     let typed = Typed {

@@ -121,6 +121,8 @@ All notable changes to this project will be documented in this file.
   tyres are not measured; they are a dash.
 - **Assetto Corsa EVO: a race on time in a race weekend is a race.** It read as
   a practice, and the plan and the fuel to the finish with it.
+- **A race begun again has a plan of its own.** Restarted from the pits on its
+  first lap, it went on with the plan of the one before.
 - Automobilista 2: bump and rebound of the dampers were the other way about.
 - Wheels off the track are a dash, and not nought, in a game that does not
   count them: Competizione and Assetto Corsa EVO.

@@ -164,6 +164,8 @@ struct Race {
     rolling: bool,
     /// The game has shown a race clock, so its running out is the end.
     clock: bool,
+    /// What was left on it when it was last read, in milliseconds.
+    left_ms: f32,
     stops_done: u32,
     /// The lap this stint began on, and the one its tyres were fitted on.
     stint_from: u32,
@@ -183,6 +185,9 @@ struct Agreed {
     typed: Typed,
     rolling: bool,
 }
+
+/// A race clock that has gained more than this is another race's.
+const RESTARTED_MS: f32 = 10_000.0;
 
 /// The race plan as a front end holds it.
 #[derive(Debug, Default)]
@@ -281,12 +286,20 @@ impl Planner {
         let done = now.session.completed_laps.max(0);
         let fuel = now.car.fuel_litres;
         let tread = tread(now);
+        let left_ms = now.session.session_time_left_ms;
         let same = self.race.as_ref().is_some_and(|race| {
             race.car == now.fixed.car_model
                 && race.track == now.fixed.track
                 && done >= race.laps_done
+                // On the first lap a race begun again has done no fewer laps,
+                // and is told by its clock, which only runs down.
+                && !(done == 0 && left_ms > race.left_ms + RESTARTED_MS)
         });
         if !same {
+            // From the pits the car may still be standing, and a plan is not
+            // worked out again there.
+            self.asked = None;
+            self.board = None;
             self.race = Some(Race {
                 car: now.fixed.car_model.clone(),
                 track: now.fixed.track.clone(),
@@ -294,6 +307,7 @@ impl Planner {
                 joined_late: done > 0,
                 rolling: done > 0,
                 clock: false,
+                left_ms,
                 stops_done: 0,
                 stint_from: done as u32,
                 tyres_from: 0,
@@ -310,7 +324,8 @@ impl Planner {
         };
         race.laps_done = done;
         race.rolling |= now.car.speed_kmh > 10.0;
-        race.clock |= now.session.total_laps <= 0 && now.session.session_time_left_ms > 0.0;
+        race.clock |= now.session.total_laps <= 0 && left_ms > 0.0;
+        race.left_ms = left_ms;
         let still = now.car.speed_kmh < 3.0;
         if fuel > race.lowest_fuel + REFUELLED_L {
             race.refuelled = true;
