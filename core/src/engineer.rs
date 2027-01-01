@@ -208,7 +208,7 @@ pub struct Engineer {
     last_position: f32,
     /// The line was passed and no lap was counted for it yet: the tank and the
     /// tread there, and the seconds since.
-    uncounted_line: Option<(f32, [f32; 4], f32)>,
+    uncounted_line: Option<(f32, Option<f32>, [f32; 4], f32)>,
 }
 
 /// How long a game may take to count a lap after the line. Past it, it is not
@@ -259,6 +259,11 @@ pub struct EngineerStats {
     /// A program started halfway round Spa measured half a lap's fuel, called
     /// it a lap, and promised twice the laps the tank had in it.
     pub fuel_from_the_line: bool,
+    /// The same two of a hybrid's energy, where the car has such a rule.
+    pub recent_energy_per_lap: Vec<f32>,
+    pub energy_at_lap_start: Option<f32>,
+    /// Whether it is the energy that runs out first, and not the tank.
+    pub energy_ends_first: bool,
     pub current_delta: f32,
     pub predicted_lap_time: f32,
     pub low_speed_rake: f32,
@@ -422,6 +427,9 @@ impl EngineerStats {
             recent_fuel_per_lap: Vec::new(),
             fuel_at_lap_start: 0.0,
             fuel_from_the_line: false,
+            recent_energy_per_lap: Vec::new(),
+            energy_at_lap_start: None,
+            energy_ends_first: false,
             current_delta: 0.0,
             predicted_lap_time: 0.0,
             low_speed_rake: 0.0,
@@ -935,9 +943,9 @@ pub(crate) const DISC_CRITICAL_MM: f32 = 27.5;
 
 /// A braked wheel turning at less than this part of the road's speed is locked:
 /// a tyre at its best under the brakes turns at nine tenths of it or so.
-const LOCKED_BELOW: f32 = 0.5;
+pub(crate) const LOCKED_BELOW: f32 = 0.5;
 /// ...and a driven one above this is spinning.
-const SPINNING_ABOVE: f32 = 1.15;
+pub(crate) const SPINNING_ABOVE: f32 = 1.15;
 
 /// Whether this wheel is locked under the brakes this instant.
 ///
@@ -961,6 +969,10 @@ pub fn spinning(car: &Car, wheel: usize) -> bool {
             Some(turning) => turning[wheel] > SPINNING_ABOVE,
             None => car.wheel_slip[wheel] > 0.15,
         }
+}
+
+fn mean_of(laps: &[f32]) -> Option<f32> {
+    (!laps.is_empty()).then(|| laps.iter().sum::<f32>() / laps.len() as f32)
 }
 
 impl Engineer {
@@ -1345,9 +1357,12 @@ impl Engineer {
             }
             if crossed_the_line && self.stats.fuel_from_the_line {
                 self.record_fuel_for_completed_lap(car.fuel_litres);
+                self.record_energy_for_completed_lap(car.energy);
             } else {
                 self.stats.recent_fuel_per_lap.clear();
                 self.stats.fuel_at_lap_start = car.fuel_litres;
+                self.stats.recent_energy_per_lap.clear();
+                self.stats.energy_at_lap_start = car.energy;
             }
             let from_the_line = crossed_the_line || at_the_line(session);
             self.stats.fuel_from_the_line = from_the_line;
@@ -1404,9 +1419,10 @@ impl Engineer {
         if car.speed_kmh > 40.0 {
             let front_slip = car.wheel_slip[0].max(car.wheel_slip[1]);
             let rear_slip = car.wheel_slip[2].max(car.wheel_slip[3]);
+            let past = self.capabilities.past_its_best(0.15);
 
             if !self.front_unseen()
-                && front_slip > 0.15
+                && front_slip > past
                 && front_slip > rear_slip + 0.05
                 && car.steer_angle.abs() > 0.15
             {
@@ -1416,7 +1432,7 @@ impl Engineer {
                 if excess > self.stats.current_excess_steer {
                     self.stats.current_excess_steer = excess;
                 }
-            } else if rear_slip > 0.15 && rear_slip > front_slip + 0.05 {
+            } else if rear_slip > past && rear_slip > front_slip + 0.05 {
                 self.stats.oversteer_frames += ticks_norm;
             }
         } else if self.stats.scrubbing_frames > 0 && self.stats.scrubbing_frames < 45 {
@@ -1445,6 +1461,16 @@ impl Engineer {
                 self.stats.fuel_consumption_rate = 0.0;
                 self.stats.fuel_laps_remaining = 0.0;
             }
+        }
+
+        // A hybrid stops when either is gone.
+        let energy_laps = car.energy.zip(mean_of(&self.stats.recent_energy_per_lap));
+        let energy_laps = energy_laps.map(|(left, per_lap)| left / per_lap);
+        let fuel_laps = self.stats.fuel_laps_remaining;
+        self.stats.energy_ends_first =
+            energy_laps.is_some_and(|laps| fuel_laps <= 0.0 || laps < fuel_laps);
+        if let Some(laps) = energy_laps.filter(|_| self.stats.energy_ends_first) {
+            self.stats.fuel_laps_remaining = laps;
         }
 
         self.stats.current_delta = car.reference_delta_s;
@@ -1507,13 +1533,14 @@ impl Engineer {
         if session.completed_laps != self.stats.last_lap_count {
             self.uncounted_line = None;
         } else if was > 0.9 && session.track_position < 0.1 {
-            self.uncounted_line = Some((car.fuel_litres, car.tyre_wear, 0.0));
-        } else if let Some((fuel, wear, since_s)) = self.uncounted_line {
+            self.uncounted_line = Some((car.fuel_litres, car.energy, car.tyre_wear, 0.0));
+        } else if let Some((fuel, energy, wear, since_s)) = self.uncounted_line {
             let since_s = since_s + dt_s;
-            self.uncounted_line = Some((fuel, wear, since_s));
+            self.uncounted_line = Some((fuel, energy, wear, since_s));
             if since_s >= COUNTED_BY_S {
                 self.uncounted_line = None;
                 self.stats.fuel_at_lap_start = fuel;
+                self.stats.energy_at_lap_start = energy;
                 self.stats.fuel_from_the_line = true;
                 self.start_tyre_stint(wear);
                 self.stats.wear_from_the_line = true;
@@ -1530,11 +1557,23 @@ impl Engineer {
 
     /// Average fuel burn over the laps measured so far, if there are any.
     fn measured_fuel_per_lap(&self) -> Option<f32> {
-        if self.stats.recent_fuel_per_lap.is_empty() {
-            return None;
+        mean_of(&self.stats.recent_fuel_per_lap)
+    }
+
+    /// As [`record_fuel_for_completed_lap`](Self::record_fuel_for_completed_lap),
+    /// of the energy: a stop gives it back, and the laps before it are dropped.
+    fn record_energy_for_completed_lap(&mut self, now: Option<f32>) {
+        let before = std::mem::replace(&mut self.stats.energy_at_lap_start, now);
+        let used = before.zip(now).map(|(before, now)| before - now);
+        let laps = &mut self.stats.recent_energy_per_lap;
+        match used {
+            Some(used) if used > 0.0 => laps.push(used),
+            Some(0.0) => {}
+            _ => laps.clear(),
         }
-        let sum: f32 = self.stats.recent_fuel_per_lap.iter().sum();
-        Some(sum / self.stats.recent_fuel_per_lap.len() as f32)
+        if laps.len() > FUEL_HISTORY_LAPS {
+            laps.remove(0);
+        }
     }
 
     /// Note how much fuel the lap that just ended consumed.
@@ -1580,6 +1619,9 @@ impl Engineer {
     pub fn reset_fuel_tracking(&mut self) {
         self.stats.recent_fuel_per_lap.clear();
         self.stats.fuel_at_lap_start = 0.0;
+        self.stats.recent_energy_per_lap.clear();
+        self.stats.energy_at_lap_start = None;
+        self.stats.energy_ends_first = false;
         // The next reading is the first of its session, whatever lap it is on:
         // kept, the old count made a session joined mid-lap look like a lap
         // that had just been finished.
@@ -3116,7 +3158,10 @@ impl Engineer {
                 category: "Fuel".tr(ru).to_string(),
                 severity: Severity::Critical,
                 message: tr_fmt(
-                    "Fuel left for {0} laps",
+                    match self.stats.energy_ends_first {
+                        true => "Energy left for {0} laps",
+                        false => "Fuel left for {0} laps",
+                    },
                     ru,
                     &[&format!("{:.1}", self.stats.fuel_laps_remaining)],
                 ),
@@ -5380,6 +5425,41 @@ mod tests {
             "45 L at 2.5 L/lap is 18 laps, got {}",
             engineer.stats.fuel_laps_remaining
         );
+    }
+
+    /// A Hypercar's stint is over when its energy is, with fuel in the tank.
+    #[test]
+    fn a_hybrid_is_told_the_laps_its_energy_has_left() {
+        let config = AppConfig::default();
+        let mut engineer = engineer_reading_a_complete_game(&config);
+        let info = crate::session_info::SessionInfo::default();
+        let session = |laps| Session {
+            completed_laps: laps,
+            ..Default::default()
+        };
+        let car = |fuel, energy| Car {
+            fuel_litres: fuel,
+            energy,
+            speed_kmh: 120.0,
+            ..Default::default()
+        };
+        engineer.update(&car(50.0, Some(0.20)), &session(0), &info);
+        engineer.update(&car(47.0, Some(0.16)), &session(1), &info);
+        engineer.update(&car(44.0, Some(0.12)), &session(2), &info);
+        let laps = engineer.stats.fuel_laps_remaining;
+        assert!((laps - 3.0).abs() < 0.01, "{laps}");
+        assert!(engineer.stats.energy_ends_first);
+
+        // A stop gives it all back, and there is nothing to count by yet but
+        // the fuel.
+        engineer.update(&car(41.0, Some(1.0)), &session(3), &info);
+        let laps = engineer.stats.fuel_laps_remaining;
+        assert!((laps - 41.0 / 3.0).abs() < 0.01, "{laps}");
+        assert!(!engineer.stats.energy_ends_first);
+
+        // A car with no such rule is counted by its tank, as ever.
+        engineer.update(&car(38.0, None), &session(4), &info);
+        assert!(!engineer.stats.energy_ends_first);
     }
 
     /// **Practice has no finish to run short of.**

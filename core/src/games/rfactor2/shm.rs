@@ -159,11 +159,7 @@ impl Memory {
             .ok_or("rFactor 2 publishes no telemetry for the player's car")?;
         // Each list from one untorn look at its page. The telemetry's own copy
         // of the driver's car is a moment older than these at the most.
-        let track_length = f64::from_le_bytes(
-            info[info::LAP_DIST..info::LAP_DIST + 8]
-                .try_into()
-                .unwrap_or_default(),
-        );
+        let round = others::Round::of(&info);
         let around = stable(self.scoring_mem.bytes(), |scored| {
             stable(self.telemetry_mem.bytes(), |timed| {
                 Some(others::around_of(
@@ -174,7 +170,7 @@ impl Memory {
                     )?,
                     listed(timed, telemetry::NUM_VEHICLES, telemetry::VEHICLES)?,
                     &telemetry,
-                    track_length,
+                    round,
                 ))
             })
         });

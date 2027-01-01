@@ -403,7 +403,7 @@ impl Planner {
             laps_done: done,
             fuel_l: race
                 .rolling
-                .then(|| f64::from(now.car.fuel_litres) + round * burn),
+                .then(|| facts.litres_to_use(now) + round * burn),
             tyre_age: done.saturating_sub(race.tyres_from),
             tread_pct: tread(now),
             stint_s: f64::from(stint_laps) * facts.lap_s.map_or(0.0, |lap| lap.value),

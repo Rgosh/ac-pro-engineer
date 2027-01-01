@@ -1452,3 +1452,35 @@ fn no_stop_is_planned_by_another_games_wear() {
     let typed = planned(&config, true, None);
     assert_eq!(typed, (from(70.0, Source::Settings), true, false));
 }
+
+/// A Hypercar at Monza: the tank is good for thirty laps, and the energy the
+/// rule allows for twenty-seven.
+#[test]
+fn a_hybrids_stint_ends_with_its_energy() {
+    let laps: Vec<LapData> = (1..=4)
+        .map(|number| LapData {
+            energy_used: 0.037,
+            ..lap(number, 104_000, 3.0)
+        })
+        .collect();
+    let mut reading = Reading::default();
+    reading.fixed.max_fuel_litres = 90.0;
+    reading.car.fuel_litres = 90.0;
+    reading.car.energy = Some(1.0);
+    let ask = |reading: &Reading| facts::gather(Some(reading), &laps, &Typed::default(), &SETTINGS);
+    let facts = ask(&reading);
+    let tank = facts.tank_l.map_or(0.0, |known| known.value);
+    assert!((tank - 3.0 / 0.037).abs() < 0.01, "{tank}");
+    let fuel = facts.lasts(&reading).fuel.expect("laps");
+    assert!((fuel - 27.027).abs() < 0.01, "{fuel}");
+
+    // With little in the tank it is the tank again.
+    reading.car.fuel_litres = 30.0;
+    let fuel = ask(&reading).lasts(&reading).fuel.expect("laps");
+    assert!((fuel - 10.0).abs() < 0.01, "{fuel}");
+
+    // And a car with no such rule has its whole tank.
+    reading.car.energy = None;
+    let facts = ask(&reading);
+    assert_eq!(facts.tank_l.map(|known| known.value), Some(90.0));
+}

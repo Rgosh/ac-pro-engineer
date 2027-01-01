@@ -37,5 +37,14 @@ pub mod vehicle {
     pub const TC: usize = 750;
     pub const TC_CUT: usize = 754;
     pub const ABS: usize = 756;
+    /// How many settings the ABS has, its own number aside: nought on a car
+    /// that has no ABS, whose [`ABS_ACTIVE`] is still set under the brakes.
+    pub const ABS_SETTINGS: usize = 757;
     pub const MOTOR_MAP: usize = 758;
+    /// What is left of the stint's energy, a float, 1 to 0: 0 on every car
+    /// the rule is not for. Seen falling by 0.037 a lap of Monza in a Cadillac
+    /// whose tank would have gone three laps further.
+    pub const ENERGY_LEFT: usize = 776;
+    /// The car's own name, thirty characters.
+    pub const MODEL: usize = 796;
 }

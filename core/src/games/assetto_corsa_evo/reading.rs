@@ -3,7 +3,9 @@
 use super::layout::{fixed as fx, graphics as gx, physics as ph};
 use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::page::{f32_at, f32s_at, i32_at, text_at, u8_at, u32_at};
-use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status, leaning_in};
+use crate::games::reading::{
+    Car, Fixed, Name, Reading, Session, SessionKind, Status, leaning_in, turning_of,
+};
 
 /// Every name on these pages is 33 bytes, terminator included.
 const NAME: usize = 33;
@@ -74,6 +76,7 @@ fn car_of(p: &[u8], g: &[u8]) -> Car {
         fuel_litres: f32_at(p, ph::FUEL),
         acc_g: f32s_at(p, ph::ACC_G),
         wheel_slip: f32s_at(p, ph::WHEEL_SLIP),
+        wheel_turning: turning_of(f32s_at(p, ph::SLIP_RATIO)),
         wheel_load: f32s_at(p, ph::WHEEL_LOAD),
         tyre_pressure_psi: f32s_at(p, ph::TYRE_PRESSURE),
         tyre_core_temp_c: f32s_at(p, ph::TYRE_CORE_TEMP),
@@ -351,6 +354,7 @@ pub mod tests {
         floats(&mut p, 44, &[1.5, 1.0, -2.0]);
         floats(&mut p, 268, &[0.05, 0.06]);
         floats(&mut p, 568, &[0.5, 0.25, 55.0]);
+        floats(&mut p, 640, &[-1.0, -0.5, 0.0, 0.25]);
         floats(&mut p, 740, &[0.03, 0.029, 0.028, 0.027]);
         for (at, first) in [
             (56, 1.0),
@@ -387,6 +391,7 @@ pub mod tests {
                 fuel_litres: 40.0,
                 acc_g: [1.5, 1.0, -2.0],
                 wheel_slip: wheels(1.0),
+                wheel_turning: Some([0.0, 0.5, 1.0, 1.25]),
                 wheel_load: wheels(11.0),
                 tyre_pressure_psi: wheels(21.0),
                 tyre_core_temp_c: wheels(31.0),

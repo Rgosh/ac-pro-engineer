@@ -394,6 +394,7 @@ fn test_24_theoretical_best_lap_calculation() {
         avg_pressure: Some(27.5),
         min_corner_speed_avg: 80.0,
         fuel_used: 2.0,
+        energy_used: 0.0,
         gear_shifts: 30,
         peak_lat_g: 2.0,
         peak_brake_g: 3.0,

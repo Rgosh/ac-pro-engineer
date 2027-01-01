@@ -420,6 +420,7 @@ fn is_finite(point: &TelemetryPoint) -> bool {
         brake_pad_mm,
         wheel_load,
         wheel_slip,
+        wheel_turning,
         suspension_travel,
         camber_rad,
         ride_height_m,
@@ -450,6 +451,7 @@ fn is_finite(point: &TelemetryPoint) -> bool {
     numbers
         .iter()
         .chain(corners.iter().flatten())
+        .chain(wheel_turning.iter().flatten())
         .chain(&ride_height_m)
         .chain(&[
             vertical_g,

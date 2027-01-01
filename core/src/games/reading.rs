@@ -237,6 +237,11 @@ pub struct Car {
     /// Radians, signed; negative is left on AC's convention.
     pub steer_angle: f32,
     pub fuel_litres: f32,
+    /// What is left of the energy a hybrid prototype may use before its next
+    /// stop, 0..1. `None` for a car with no such rule. It usually runs out
+    /// before the tank does, and it ends a stint in the same way.
+    #[serde(default)]
+    pub energy: Option<f32>,
 
     /// `[lateral, vertical, longitudinal]`, in g. **Positive is to the left**,
     /// upwards and forwards: a right-hander reads negative in every game, and
@@ -677,6 +682,16 @@ impl Reading {
         }
         self
     }
+}
+
+/// How fast each tyre turns against the road, from its slip ratio: -1 is a
+/// locked wheel. Four noughts are a car standing still, or a game that does
+/// not say.
+pub(crate) fn turning_of(slip_ratio: [f32; 4]) -> Option<[f32; 4]> {
+    slip_ratio
+        .iter()
+        .any(|slip| *slip != 0.0)
+        .then(|| slip_ratio.map(|slip| 1.0 + slip))
 }
 
 /// The camber of a game that has the two sides mirrored, on the program's own

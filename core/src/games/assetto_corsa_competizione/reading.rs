@@ -21,7 +21,7 @@
 
 use super::structs::{AccGraphics, AccPhysics, AccStatic};
 use crate::games::around::{Around, Facing, OtherCar};
-use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status};
+use crate::games::reading::{Car, Fixed, Name, Reading, Session, SessionKind, Status, turning_of};
 
 /// ACC's `AC_STATUS`, which is Assetto Corsa's unchanged.
 fn status_of(raw: i32) -> Status {
@@ -70,14 +70,14 @@ fn car_of(p: &AccPhysics, g: &AccGraphics) -> Car {
         clutch: p.clutch,
         steer_angle: p.steer_angle,
         fuel_litres: p.fuel,
+        energy: None,
 
         acc_g: p.acc_g,
 
         wheel_slip: p.wheel_slip,
         // Not published: `wheel_load` is zero for the whole session, so the
         // load ratio on every screen is zero rather than wrong.
-        // Its own wheel speeds have not been checked against a recorded lap yet.
-        wheel_turning: None,
+        wheel_turning: turning_of(p.slip_ratio),
         wheel_load: p.wheel_load,
         tyre_pressure_psi: p.wheel_pressure,
         // Not published either, and this one is dangerous: the default is

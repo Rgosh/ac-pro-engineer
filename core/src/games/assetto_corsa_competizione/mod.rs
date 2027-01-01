@@ -114,6 +114,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     other_cars: true,
     wheel_slip: true,
     front_slide: true,
+    slip_of_grip: true,
     steering: true,
     force_feedback: true,
     // In the layout, and never moved over the recorded stint.

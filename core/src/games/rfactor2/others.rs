@@ -10,7 +10,8 @@
 //! Le Mans Ultimate keeps the same entries at other places on one page, so
 //! this takes the lists and not the pages.
 
-use super::layout::{MAX_VEHICLES, scoring_vehicle as sv, vehicle as vt};
+use super::layout::{MAX_VEHICLES, info, scoring_vehicle as sv, vehicle as vt};
+use super::reading::gone_since;
 use crate::games::around::{Around, Facing, OtherCar};
 use crate::games::page::{f64_at, i32_at, ms_of, text_at, u8_at};
 use crate::games::reading::Name;
@@ -24,7 +25,7 @@ pub fn cars_of(
     (scoring, scored): (&[u8], i32),
     (telemetry, timed): (&[u8], i32),
     player: i32,
-    track_length_m: f64,
+    round: Round,
 ) -> Vec<OtherCar> {
     let count = |said: i32| said.clamp(0, MAX_VEHICLES as i32) as usize;
     let placed: Vec<&[u8; vt::SIZE]> = telemetry
@@ -42,12 +43,13 @@ pub fn cars_of(
         .map(|car| {
             let id = i32_at(car, sv::ID);
             let moving = placed.iter().find(|t| i32_at(**t, vt::ID) == id);
-            car_of(car, moving.map(|t| t.as_slice()), track_length_m)
+            car_of(car, moving.map(|t| t.as_slice()), round)
         })
         .collect()
 }
 
-fn car_of(car: &[u8], moving: Option<&[u8]>, track_length_m: f64) -> OtherCar {
+fn car_of(car: &[u8], moving: Option<&[u8]>, round: Round) -> OtherCar {
+    let track_length_m = round.length_m;
     let three = |t: &[u8], at: usize| [0, 8, 16].map(|axis| f64_at(t, at + axis) as f32);
     let some_lap = |at: usize| Some(ms_of(f64_at(car, at))).filter(|&ms| ms > 0);
     OtherCar {
@@ -61,8 +63,11 @@ fn car_of(car: &[u8], moving: Option<&[u8]>, track_length_m: f64) -> OtherCar {
         class_place: None,
         // Negative before the line on an out lap, as the driver's own is.
         track_position: (track_length_m > 0.0).then(|| {
-            let round = f64_at(car, sv::LAP_DIST).rem_euclid(track_length_m);
-            (round / track_length_m).clamp(0.0, 1.0) as f32
+            // Moved on as the driver's own is, or every gap would be wrong by
+            // what one of the two had gone.
+            let since = moving.map_or(0.0, |t| gone_since(round.scored_at_s, t));
+            let place = (f64_at(car, sv::LAP_DIST) + since).rem_euclid(track_length_m);
+            (place / track_length_m).clamp(0.0, 1.0) as f32
         }),
         // Exactly the origin is an entry nobody has filled.
         position_m: moving
@@ -99,15 +104,31 @@ pub fn facing_of(telemetry: &[u8]) -> Option<Facing> {
     )
 }
 
+/// The lap the distances are of, and when the scoring took them.
+#[derive(Debug, Clone, Copy)]
+pub struct Round {
+    pub length_m: f64,
+    pub scored_at_s: f64,
+}
+
+impl Round {
+    pub fn of(info: &[u8]) -> Self {
+        Self {
+            length_m: f64_at(info, info::LAP_DIST),
+            scored_at_s: f64_at(info, info::CURRENT_ET),
+        }
+    }
+}
+
 /// Both of the above.
 pub fn around_of(
     scoring: (&[u8], i32),
     telemetry: (&[u8], i32),
     player: &[u8],
-    track_length_m: f64,
+    round: Round,
 ) -> Around {
     Around {
-        cars: cars_of(scoring, telemetry, i32_at(player, vt::ID), track_length_m),
+        cars: cars_of(scoring, telemetry, i32_at(player, vt::ID), round),
         facing: facing_of(player),
         beside: None,
     }
@@ -119,6 +140,31 @@ mod tests {
 
     fn put<const N: usize>(list: &mut [u8], at: usize, bytes: [u8; N]) {
         list[at..at + N].copy_from_slice(&bytes);
+    }
+
+    fn lap_of(length_m: f64) -> Round {
+        Round {
+            length_m,
+            scored_at_s: 0.0,
+        }
+    }
+
+    /// The scoring's place is a fifth of a second old, and the driver's own is
+    /// moved on by it.
+    #[test]
+    fn a_rival_is_moved_on_to_now() {
+        let (scoring, mut telemetry) = lists(5);
+        for t in 0..5 {
+            put(&mut telemetry, t * 1888 + 12, 60.2f64.to_le_bytes());
+        }
+        let round = Round {
+            length_m: 1000.0,
+            scored_at_s: 60.0,
+        };
+        let cars = cars_of((&scoring, 5), (&telemetry, 5), 12, round);
+        let car = cars.iter().find(|car| car.id == 13).expect("the fourth");
+        let place = car.track_position.expect("a place");
+        assert!((place - 0.31).abs() < 1e-5, "{place}");
     }
 
     /// `count` cars on both lists with ids from 10, the telemetry in the
@@ -151,17 +197,17 @@ mod tests {
     fn a_full_page_is_every_car_but_the_drivers() {
         let (scoring, telemetry) = lists(MAX_VEHICLES);
         for said in [MAX_VEHICLES as i32, i32::MAX] {
-            let cars = cars_of((&scoring, said), (&telemetry, said), 12, 5000.0);
+            let cars = cars_of((&scoring, said), (&telemetry, said), 12, lap_of(5000.0));
             assert_eq!(cars.len(), MAX_VEHICLES - 1);
             assert!(cars.iter().all(|car| car.id != 12));
         }
-        assert!(cars_of((&scoring, -1), (&telemetry, -1), 12, 5000.0).is_empty());
+        assert!(cars_of((&scoring, -1), (&telemetry, -1), 12, lap_of(5000.0)).is_empty());
     }
 
     #[test]
     fn one_car_is_put_together_from_both_lists_by_its_id() {
         let (scoring, telemetry) = lists(5);
-        let cars = cars_of((&scoring, 5), (&telemetry, 5), 12, 1000.0);
+        let cars = cars_of((&scoring, 5), (&telemetry, 5), 12, lap_of(1000.0));
         let car = cars.iter().find(|car| car.id == 13).expect("the fourth");
         assert_eq!(car.name.as_str(), "Driver");
         assert_eq!(car.class.as_str(), "LMP2");
@@ -181,7 +227,7 @@ mod tests {
     #[test]
     fn a_car_only_one_page_has_is_not_at_the_origin() {
         let (scoring, telemetry) = lists(5);
-        let cars = cars_of((&scoring, 5), (&telemetry, 0), 12, 0.0);
+        let cars = cars_of((&scoring, 5), (&telemetry, 0), 12, lap_of(0.0));
         assert_eq!(cars.len(), 4);
         assert!(cars.iter().all(|car| car.position_m.is_none()
             && car.speed_kmh.is_none()

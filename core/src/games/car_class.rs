@@ -532,6 +532,17 @@ fn in_words(name: &str) -> Option<CarClass> {
             "ferrari 499p",
             "porsche 919",
             "audi r18",
+            // Le Mans Ultimate's, which are named as the makers name them.
+            "cadillac v series",
+            "porsche 963",
+            "toyota gr010",
+            "peugeot 9x8",
+            "vanwall 680",
+            "glickenhaus scg007",
+            "oreca 07",
+            "lamborghini sc63",
+            "alpine a424",
+            "isotta fraschini",
         ])
     {
         return Some(Prototype);
@@ -567,6 +578,26 @@ fn in_words(name: &str) -> Option<CarClass> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As the game itself names them, on a page of 36 cars at Monza.
+    #[test]
+    fn le_mans_ultimates_cars_are_known_by_their_names() {
+        for (name, expected) in [
+            ("Cadillac V-Series.R", CarClass::Prototype),
+            ("Porsche 963", CarClass::Prototype),
+            ("Toyota GR010", CarClass::Prototype),
+            ("Ferrari 499P", CarClass::Prototype),
+            ("Peugeot 9x8", CarClass::Prototype),
+            ("Vanwall 680", CarClass::Prototype),
+            ("Glickenhaus SCG007", CarClass::Prototype),
+            ("Oreca 07", CarClass::Prototype),
+            ("Ferrari 488 GTE EVO", CarClass::GrandTouringPro),
+            ("Corvette C8.R GTE", CarClass::GrandTouringPro),
+            ("Porsche 911 RSR-19", CarClass::GrandTouringPro),
+        ] {
+            assert_eq!(CarClass::from_id(name), expected, "{name}");
+        }
+    }
 
     /// Competizione's ids classify themselves, which is the whole reason that
     /// game needs no car catalogue on disk.

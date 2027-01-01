@@ -35,6 +35,7 @@ pub const PORT: u16 = 4444;
 pub const CAPABILITIES: Capabilities = Capabilities {
     wheel_slip: true,
     front_slide: true,
+    slip_of_grip: false,
     steering: true,
     force_feedback: true,
     ..DASHBOARD
@@ -63,6 +64,7 @@ pub const DASHBOARD: Capabilities = Capabilities {
     // Not in what it publishes; the reading leaves them at zero.
     wheel_slip: false,
     front_slide: false,
+    slip_of_grip: false,
     steering: false,
     force_feedback: false,
     wheels_off: false,

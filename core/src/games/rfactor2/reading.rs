@@ -180,6 +180,7 @@ fn car_of(s: &Snapshot) -> Car {
         // angle here, a full lock read 4.7 and every corner was understeer.
         steer_angle: f64_at(t, vt::FILTERED_STEERING) as f32,
         fuel_litres: f64_at(t, vt::FUEL) as f32,
+        energy: None,
 
         acc_g: [
             (accel[0] / G) as f32,
@@ -197,8 +198,16 @@ fn car_of(s: &Snapshot) -> Car {
                 at(i, wheel::LATERAL_GROUND_VEL).hypot(at(i, wheel::LONGITUDINAL_GROUND_VEL));
             (patch / ground.max(1.0)) as f32
         }),
-        // The slip above is already a ratio of speeds: 1 is a locked wheel.
-        wheel_turning: None,
+        // The same along the car alone. A tyre at work in a corner slides
+        // sideways by a tenth of its speed or two, and by the number above
+        // that was a locked wheel.
+        wheel_turning: Some(per_wheel(&|i| {
+            let ground = at(i, wheel::LONGITUDINAL_GROUND_VEL);
+            match ground.abs() > 1.0 {
+                true => (1.0 - at(i, wheel::LONGITUDINAL_PATCH_VEL) / ground) as f32,
+                false => 1.0,
+            }
+        })),
         wheel_load: per_wheel(&|i| at(i, wheel::TIRE_LOAD) as f32),
         tyre_pressure_psi: per_wheel(&|i| (at(i, wheel::PRESSURE) * PSI_PER_KPA) as f32),
         tyre_wear: per_wheel(&|i| (at(i, wheel::WEAR) * 100.0) as f32),
@@ -252,6 +261,22 @@ fn car_of(s: &Snapshot) -> Car {
     }
 }
 
+/// How far a car has gone since the scoring last looked, in metres.
+///
+/// The place on the lap is the scoring's, five times a second, and the speed
+/// the telemetry's, fifty: read together, half of a lap's points were up to
+/// eight metres behind where the car was going that fast. Moved on by this
+/// they are within three centimetres on a recorded lap of Monza.
+pub(super) fn gone_since(scored_at_s: f64, telemetry: &[u8]) -> f64 {
+    let since = f64_at(telemetry, vt::ELAPSED_TIME) - scored_at_s;
+    // Anything else is not the same clock: another session's, or a page that
+    // has stopped.
+    match (0.0..=0.5).contains(&since) {
+        true => -f64_at(telemetry, vt::LOCAL_VEL + 16) * since,
+        false => 0.0,
+    }
+}
+
 fn session_of(s: &Snapshot) -> Session {
     let (i, v, t) = (&s.info, &s.scoring, &s.telemetry);
     let track_length = f64_at(i, info::LAP_DIST);
@@ -260,12 +285,14 @@ fn session_of(s: &Snapshot) -> Session {
     // counts down to the start line — −1571 m and rising, on the owner's out
     // lap at Monza — so a car halfway round its out lap is wrapped back onto
     // the lap rather than parked at the line.
-    let raw_dist = f64_at(v, sv::LAP_DIST);
+    let raw_dist = f64_at(v, sv::LAP_DIST) + gone_since(f64_at(i, info::CURRENT_ET), t);
     let lap_dist = if track_length > 0.0 {
         raw_dist.rem_euclid(track_length)
     } else {
         raw_dist.max(0.0)
     };
+    // Past the line before the scoring has counted the lap is still further on.
+    let since_the_line = if raw_dist > 0.0 { raw_dist } else { lap_dist };
 
     // rFactor 2 numbers the sectors 1, 2, 0; the program counts 0, 1, 2.
     let raw_sector = v[sv::SECTOR] as i32;
@@ -317,7 +344,7 @@ fn session_of(s: &Snapshot) -> Session {
         } else {
             0.0
         },
-        distance_travelled_m: (completed_laps.max(0) as f64 * track_length + lap_dist) as f32,
+        distance_travelled_m: (completed_laps.max(0) as f64 * track_length + since_the_line) as f32,
         car_position_m: super::turned(vec3_at(t, vt::POS).map(|x| x as f32)),
 
         // Not published as a fraction: rFactor 2 says how wet the track is
@@ -703,6 +730,30 @@ mod tests {
         assert_eq!(laps(44), 44);
         assert_eq!(laps(0), 0);
         assert_eq!(laps(-1), 0);
+    }
+
+    /// The scoring is a fifth of a second old, and the car has gone on.
+    #[test]
+    fn the_place_on_the_lap_is_moved_on_to_now() {
+        let mut s = Snapshot::default();
+        put_f64(&mut s.info, info::LAP_DIST, 5000.0);
+        put_f64(&mut s.info, info::CURRENT_ET, 300.0);
+        put_f64(&mut s.scoring, sv::LAP_DIST, 4990.0);
+        put_f64(&mut s.telemetry, vt::ELAPSED_TIME, 300.1);
+        put_f64(&mut s.telemetry, vt::LOCAL_VEL + 16, -50.0);
+        let at = session_of(&s);
+        assert!((at.track_position - 0.999).abs() < 1e-5);
+
+        // Over the line before the lap is counted: the next lap's beginning,
+        // and still further on than it was.
+        put_f64(&mut s.telemetry, vt::ELAPSED_TIME, 300.4);
+        let over = session_of(&s);
+        assert!((over.track_position - 0.002).abs() < 1e-5);
+        assert!(over.distance_travelled_m > at.distance_travelled_m);
+
+        // A clock that is not the scoring's moves nothing.
+        put_f64(&mut s.telemetry, vt::ELAPSED_TIME, 900.0);
+        assert!((session_of(&s).track_position - 0.998).abs() < 1e-5);
     }
 
     #[test]

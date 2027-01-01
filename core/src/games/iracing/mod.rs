@@ -69,6 +69,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // wheel, and nothing has the angle the front ones stand at.
     wheel_slip: false,
     front_slide: false,
+    slip_of_grip: false,
     steering: true,
     force_feedback: true,
     wheels_off: true,

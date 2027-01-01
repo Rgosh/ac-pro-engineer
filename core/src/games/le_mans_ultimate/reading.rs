@@ -2,7 +2,7 @@
 
 use super::layout::{self, vehicle as lmu};
 use crate::games::Reading;
-use crate::games::page::{f64_at, i32_at, u8_at};
+use crate::games::page::{f32_at, f64_at, i32_at, text_at, u8_at};
 use crate::games::rfactor2::layout::{info, scoring_vehicle as sv, vehicle as vt};
 use crate::games::rfactor2::others;
 use crate::games::rfactor2::reading::{self as rf2, Snapshot};
@@ -66,7 +66,18 @@ pub fn reading_of(page: &[u8]) -> Option<Reading> {
     reading.car.tc_level = u8_at(t, lmu::TC) as i32;
     reading.car.tc_in_action = acting(lmu::TC_ACTIVE);
     reading.car.abs_level = u8_at(t, lmu::ABS) as i32;
-    reading.car.abs_in_action = acting(lmu::ABS_ACTIVE);
+    // A Hypercar has none, and the game sets this on it whenever it brakes.
+    if u8_at(t, lmu::ABS_SETTINGS) > 0 {
+        reading.car.abs_in_action = acting(lmu::ABS_ACTIVE);
+    }
+    // The scoring's name is the entry's, "Cadillac Racing #2:EC": four cars of
+    // one make, with a record book each.
+    let model = text_at(t, lmu::MODEL, 30);
+    if !model.is_empty() {
+        reading.fixed.car_model = model;
+    }
+    let energy = f32_at(t, lmu::ENERGY_LEFT);
+    reading.car.energy = (energy > 0.0 && energy <= 1.0).then_some(energy);
     reading.car.pit_limiter |= flag(lmu::LIMITER_ACTIVE);
     reading.car.reference_delta_s = f64_at(t, lmu::DELTA_BEST) as f32;
     reading.session.tc_cut = u8_at(t, lmu::TC_CUT) as i32;
@@ -85,7 +96,7 @@ pub fn reading_of(page: &[u8]) -> Option<Reading> {
             u8_at(page, layout::ACTIVE_VEHICLES) as i32,
         ),
         t,
-        f64_at(&snapshot.info, info::LAP_DIST),
+        others::Round::of(&snapshot.info),
     ));
     Some(reading)
 }
@@ -107,6 +118,7 @@ pub mod tests {
         page[car + vt::FUEL..][..8].copy_from_slice(&61.5f64.to_le_bytes());
         page[car + lmu::TC] = 5;
         page[car + lmu::ABS_ACTIVE] = 1;
+        page[car + lmu::ABS_SETTINGS] = 9;
         page[car + lmu::DELTA_BEST..][..8].copy_from_slice(&(-0.25f64).to_le_bytes());
         let info = layout::SCORING_INFO;
         page[info + info::NUM_VEHICLES..][..4].copy_from_slice(&2i32.to_le_bytes());
@@ -174,6 +186,20 @@ pub mod tests {
         page[car + 747] = 0;
         let r = reading_of(&page).expect("a car");
         assert_eq!((r.car.tc_in_action, r.car.abs_in_action), (0.0, 0.0));
+    }
+
+    /// As the Cadillac of the recording has it: no ABS, and its light on.
+    #[test]
+    fn a_car_with_no_abs_has_none_working_and_says_its_energy() {
+        let mut page = a_page();
+        let car = 128_468 + 1888;
+        assert_eq!(reading_of(&page).expect("a car").car.energy, None);
+        page[car + 757] = 0;
+        page[car + 776..][..4].copy_from_slice(&0.964f32.to_le_bytes());
+        page[car + 796..][..19].copy_from_slice(b"Cadillac V-Series.R");
+        let r = reading_of(&page).expect("a car");
+        assert_eq!((r.car.abs_in_action, r.car.energy), (0.0, Some(0.964)));
+        assert_eq!(r.fixed.car_model, "Cadillac V-Series.R");
     }
 
     /// rFactor 2's byte and LMU's say it of the same limiter.

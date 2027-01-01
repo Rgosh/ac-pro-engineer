@@ -35,7 +35,7 @@
 use crate::analyzer::TelemetryPoint;
 use crate::confidence::Evidence;
 use crate::corners::Corner;
-use crate::engineer::{Chain, Recommendation, Severity};
+use crate::engineer::{Chain, LOCKED_BELOW, Recommendation, SPINNING_ABOVE, Severity};
 use crate::i18n::{Translate, tr_fmt};
 
 /// How much a wheel has to be sliding before it is worth a place on a map.
@@ -363,6 +363,7 @@ pub fn look(trace: &[TelemetryPoint], corners: &[Corner]) -> Found {
         return Found::default();
     }
 
+    let turning = trace.iter().any(|one| one.detail.wheel_turning.is_some());
     let mut events: Vec<Event> = Vec::new();
     // One run per kind at a time, so a lockup and a wheelspin overlapping —
     // which happens on a car being caught out of a slow corner — are two
@@ -370,11 +371,10 @@ pub fn look(trace: &[TelemetryPoint], corners: &[Corner]) -> Found {
     for kind in [Kind::FrontLocked, Kind::RearLocked, Kind::Spun] {
         let mut running: Option<Event> = None;
         for point in trace {
-            match sliding(point, kind) {
+            match sliding(point, kind, turning) {
                 Some((wheels, worst)) => match running.as_mut() {
                     Some(event) => {
                         event.ends = point.distance;
-                        event.ms = point.time_ms - event.ms.max(0);
                         if worst > event.worst {
                             event.worst = worst;
                             event.wheels = wheels;
@@ -438,12 +438,36 @@ fn finished(event: &Event, trace: &[TelemetryPoint]) -> i32 {
     (end - event.ms).max(0)
 }
 
+/// How badly each wheel is letting go at this sample, nought for one that is
+/// not.
+///
+/// **By how fast it turns, where the lap carries that.** In the Assetto Corsa
+/// family the slip number is measured against the most the tyre can hold: it
+/// is past [`SLIDING`] on every hard stop, and every stop was drawn as a
+/// lock-up. `None` in the middle of such a lap is a car barely moving.
+fn letting_go(point: &TelemetryPoint, kind: Kind, turning: bool) -> [f32; 4] {
+    if !turning {
+        return point.detail.wheel_slip.map(|slip| match slip.abs() {
+            slip if slip >= SLIDING => slip,
+            _ => 0.0,
+        });
+    }
+    let Some(wheels) = point.detail.wheel_turning else {
+        return [0.0; 4];
+    };
+    wheels.map(|wheel| match kind {
+        Kind::Spun if wheel > SPINNING_ABOVE => wheel - 1.0,
+        Kind::FrontLocked | Kind::RearLocked if wheel < LOCKED_BELOW => 1.0 - wheel,
+        _ => 0.0,
+    })
+}
+
 /// Whether this sample is one kind of letting go, and how badly.
-fn sliding(point: &TelemetryPoint, kind: Kind) -> Option<([bool; 4], f32)> {
+fn sliding(point: &TelemetryPoint, kind: Kind, turning: bool) -> Option<([bool; 4], f32)> {
     if !point.detail.measured {
         return None;
     }
-    let slip = &point.detail.wheel_slip;
+    let slip = letting_go(point, kind, turning);
     let (which, pedal): ([usize; 2], bool) = match kind {
         Kind::FrontLocked => ([0, 1], point.brake >= ON_THE_BRAKE),
         Kind::RearLocked => ([2, 3], point.brake >= ON_THE_BRAKE),
@@ -465,8 +489,8 @@ fn sliding(point: &TelemetryPoint, kind: Kind) -> Option<([bool; 4], f32)> {
         _ => which[0]..which[1] + 1,
     };
     for wheel in range {
-        let amount = slip[wheel].abs();
-        if amount >= SLIDING {
+        let amount = slip[wheel];
+        if amount > 0.0 {
             wheels[wheel] = true;
             worst = worst.max(amount);
         }
@@ -545,9 +569,29 @@ mod tests {
         let locked = found.of(Kind::FrontLocked);
         assert_eq!(locked.len(), 1, "one application, one event");
         assert!((locked[0].at - 0.30).abs() < 0.01, "{}", locked[0].at);
-        assert!(locked[0].ms >= BRIEFEST_MS, "{} ms", locked[0].ms);
+        assert_eq!(locked[0].ms, 400, "nine samples, 50 ms apart");
         assert_eq!(locked[0].wheels, [true, true, false, false]);
         assert!(found.of(Kind::RearLocked).is_empty());
+    }
+
+    /// Every hard stop in Assetto Corsa is past the slip's limit on all four.
+    /// Where the lap says how fast the wheels turned, that is what is asked.
+    #[test]
+    fn a_hard_stop_on_turning_wheels_is_not_a_lockup() {
+        let stop = |turning: [f32; 4]| {
+            let mut lap = lap_with(0.30, 0.34, 0.9, 0.0, [0.6, 0.55, 0.4, 0.4]);
+            for point in &mut lap {
+                let on = (0.30..=0.34).contains(&point.distance);
+                let wheels = if on { turning } else { [1.0; 4] };
+                point.detail.wheel_turning = Some(wheels);
+            }
+            look(&lap, &[])
+        };
+        assert!(stop([0.92, 0.9, 0.95, 0.95]).events.is_empty());
+        let locked = stop([0.0, 0.9, 0.95, 0.95]);
+        assert_eq!(locked.events.len(), 1);
+        assert_eq!(locked.events[0].kind, Kind::FrontLocked);
+        assert_eq!(locked.events[0].wheels, [true, false, false, false]);
     }
 
     /// A front that locks and a rear that locks are opposite problems, and

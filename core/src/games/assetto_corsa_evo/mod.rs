@@ -52,6 +52,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     // Not in what it publishes; the reading leaves them at zero.
     wheel_slip: true,
     front_slide: true,
+    slip_of_grip: true,
     steering: true,
     force_feedback: false,
     wheels_off: false,

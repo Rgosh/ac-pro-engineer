@@ -84,6 +84,9 @@ pub struct LapData {
     pub avg_pressure: Option<f32>,
     pub min_corner_speed_avg: f32,
     pub fuel_used: f32,
+    /// Of a hybrid's stint of energy, 0..1; nought for a car with no such rule.
+    #[serde(default)]
+    pub energy_used: f32,
     pub gear_shifts: i32,
     pub peak_lat_g: f32,
     pub peak_brake_g: f32,
@@ -217,6 +220,10 @@ pub struct Detail {
     pub brake_pad_mm: [f32; 4],
     pub wheel_load: [f32; 4],
     pub wheel_slip: [f32; 4],
+    /// See [`Car::wheel_turning`](crate::games::Car::wheel_turning). `None` on
+    /// a lap saved before it was kept.
+    #[serde(default)]
+    pub wheel_turning: Option<[f32; 4]>,
     pub suspension_travel: [f32; 4],
     pub camber_rad: [f32; 4],
 
@@ -253,6 +260,7 @@ impl Detail {
             brake_pad_mm: car.brake_pad_mm,
             wheel_load: car.wheel_load,
             wheel_slip: car.wheel_slip,
+            wheel_turning: car.wheel_turning,
             suspension_travel: car.suspension_travel,
             camber_rad: car.camber_rad,
             ride_height_m: car.ride_height_m,
@@ -287,6 +295,10 @@ impl Detail {
             brake_pad_mm: corners(&from.brake_pad_mm, &to.brake_pad_mm),
             wheel_load: corners(&from.wheel_load, &to.wheel_load),
             wheel_slip: corners(&from.wheel_slip, &to.wheel_slip),
+            wheel_turning: match (from.wheel_turning, to.wheel_turning) {
+                (Some(from), Some(to)) => Some(corners(&from, &to)),
+                _ => None,
+            },
             suspension_travel: corners(&from.suspension_travel, &to.suspension_travel),
             camber_rad: corners(&from.camber_rad, &to.camber_rad),
             ride_height_m: std::array::from_fn(|i| mix(from.ride_height_m[i], to.ride_height_m[i])),
@@ -537,6 +549,8 @@ pub struct TelemetryAnalyzer {
     pub no_steering: bool,
     /// [`crate::games::Capabilities::travel_is_droop`], for the dampers.
     travel_is_droop: bool,
+    /// What the game publishes, for [`past_its_best`](crate::games::Capabilities::past_its_best).
+    game: crate::games::Capabilities,
     /// The session's corners measured over every clean lap, worked out when
     /// a lap is added rather than whenever a screen asks — it walks every
     /// lap's trace, and a front end draws sixty times a second. See
@@ -605,6 +619,7 @@ impl TelemetryAnalyzer {
             no_front_slide: false,
             no_steering: false,
             travel_is_droop: false,
+            game: crate::games::Capabilities::all(),
             repeatable: None,
         }
     }
@@ -703,6 +718,7 @@ impl TelemetryAnalyzer {
         self.windows_unproven = game.windows_unproven;
         self.no_wheel_slip = !game.wheel_slip;
         self.no_front_slide = !game.front_slide;
+        self.game = game;
         self.no_steering = !game.steering;
         self.travel_is_droop = game.travel_is_droop;
     }
@@ -777,6 +793,11 @@ impl TelemetryAnalyzer {
         let start_fuel = car_log.first().map(|p| p.fuel_litres).unwrap_or(0.0);
         let end_fuel = car_log.last().map(|p| p.fuel_litres).unwrap_or(0.0);
         let fuel_used = (start_fuel - end_fuel).max(0.0);
+        let energy = |car: Option<&Car>| car.and_then(|car| car.energy);
+        let energy_used = match (energy(car_log.first()), energy(car_log.last())) {
+            (Some(before), Some(after)) => (before - after).max(0.0),
+            _ => 0.0,
+        };
 
         let mut coasting_frames = 0;
         let mut overlap_frames = 0;
@@ -883,20 +904,30 @@ impl TelemetryAnalyzer {
                 let slip_vals = p.wheel_slip;
 
                 lockup_c.sample(
-                    slip_vals.iter().any(|&s| s.abs() > 0.2) && p.brake > 0.5,
+                    p.brake > 0.5 && (0..4).any(|wheel| crate::engineer::locking(p, wheel)),
                     steady,
                 );
-                oversteer_c.sample(slip_vals[2].abs() > 0.3 || slip_vals[3].abs() > 0.3, steady);
+                // One end past its best, and further past it than the other
+                // where a slip of 1 is the same thing at both: a car at its
+                // limit on all four is neither.
+                let front_slip = slip_vals[0].abs().max(slip_vals[1].abs());
+                let rear_slip = slip_vals[2].abs().max(slip_vals[3].abs());
+                let past = self.game.past_its_best(0.3);
+                let even = self.game.slip_of_grip;
+                oversteer_c.sample(
+                    rear_slip > past && !(even && front_slip > rear_slip),
+                    steady,
+                );
                 let front = !self.no_front_slide;
                 understeer_c.sample(
-                    front && (slip_vals[0].abs() > 0.3 || slip_vals[1].abs() > 0.3),
+                    front && front_slip > past && !(even && rear_slip > front_slip),
                     steady,
                 );
 
                 let scrubbing = front
                     && p.speed_kmh > 40.0
                     && p.steer_angle.abs() > 0.15
-                    && (slip_vals[0] > 0.15 || slip_vals[1] > 0.15);
+                    && slip_vals[0].max(slip_vals[1]) > self.game.past_its_best(0.15);
                 scrubbing_c.sample(scrubbing, steady_long);
                 if scrubbing {
                     let excess = (p.steer_angle.abs() - 0.15) * 57.2958;
@@ -1230,6 +1261,7 @@ impl TelemetryAnalyzer {
             avg_pressure,
             min_corner_speed_avg,
             fuel_used,
+            energy_used,
             gear_shifts,
             peak_lat_g,
             peak_brake_g: peak_brake_g.abs(),
@@ -1639,6 +1671,45 @@ mod tests {
 
     /// Steering that is never published never moves, and a wheel that never
     /// moves scored a hundred for smoothness.
+    /// A lap at Imola as Assetto Corsa publishes it: 0.7 at both ends through
+    /// a corner, and 0.6 of slip on the brakes with every wheel turning.
+    #[test]
+    fn a_clean_lap_has_no_slides_and_no_lockups() {
+        let lap_of = |wheel_slip: [f32; 4], wheel_turning| {
+            let car = |step: usize| Car {
+                speed_kmh: 120.0,
+                brake: if step < 30 { 0.9 } else { 0.0 },
+                steer_angle: 0.1,
+                wheel_slip: if step % 50 < 30 { wheel_slip } else { [0.1; 4] },
+                wheel_turning: Some(wheel_turning),
+                ..Default::default()
+            };
+            let mut analyzer = TelemetryAnalyzer::new();
+            analyzer.driven_in(crate::games::Capabilities {
+                slip_of_grip: true,
+                ..crate::games::Capabilities::all()
+            });
+            analyzer.process_lap(
+                1,
+                90_000,
+                &(0..100).map(car).collect::<Vec<_>>(),
+                &[Session::default()],
+                [0, 0, 0],
+                "test_car".to_string(),
+                "test_track".to_string(),
+                27.5,
+                16,
+            );
+            let lap = analyzer.laps.last().expect("a lap");
+            (lap.oversteer_count, lap.understeer_count, lap.lockup_count)
+        };
+        let rolling = [0.92; 4];
+        assert_eq!(lap_of([0.7, 0.6, 0.6, 0.6], rolling), (0, 0, 0));
+        assert_eq!(lap_of([0.8, 0.8, 1.4, 1.2], rolling), (2, 0, 0));
+        assert_eq!(lap_of([1.4, 1.2, 0.8, 0.8], rolling), (0, 2, 0));
+        assert_eq!(lap_of([0.7; 4], [0.0, 0.9, 0.9, 0.9]), (0, 0, 1));
+    }
+
     #[test]
     fn steering_nobody_published_is_not_smooth_steering() {
         let jerky = |step: usize| Car {

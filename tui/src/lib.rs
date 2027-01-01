@@ -1355,6 +1355,7 @@ impl AppState {
                     avg_pressure: Some(27.4),
                     min_corner_speed_avg: 78.5,
                     fuel_used: 2.85,
+                    energy_used: 0.0,
                     gear_shifts: 42,
                     peak_lat_g: 2.45,
                     peak_brake_g: 4.85,

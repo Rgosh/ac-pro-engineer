@@ -105,6 +105,7 @@ impl From<&AcPhysics> for Car {
             clutch: p.clutch,
             steer_angle: p.steer_angle,
             fuel_litres: p.fuel,
+            energy: None,
 
             acc_g: p.acc_g,
 

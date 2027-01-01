@@ -185,6 +185,13 @@ pub struct Capabilities {
     #[serde(default = "published")]
     pub front_slide: bool,
 
+    /// [`wheel_slip`](Self::wheel_slip) is against the most the tyre can hold,
+    /// 1 being all of it, as in the whole Assetto Corsa family. Elsewhere it
+    /// is the slide against the speed, and a tyre is past its best at a third
+    /// of this. See [`past_its_best`](Self::past_its_best).
+    #[serde(default)]
+    pub slip_of_grip: bool,
+
     /// Where the wheel is. Without it steering that never moves reads as
     /// perfectly smooth, and trail braking as never done.
     #[serde(default = "published")]
@@ -208,6 +215,19 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
+    /// The slip a tyre has let go at, out of the `share` that stands for it
+    /// where slip is the slide against the speed.
+    ///
+    /// On a clean lap of Imola a car going through a corner properly has a
+    /// slip of 0.7 in Assetto Corsa. Held against 0.3 it was 33 slides of the
+    /// rear and 24 of the front, on every lap of every car.
+    pub fn past_its_best(&self, share: f32) -> f32 {
+        match self.slip_of_grip {
+            true => 1.0,
+            false => share,
+        }
+    }
+
     /// Everything measured.
     ///
     /// For tests, and for a game that genuinely reports all of it. Assetto
@@ -233,6 +253,7 @@ impl Capabilities {
             other_cars: true,
             wheel_slip: true,
             front_slide: true,
+            slip_of_grip: false,
             steering: true,
             force_feedback: true,
             wheels_off: true,

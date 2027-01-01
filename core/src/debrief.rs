@@ -407,10 +407,13 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
 
     // Counted over the lap, so a single moment does not make a verdict. Two of
     // each is noise in a car being driven near the limit.
+    // A car near its limit does a little of both, so one end has to do it
+    // twice as often: 14 against 9 is a balanced car and not a setup to change.
+    let stands_out = |one: i32, other: i32| one > 2 && one >= 2 * other;
     // Between the two ends of the car, so nothing is said where only one was
     // looked at.
     if lap.front_unseen() {
-    } else if lap.oversteer_count > lap.understeer_count && lap.oversteer_count > 2 {
+    } else if stands_out(lap.oversteer_count, lap.understeer_count) {
         push(
             "Balance".tr(ru),
             "Oversteer".tr(ru),
@@ -434,7 +437,7 @@ pub fn debrief(lap: &LapData, config: &AppConfig) -> Vec<Recommendation> {
                 .to_string(),
             Evidence::default(),
         );
-    } else if lap.understeer_count > lap.oversteer_count && lap.understeer_count > 2 {
+    } else if stands_out(lap.understeer_count, lap.oversteer_count) {
         push(
             "Balance".tr(ru),
             "Understeer".tr(ru),

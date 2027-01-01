@@ -165,6 +165,7 @@
   "FFB Clipping: {0}% of time": "Клиппинг силы: {0}% времени",
   "The front wheels lock under braking{0}": "Передние колёса блокируются при торможении{0}",
   "FUEL IS SAFE": "ТОПЛИВА ХВАТАЕТ",
+  "Energy left for {0} laps": "Энергии осталось на {0} кр.",
   "Fuel left for {0} laps": "Топлива осталось на {0} кр.",
   "Features:": "Возможности:",
   "Findable on the network": "Видно в сети",

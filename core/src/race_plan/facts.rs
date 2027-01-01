@@ -55,6 +55,9 @@ impl Settings {
 pub struct Facts {
     pub length: Option<(Length, Source)>,
     pub tank_l: Option<Known>,
+    /// The litres a hybrid burns while its energy lasts. `None` where the car
+    /// has no such rule.
+    pub litres_a_stint: Option<f64>,
     pub burn_l: Option<Known>,
     /// How much a lap's fuel varies, litres.
     pub spread_l: Option<Known>,
@@ -114,6 +117,28 @@ fn fuel_driven(laps: &[LapData], recent: usize) -> Option<(f64, Option<f64>, u32
     let spread = (used.len() >= 3)
         .then(|| (used.iter().map(|one| (one - mean).powi(2)).sum::<f64>() / (count - 1.0)).sqrt());
     (mean > 0.0).then_some((mean, spread, used.len() as u32))
+}
+
+/// The share of a hybrid's stint of energy a lap takes, and the laps it is from.
+fn energy_driven(laps: &[LapData], recent: usize) -> Option<(f64, u32)> {
+    let used: Vec<f64> = laps
+        .iter()
+        .map(|lap| f64::from(lap.energy_used))
+        .filter(|share| share.is_finite() && *share > 0.0)
+        .collect();
+    let typical = middle(&used)?;
+    let used: Vec<f64> = used
+        .into_iter()
+        .rev()
+        .filter(|share| (share / typical - 1.0).abs() < 0.3)
+        .take(recent)
+        .collect();
+    (!used.is_empty()).then(|| {
+        (
+            used.iter().sum::<f64>() / used.len() as f64,
+            used.len() as u32,
+        )
+    })
 }
 
 /// Mean fuel over the last few laps, for "is it using more now".
@@ -244,17 +269,28 @@ pub fn gather(
         .or(from_laps.filter(|_| burnt.is_some_and(|(_, _, count)| count >= 2)))
         .or(from_the_game)
         .or(from_laps);
+    let by_energy =
+        energy_driven(laps, RECENT).filter(|_| reading.is_none_or(|now| now.car.energy.is_some()));
+    let energy_laps = by_energy.map_or(0, |(_, count)| count);
+    let litres_a_stint = by_energy
+        .zip(burn_l)
+        .map(|((each, _), burn)| burn.value / each);
     let pace = pace_driven(laps);
     let publishes_wear = reading.is_some_and(|now| now.capabilities.tyre_wear);
 
     Facts {
         length: length(reading, &typed),
         tank_l: said(typed.tank_l).or_else(|| {
-            reading
+            let tank = reading
                 .map(|now| f64::from(now.fixed.max_fuel_litres))
-                .filter(|litres| litres.is_finite() && *litres > 0.0)
-                .map(|litres| Known::new(litres, Source::Game))
+                .filter(|litres| litres.is_finite() && *litres > 0.0)?;
+            // More than the energy lasts for is weight nobody carries.
+            match litres_a_stint.filter(|litres| *litres < tank) {
+                Some(litres) => Some(Known::new(litres, Source::Driven(energy_laps))),
+                None => Some(Known::new(tank, Source::Game)),
+            }
         }),
+        litres_a_stint,
         burn_l,
         spread_l: burnt.and_then(|(_, spread, count)| {
             spread.map(|litres| Known::new(litres, Source::Driven(count)))
@@ -357,6 +393,16 @@ impl Lasts {
 }
 
 impl Facts {
+    /// The litres that will be burnt before the next stop: all there are, or as
+    /// many as go with a hybrid's energy where that is gone first.
+    pub fn litres_to_use(&self, now: &Reading) -> f64 {
+        let fuel = f64::from(now.car.fuel_litres);
+        now.car
+            .energy
+            .zip(self.litres_a_stint)
+            .map_or(fuel, |(left, whole)| fuel.min(f64::from(left) * whole))
+    }
+
     /// How far what the car has now goes, at the rates the plan rests on. The
     /// fuel is to an empty tank: what is kept in hand is the plan's business.
     pub fn lasts(&self, now: &Reading) -> Lasts {
@@ -369,7 +415,7 @@ impl Facts {
         let left_s = f64::from(now.session.session_time_left_ms) / 1000.0;
         let ends = left_s > 0.0 && left_s <= super::LONGEST_MINUTES * 60.0;
         Lasts {
-            fuel: over(f64::from(now.car.fuel_litres), self.burn_l),
+            fuel: over(self.litres_to_use(now), self.burn_l),
             tyres: self.min_tyre_pct.and_then(|least| {
                 over(
                     (f64::from(tread) - least.value).max(0.0),

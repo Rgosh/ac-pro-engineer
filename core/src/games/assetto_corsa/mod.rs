@@ -140,6 +140,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     other_cars: false,
     wheel_slip: true,
     front_slide: true,
+    slip_of_grip: true,
     steering: true,
     force_feedback: true,
     wheels_off: true,

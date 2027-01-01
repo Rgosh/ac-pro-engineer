@@ -38,6 +38,9 @@ pub mod physics {
     pub const BRAKE_BIAS: usize = 564;
     pub const LOCAL_VELOCITY: usize = 568;
     pub const MAX_RPM: usize = 588;
+    /// -1 is a locked wheel. Checked against the wheels' own speed on a
+    /// recorded session: on an ordinary stop they agree within a hundredth.
+    pub const SLIP_RATIO: usize = 640;
     pub const TC_IN_ACTION: usize = 672;
     pub const ABS_IN_ACTION: usize = 676;
     /// Metres of pad left, whatever the header says: 0.03 on a new one. The
