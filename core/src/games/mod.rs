@@ -228,6 +228,27 @@ impl Capabilities {
         }
     }
 
+    /// How far an end of the car slides, front and rear.
+    ///
+    /// **By the wheel that carries it.** Where 1 is all a tyre can hold, the
+    /// unloaded inside one goes past it in most corners. Taken for the whole
+    /// axle it was six seconds of oversteer a lap of Imola and "More Rear
+    /// Wing" from the first corner on, of a car that by load slides 11.0 s at
+    /// the rear and 12.6 s at the front in four laps.
+    pub fn ends_slip(&self, car: &Car) -> [f32; 2] {
+        [[0, 1], [2, 3]].map(|end| {
+            let [one, other] = end.map(|wheel| car.wheel_slip[wheel].abs());
+            if !self.slip_of_grip {
+                return one.max(other);
+            }
+            let [on_one, on_other] = end.map(|wheel| car.wheel_load[wheel].max(0.0));
+            match on_one + on_other {
+                carried if carried > 1.0 => (one * on_one + other * on_other) / carried,
+                _ => (one + other) / 2.0,
+            }
+        })
+    }
+
     /// Everything measured.
     ///
     /// For tests, and for a game that genuinely reports all of it. Assetto

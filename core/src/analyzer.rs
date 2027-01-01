@@ -901,8 +901,6 @@ impl TelemetryAnalyzer {
             }
 
             if p.speed_kmh > 20.0 {
-                let slip_vals = p.wheel_slip;
-
                 lockup_c.sample(
                     p.brake > 0.5 && (0..4).any(|wheel| crate::engineer::locking(p, wheel)),
                     steady,
@@ -910,8 +908,7 @@ impl TelemetryAnalyzer {
                 // One end past its best, and further past it than the other
                 // where a slip of 1 is the same thing at both: a car at its
                 // limit on all four is neither.
-                let front_slip = slip_vals[0].abs().max(slip_vals[1].abs());
-                let rear_slip = slip_vals[2].abs().max(slip_vals[3].abs());
+                let [front_slip, rear_slip] = self.game.ends_slip(p);
                 let past = self.game.past_its_best(0.3);
                 let even = self.game.slip_of_grip;
                 oversteer_c.sample(
@@ -927,7 +924,7 @@ impl TelemetryAnalyzer {
                 let scrubbing = front
                     && p.speed_kmh > 40.0
                     && p.steer_angle.abs() > 0.15
-                    && slip_vals[0].max(slip_vals[1]) > self.game.past_its_best(0.15);
+                    && front_slip > self.game.past_its_best(0.15);
                 scrubbing_c.sample(scrubbing, steady_long);
                 if scrubbing {
                     let excess = (p.steer_angle.abs() - 0.15) * 57.2958;
@@ -1707,6 +1704,8 @@ mod tests {
         assert_eq!(lap_of([0.7, 0.6, 0.6, 0.6], rolling), (0, 0, 0));
         assert_eq!(lap_of([0.8, 0.8, 1.4, 1.2], rolling), (2, 0, 0));
         assert_eq!(lap_of([1.4, 1.2, 0.8, 0.8], rolling), (0, 2, 0));
+        // The inside rear spins and the one that carries the car holds.
+        assert_eq!(lap_of([0.8, 0.7, 1.1, 0.7], rolling), (0, 0, 0));
         assert_eq!(lap_of([0.7; 4], [0.0, 0.9, 0.9, 0.9]), (0, 0, 1));
     }
 

@@ -1417,8 +1417,7 @@ impl Engineer {
         }
 
         if car.speed_kmh > 40.0 {
-            let front_slip = car.wheel_slip[0].max(car.wheel_slip[1]);
-            let rear_slip = car.wheel_slip[2].max(car.wheel_slip[3]);
+            let [front_slip, rear_slip] = self.capabilities.ends_slip(car);
             let past = self.capabilities.past_its_best(0.15);
 
             if !self.front_unseen()
@@ -3011,11 +3010,21 @@ impl Engineer {
         //
         // The larger count wins, and how much larger it is becomes the
         // confidence: a car that only ever understeers reads exactly as it
-        // did before, and a car that does both in equal measure says so by
-        // being unsure rather than by saying both.
+        // did before.
         let (understeer, oversteer) = (self.stats.understeer_frames, self.stats.oversteer_frames);
         let leaning = understeer.max(oversteer);
-        if leaning > 30 && !self.front_unseen() {
+        // A car near its limit does a little of both, and the debrief calls
+        // that one balanced: an end has to do it twice as long as the other.
+        let stands_out = leaning >= 2 * understeer.min(oversteer);
+        // Sixty to the second, and the counters start again after a few
+        // seconds: this is one corner. Half a second of it past the whole of
+        // the tyre is any corner taken at the limit, so only a slide that goes
+        // on is said here, and the balance over a lap is the debrief's to say.
+        let long_enough = match self.capabilities.slip_of_grip {
+            true => 120,
+            false => 30,
+        };
+        if leaning > long_enough && stands_out && !self.front_unseen() {
             let understeering = understeer >= oversteer;
             let margin = (leaning - understeer.min(oversteer)) as f32 / leaning as f32;
             // 0.5 when the two are level, and the 0.85 these rules have
@@ -3903,7 +3912,7 @@ mod tests {
             let mut engineer = Engineer::new(&config);
             engineer.stats.total_frames = 600;
             engineer.stats.understeer_frames = 120;
-            engineer.stats.oversteer_frames = 90;
+            engineer.stats.oversteer_frames = 60;
 
             let mut said = Vec::new();
             engineer.analyze_driving_errors(&mut said);
@@ -3920,9 +3929,32 @@ mod tests {
             assert_eq!(balance[0].category, "Understeer", "the larger count wins");
             assert!(
                 balance[0].confidence < 0.7,
-                "nearly level counts are not a confident verdict: {}",
+                "a car that does both is not a confident verdict: {}",
                 balance[0].confidence
             );
+
+            // Nearly level, and there is nothing to change.
+            engineer.stats.oversteer_frames = 90;
+            let mut said = Vec::new();
+            engineer.analyze_driving_errors(&mut said);
+            assert!(said.iter().all(|one| one.component != "Balance"));
+        }
+
+        /// Where a slip of 1 is the whole tyre, a car at its limit has half a
+        /// second of it in a corner.
+        #[test]
+        fn a_second_of_sliding_in_a_corner_is_not_a_setup_to_change() {
+            let mut engineer = Engineer::new(&AppConfig::default());
+            engineer.update_capabilities(crate::games::assetto_corsa::CAPABILITIES);
+            let mut balance = |frames| {
+                engineer.stats.total_frames = 6000;
+                engineer.stats.understeer_frames = frames;
+                let mut said = Vec::new();
+                engineer.analyze_driving_errors(&mut said);
+                said.iter().any(|one| one.component == "Balance")
+            };
+            assert!(!balance(60));
+            assert!(balance(180));
         }
 
         /// And a car that only ever understeers still reads as it always did.
