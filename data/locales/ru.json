@@ -758,7 +758,7 @@
   "rFactor 2's TrackIR plugin is on, and under Proton it crashes the game at startup": "Плагин TrackIR в rFactor 2 включён, а под Proton он роняет игру при запуске",
   "READY TO DRIVE": "ГОТОВНОСТЬ К ЕЗДЕ",
   "looking...": "проверяю...",
-  "NOT INSTALLED": "НЕ УСТАНОВЛЕНА",
+  "Not installed:": "Не установлены:",
   "READY": "ГОТОВО",
   "NEEDS SETUP": "НУЖНА НАСТРОЙКА",
   "Setting up...": "Настраиваю...",

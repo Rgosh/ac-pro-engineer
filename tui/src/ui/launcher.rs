@@ -7,8 +7,9 @@ use std::sync::atomic::AtomicBool;
 
 pub static SHOW_REVIEW_BANNER: AtomicBool = AtomicBool::new(true);
 
-/// How many planned games the READY TO DRIVE card names on its one line.
-const PLANNED_SHOWN: usize = 4;
+/// How many games the READY TO DRIVE card names on one line, by their short
+/// names.
+const A_LINE: usize = 4;
 
 /// The launcher's rows, in the order they are drawn.
 ///
@@ -877,11 +878,18 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
             Span::styled(check.detail.clone(), dim),
         ]));
     }
-    let mut planned = Vec::new();
+    let (mut planned, mut absent) = (Vec::new(), Vec::new());
     for game in &answer.games {
-        if game.planned.is_some() {
-            // Short: they share one line, and four full names run off it.
-            planned.push(
+        // **The games that are here have a line each, and the others share
+        // one.** Nine lines of them pushed the key that sets everything up off
+        // the foot of a small terminal.
+        let list = match (game.planned.is_some(), game.installed()) {
+            (true, _) => Some(&mut planned),
+            (false, false) => Some(&mut absent),
+            (false, true) => None,
+        };
+        if let Some(list) = list {
+            list.push(
                 ac_core::games::registry::by_id(game.id)
                     .map_or(game.name, |known| known.short_name),
             );
@@ -891,9 +899,7 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
             .checks
             .iter()
             .find(|check| !matches!(check.state, State::Ready | State::Optional));
-        let (badge, state) = if !game.installed() {
-            ("NOT INSTALLED", State::Missing)
-        } else if game.ready() {
+        let (badge, state) = if game.ready() {
             ("READY", State::Ready)
         } else {
             ("NEEDS SETUP", State::Fixable)
@@ -909,7 +915,7 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
             ),
             Span::styled(badge.tr_lang(lang).to_string(), Style::default().fg(colour)),
         ];
-        if let Some(check) = first_wrong.filter(|_| game.installed()) {
+        if let Some(check) = first_wrong {
             spans.push(Span::styled(
                 format!(" — {}: {}", check.what.tr_lang(lang), check.detail),
                 dim,
@@ -917,10 +923,24 @@ fn readiness_lines(app: &AppState) -> Vec<Line<'static>> {
         }
         lines.push(Line::from(spans));
     }
+    for (at, names) in absent.chunks(A_LINE).enumerate() {
+        let (sign, colour) = match at {
+            0 => mark(State::Missing),
+            _ => ("  ", Color::DarkGray),
+        };
+        let mut said = names.join(", ");
+        if at == 0 {
+            said = format!("{} {said}", "Not installed:".tr_lang(lang));
+        }
+        lines.push(Line::from(vec![
+            Span::styled(sign, Style::default().fg(colour)),
+            Span::styled(said, dim),
+        ]));
+    }
     if !planned.is_empty() {
         // As many as the line holds, and how many it does not: the list grows
         // with every draft and the card does not.
-        let shown = planned.len().min(PLANNED_SHOWN);
+        let shown = planned.len().min(A_LINE);
         let mut said = format!(
             "{} {}",
             "Planned:".tr_lang(lang),
@@ -1543,10 +1563,10 @@ mod tests {
             .collect();
         let mut wanted = vec![
             format!("{} READY", playable[0].name),
-            format!("{} NOT INSTALLED", playable[1].name),
+            format!("Not installed: {}", playable[1].short_name),
             format!(
                 "Planned: {}",
-                planned[..planned.len().min(PLANNED_SHOWN)].join(", ")
+                planned[..planned.len().min(A_LINE)].join(", ")
             ),
             "[I] Set up everything marked !".to_string(),
         ];
