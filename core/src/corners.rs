@@ -55,6 +55,23 @@ const MIN_LENGTH: f32 = 0.004;
 /// left-then-right is a chicane, which is two corners no matter how tight.
 const MERGE_GAP: f32 = 0.004;
 
+/// How long a corner may go unloaded and still be the same one, where the car
+/// only gains speed from the one stretch through to the end of the next.
+///
+/// Wider than [`MERGE_GAP`], because the speed says what the gap does not: two
+/// corners a car is slowed for twice are two, and a long one taken with a
+/// breath on the wheel is one. The Curva Grande was four corners on one lap of
+/// Monza and one on the next, and every number after it moved.
+const SAME_CORNER_GAP: f32 = 0.015;
+
+/// How far the road has to turn for it to be a corner, in radians: ten
+/// degrees. Three hundred an hour and a change of lane are a third of a g and
+/// six.
+const LEAST_TURN: f32 = 0.175;
+
+/// Less than this is the driver's hands and no part of any corner.
+const HANDS: f32 = 0.07;
+
 /// How far apart two corners' apexes may be and still be the same corner, as a
 /// fraction of a lap.
 ///
@@ -530,11 +547,59 @@ fn one_stop_one_corner(corners: &mut [Corner]) {
 fn merge_and_filter(stretches: &[Stretch], trace: &[TelemetryPoint]) -> Vec<Stretch> {
     let distance_of = |index: usize| trace.get(index).map(|point| point.distance).unwrap_or(0.0);
 
+    let close = joined(stretches, |previous, next| {
+        distance_of(next.start) - distance_of(previous.end) < MERGE_GAP
+    });
+    let turning: Vec<Stretch> = close
+        .into_iter()
+        .filter(|stretch| turned(stretch, trace) >= HANDS)
+        .collect();
+    let mut merged = joined(&turning, |previous, next| {
+        distance_of(next.start) - distance_of(previous.end) < SAME_CORNER_GAP
+            && only_gains_speed(trace.get(previous.end..=next.end).unwrap_or_default())
+    });
+
+    merged.retain(|stretch| {
+        distance_of(stretch.end) - distance_of(stretch.start) >= MIN_LENGTH
+            && turned(stretch, trace) >= LEAST_TURN
+    });
+    merged
+}
+
+/// How far round the car went in a stretch, in radians: its sideways load over
+/// its speed, added up. A trace that carries no clock is taken at its word.
+fn turned(stretch: &Stretch, trace: &[TelemetryPoint]) -> f32 {
+    let points = trace.get(stretch.start..=stretch.end).unwrap_or_default();
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return 0.0;
+    };
+    if last.time_ms <= first.time_ms {
+        return f32::INFINITY;
+    }
+    let steps = points.windows(2).map(|two| {
+        let seconds = (two[1].time_ms - two[0].time_ms) as f32 / 1000.0;
+        let metres_a_second = (two[0].speed / 3.6).max(1.0);
+        two[0].lat_g.abs() * 9.81 / metres_a_second * seconds
+    });
+    steps.sum()
+}
+
+/// Whether the car is never slowed along these points, by more than a wobble
+/// of the number.
+fn only_gains_speed(points: &[TelemetryPoint]) -> bool {
+    let mut fastest = 0.0_f32;
+    points.iter().all(|point| {
+        fastest = fastest.max(point.speed);
+        point.speed >= fastest - 1.0
+    })
+}
+
+/// Stretches the same way round joined into one wherever `same` says so.
+fn joined(stretches: &[Stretch], same: impl Fn(&Stretch, &Stretch) -> bool) -> Vec<Stretch> {
     let mut merged: Vec<Stretch> = Vec::new();
     for stretch in stretches {
-        let joined = merged.last_mut().is_some_and(|previous| {
-            previous.direction == stretch.direction
-                && distance_of(stretch.start) - distance_of(previous.end) < MERGE_GAP
+        let joined = merged.last().is_some_and(|previous| {
+            previous.direction == stretch.direction && same(previous, stretch)
         });
         if joined {
             if let Some(previous) = merged.last_mut() {
@@ -548,8 +613,6 @@ fn merge_and_filter(stretches: &[Stretch], trace: &[TelemetryPoint]) -> Vec<Stre
             });
         }
     }
-
-    merged.retain(|stretch| distance_of(stretch.end) - distance_of(stretch.start) >= MIN_LENGTH);
     merged
 }
 
@@ -1160,6 +1223,66 @@ mod tests {
                 "{probe} came back as {back} through {time} ms"
             );
         }
+    }
+
+    /// A lap of a five-kilometre circuit, a reading every ten metres: the
+    /// speed in km/h and the load in g at each place.
+    fn a_lap_of(at: impl Fn(f32) -> (f32, f32)) -> Vec<TelemetryPoint> {
+        let mut time_ms = 0.0;
+        (0..500)
+            .map(|step| {
+                let distance = step as f32 / 500.0;
+                let (speed, lat_g) = at(distance);
+                time_ms += 10.0 / (speed / 3.6) * 1000.0;
+                TelemetryPoint {
+                    distance,
+                    time_ms: time_ms as i32,
+                    speed,
+                    gas: 1.0,
+                    brake: 0.0,
+                    gear: 5,
+                    steer: 0.0,
+                    lat_g,
+                    lon_g: 0.0,
+                    slip_avg: 0.0,
+                    x: distance,
+                    y: distance,
+                    rpms: 7_000,
+                    detail: Default::default(),
+                }
+            })
+            .collect()
+    }
+
+    /// The Curva Grande, with a breath on the wheel in the middle of it.
+    #[test]
+    fn a_long_corner_eased_on_the_way_is_one() {
+        let bend = |gained: f32| {
+            move |at: f32| {
+                let load = if (0.20..0.30).contains(&at) && !(0.24..0.25).contains(&at) {
+                    1.5
+                } else {
+                    0.0
+                };
+                (200.0 + gained * (at - 0.2), load)
+            }
+        };
+        assert_eq!(detect(&a_lap_of(bend(300.0))).len(), 1);
+        // Slowed for in between, as Rivazza is, they are two.
+        let twice = |at: f32| {
+            let (speed, load) = bend(300.0)(at);
+            (if at > 0.24 { speed - 40.0 } else { speed }, load)
+        };
+        assert_eq!(detect(&a_lap_of(twice)).len(), 2);
+    }
+
+    /// Out of a slipstream at three hundred: a third of a g, and no corner.
+    #[test]
+    fn a_change_of_lane_is_not_a_corner() {
+        let lane = |at: f32| (300.0, if (0.5..0.51).contains(&at) { 0.5 } else { 0.0 });
+        assert!(detect(&a_lap_of(lane)).is_empty());
+        let chicane = |at: f32| (80.0, if (0.5..0.51).contains(&at) { 1.5 } else { 0.0 });
+        assert_eq!(detect(&a_lap_of(chicane)).len(), 1);
     }
 
     /// A split of zero is a sector nobody measured, and there is no line for

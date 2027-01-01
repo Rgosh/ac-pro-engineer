@@ -409,7 +409,20 @@ pub fn chosen(id: &str) -> &'static Game {
 ///
 /// It reaches for the disk, so it belongs off whatever thread is drawing, and
 /// it is worth calling only when the track changes.
+///
+/// Where the game keeps nothing, the line this driver drove the last time:
+/// see [`circuits`](crate::circuits).
 pub fn track_data(id: &str, track: &str, config: &str) -> crate::track::TrackData {
+    let mut kept = files_of(id, track, config);
+    if kept.is_empty() {
+        kept = crate::circuits::recall(id, track, config);
+    }
+    crate::corner_names::fill_in(track, &mut kept);
+    kept
+}
+
+/// What the game's own files say of a circuit.
+fn files_of(id: &str, track: &str, config: &str) -> crate::track::TrackData {
     // rFactor 2 keeps the AI's path and the DRS zones inside its archives,
     // which its own extractor opens; see `rfactor2::track`.
     if by_id(id).map(|game| game.id) == Some(super::rfactor2::GAME_ID) {
