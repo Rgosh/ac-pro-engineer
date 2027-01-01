@@ -172,7 +172,10 @@ fn render_fuel_calculator(
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    let fuel_per_lap = gfx.fuel_per_lap;
+    // The game's own figure, or what the laps here have used where it has none:
+    // a game that publishes nothing left this box saying "drive more laps" for
+    // the whole race.
+    let fuel_per_lap = app.engineer.stats.fuel_consumption_rate;
     let current_fuel = phys.fuel_litres;
 
     let mut laps_remaining = ac_core::session_info::SessionTiming::remaining_laps(
@@ -581,6 +584,22 @@ mod tests {
         reading.car.brake_temp_c = [750.0; 4];
         app.reading = Some(reading);
         app
+    }
+
+    /// A game that says nothing about consumption is counted by its own laps.
+    #[test]
+    fn the_fuel_box_counts_by_the_laps_driven() {
+        let mut app = driving(false);
+        app.engineer.stats.fuel_consumption_rate = 2.5;
+        let reading = app.reading.clone().expect("a reading");
+        let mut terminal = Terminal::new(TestBackend::new(60, 16)).expect("a terminal");
+        terminal
+            .draw(|f| render_fuel_calculator(f, f.size(), &app, &reading.session, &reading.car))
+            .expect("drawn");
+        let cells = &terminal.backend().buffer().content;
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("2.50 L/lap"), "{text}");
+        assert!(!text.contains("NO DATA"), "{text}");
     }
 
     /// The colours of what is written, and the cells of a bar that are full.

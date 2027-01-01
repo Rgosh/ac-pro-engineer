@@ -3193,7 +3193,7 @@ impl Engineer {
         // the tank dry ends a practice lap the same way it ends a race one.
         if !session.kind.has_no_finish()
             && (session.session_time_left_ms > 0.0 || session.total_laps > 0)
-            && session.fuel_per_lap > 0.0
+            && self.stats.fuel_consumption_rate > 0.0
         {
             // Whole laps, not the display fraction: a timed race runs until
             // the leader completes the lap the clock ran out on, and the lap
@@ -3208,7 +3208,7 @@ impl Engineer {
             );
 
             if laps_remaining_in_race > 0.0 {
-                let fuel_needed = (laps_remaining_in_race * session.fuel_per_lap)
+                let fuel_needed = (laps_remaining_in_race * self.stats.fuel_consumption_rate)
                     + self.config.fuel_safety_margin;
                 let fuel_diff = car.fuel_litres - fuel_needed;
 
@@ -5456,6 +5456,20 @@ mod tests {
             (engineer.stats.fuel_laps_remaining - 18.0).abs() < 0.1,
             "45 L at 2.5 L/lap is 18 laps, got {}",
             engineer.stats.fuel_laps_remaining
+        );
+
+        // And a race of thirty laps is told it is short, by that figure.
+        let race = Session {
+            kind: crate::games::SessionKind::Race,
+            total_laps: 30,
+            best_lap_ms: 120_000,
+            last_lap_ms: 120_000,
+            ..session(2)
+        };
+        let advice = engineer.analyze_live(&car(45.0), &race, None);
+        assert!(
+            advice.iter().any(|rec| rec.category == "Race Finish"),
+            "28 laps at 2.5 L do not fit in 45 L"
         );
     }
 
