@@ -1,4 +1,4 @@
-# 🏎️ Pro Engineer — Assetto Corsa, AC EVO, ACC, rFactor 2, Automobilista 2, RaceRoom & BeamNG Telemetry, Race Engineer & In-Game Overlay
+# 🏎️ Pro Engineer — Assetto Corsa, AC EVO, ACC, rFactor 2, Automobilista 2, RaceRoom, Le Mans Ultimate, iRacing & BeamNG Telemetry, Race Engineer & In-Game Overlay
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/Rgosh/ac-pro-engineer)](https://github.com/Rgosh/ac-pro-engineer/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue)](LICENSE)
@@ -8,7 +8,7 @@
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Release](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml/badge.svg)](https://github.com/Rgosh/ac-pro-engineer/actions/workflows/release.yml)
 
-> ### 🆕 rFactor 2, Automobilista 2, Assetto Corsa EVO, RaceRoom and BeamNG.drive are supported — on `main` now, in the next release
+> ### 🆕 rFactor 2, Automobilista 2, Assetto Corsa EVO, RaceRoom, Le Mans Ultimate, iRacing and BeamNG.drive are supported — on `main` now, in the next release
 >
 > rFactor 2 is read through its shared-memory plugin: dashboard, tyres across
 > the tread, wear, brakes, ride height, sectors, track limits, strategy and lap
@@ -36,6 +36,15 @@
 > track limits, tyres across the tread, their wear and the load on each, brakes,
 > fuel, the pits and everybody around you.
 >
+> Le Mans Ultimate has nothing to switch on: the car and the lap, sectors and
+> track limits, tyres across the tread and their wear, brakes, fuel, the pits
+> and everybody around you.
+>
+> iRacing has nothing to switch on either. **It is read from its published SDK
+> and from its own recordings, and nobody has driven with it here yet**: its
+> anti-cheat does not run on Linux, so it is for Windows. It measures its tyres
+> only at a stop. Tell us what you see.
+>
 > BeamNG.drive needs one file of ours in the folder the game keeps for such
 > things; the launcher puts it there at a press and touches nothing else. With
 > it the car and the circuit by name, laps, the map, pedals, tyre pressures,
@@ -45,13 +54,14 @@
 
 **Pro Engineer** is a free, open-source **Assetto Corsa telemetry app** and
 **virtual race engineer** for sim racing, and it reads **Assetto Corsa
-Competizione**, **Assetto Corsa EVO**, **rFactor 2**, **Automobilista 2**, **RaceRoom** and **BeamNG.drive** too. It takes the game's telemetry directly, analyses tyre
+Competizione**, **Assetto Corsa EVO**, **rFactor 2**, **Automobilista 2**, **RaceRoom**, **Le Mans Ultimate**, **iRacing** and
+**BeamNG.drive** too. It takes the game's telemetry directly, analyses tyre
 temperatures and pressures, brake heat, fuel, lap deltas and driving style, and
 gives you spoken-plain engineering advice while you drive — in a fast terminal
 dashboard on your second screen **and**, on Assetto Corsa, in an **in-game
 overlay** built as a Custom Shaders Patch (CSP) Lua app.
 
-**Seven simulators do not measure the same things**, and the program says which
+**Nine simulators do not measure the same things**, and the program says which
 is which rather than filling the gaps in: ACC and AC EVO publish no tyre wear,
 and ACC no temperatures across the tread, so the wear and camber advice go quiet
 there and brake pad life takes their place; rFactor 2 publishes no driver aids and no
@@ -175,28 +185,28 @@ started inside the chosen game's own Proton prefix. There is nothing
 to detect at the moment it matters, and a wrong guess is expensive: the helper
 in the wrong prefix, or a race engineer running the other game's thresholds.
 
-| What the game reports | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom | BeamNG.drive |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Tyre pressures and temperature | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅³ |
-| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Tyre wear | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ |
-| Brake temperatures | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Brake pad and disc wear** | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Ride height | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Wind | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
-| Track grip as a number | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Wheel slip — **wheelspin and lock-ups** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| Track limits — whether the lap counted | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Sector times | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
-| TC, ABS and engine map | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
-| A live delta of the game's own¹ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
-| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Bodywork damage | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
-| Setups read from disk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| The in-game panel | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Track length in metres | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅³ |
+| What the game reports | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom | BeamNG.drive | Le Mans Ultimate | iRacing⁴ |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:| :---: | :---: |
+| Live telemetry — speed, revs, fuel, position | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Tyre pressures and temperature | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅³ | ✅ | ✅⁴ |
+| Tread temperatures — **the camber advice** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Tyre wear | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Brake temperatures | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **Brake pad and disc wear** | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Ride height | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Wind | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Track grip as a number | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Wheel slip — **wheelspin and lock-ups** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Track limits — whether the lap counted | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Sector times | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| TC, ABS and engine map | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| A live delta of the game's own¹ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ |
+| The other cars — gaps and the spotter² | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Bodywork damage | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| The circuit's own map — line, road width, DRS, pit lane | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Setups read from disk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| The in-game panel | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Track length in metres | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅³ | ✅ | ✅ |
 
 ¹ Where the game has none, the delta is measured against your own best lap of
 the session, and shows a dash until there is one.
@@ -207,6 +217,9 @@ classes, places or laps.
 ³ BeamNG.drive works out no heat for most of its tyres: they stay as warm as the
 air, and then only the pressure is shown. The length is known once a whole lap
 has been driven.
+
+⁴ iRacing measures its tyres at a stop and not on the move. Written from its
+published SDK and checked on its own recordings; not yet driven with live.
 
 **A cross is a feature, not a gap.** A field a game does not publish reads as
 zero, and zero is a confident wrong answer — four tyres with no tread left, a
@@ -287,6 +300,28 @@ And three about RaceRoom:
   compared with the game's own screen in one weekend at the Algarve under
   Proton, in an Alpine A110 Cup.
 
+And three about Le Mans Ultimate:
+
+- **Nothing to install.** rFactor 2's plugin is not needed: the game shares a
+  page of its own.
+- **What is not read.** It says nothing of brake pads and damage, and its
+  circuits are packed, so the map is drawn from your own first lap. Its setups
+  are listed and never written.
+- **Its numbers are measured, its thresholds are not.** They were read in races
+  against the game's own drivers under Proton. The windows a tyre and a brake
+  are judged by come from other games' cars, and the program marks them as
+  unproven here.
+
+And two about iRacing:
+
+- **Not driven with yet.** Its reader follows the published SDK and was checked
+  on recordings the sim writes. If a number is wrong, *Report a problem* is the
+  quickest way to have it put right.
+- **Its tyres are known at a stop.** On the move the sim publishes what they
+  were when the car last left the pits, and the program says so instead of
+  calling it live. While the sim records its telemetry (Alt+L in the car), the
+  recording has them lap by lap.
+
 And three about BeamNG.drive:
 
 - **One file has to be in its folder.** The game can be taught a protocol of
@@ -351,7 +386,8 @@ protontricks-launch --appid 244210 wineshm.exe
 That is Assetto Corsa's prefix; Competizione's is 805550 and rFactor 2's
 365960, and rFactor 2's bridge also needs its nine pages named — let the
 application start that one, and Automobilista 2's (1066890) and Assetto Corsa
-EVO's (3058630) and RaceRoom's (211500) for the same reason.
+EVO's (3058630), RaceRoom's (211500) and Le Mans Ultimate's (2399420) for the
+same reason.
 
 **protontricks must not be a Flatpak.** A Flatpak has a `/dev/shm` of its own, so
 a bridge inside one creates the pages in a tmpfs that exists only in that sandbox
@@ -372,7 +408,8 @@ ls -l /dev/shm/acpmf_physics
 2048 bytes means the telemetry is reaching the Linux side. No file means the
 bridge is not. For rFactor 2 the file is `/dev/shm/$rFactor2SMMP_Telemetry$`,
 and it is 241680 bytes; for Automobilista 2 it is `/dev/shm/$pcars2$`, for
-Assetto Corsa EVO `/dev/shm/acevo_pmf_physics`, and for RaceRoom `/dev/shm/$R3E`.
+Assetto Corsa EVO `/dev/shm/acevo_pmf_physics`, for RaceRoom `/dev/shm/$R3E` and
+for Le Mans Ultimate `/dev/shm/LMU_Data`.
 
 If Assetto Corsa itself does not run properly under Proton yet, do
 [the prefix setup](docs/guide/linux.md#linux--steam-deck--proton) first — that is a separate problem

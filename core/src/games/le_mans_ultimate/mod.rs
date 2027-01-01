@@ -1,4 +1,4 @@
-//! Le Mans Ultimate — **a draft: written before the game was here to read.**
+//! Le Mans Ultimate, read from its own page.
 //!
 //! The game runs on rFactor 2's engine and publishes by itself, with no plugin
 //! to install: one mapping, `LMU_Data`, described by the header Studio 397
@@ -9,8 +9,8 @@
 //! holds what differs: where the structs sit, and what LMU adds.
 //!
 //! Offsets are from the community's transcription of that header
-//! (TinyPedal/pyLMUSharedMemory), not from a capture. See
-//! `docs/plan-more-sims.md` for what to check on the first drive.
+//! (TinyPedal/pyLMUSharedMemory), and two drives against bots on 1 January
+//! 2027 agree with them. The windows its tyres are judged by are not measured.
 
 pub mod layout;
 pub mod reading;

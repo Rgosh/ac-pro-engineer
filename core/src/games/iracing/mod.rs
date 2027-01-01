@@ -1,4 +1,5 @@
-//! iRacing — **a draft: written before the game was here to read.**
+//! iRacing — **written from its SDK and its own recordings, and not yet driven
+//! with: its anti-cheat has no module for Linux.**
 //!
 //! Not fixed pages: one mapping with a header, a table describing every
 //! variable by name, up to four rows of values the sim writes in turn, and the
@@ -15,8 +16,7 @@
 //! nor its anti-cheat, and [`ibt::follow`] reads the one being written, beside
 //! the page.
 //!
-//! See `docs/plan-more-sims.md` for what to check on the first drive — first
-//! of all whether the sim and its anti-cheat run under Proton at all.
+//! See `docs/plan-more-sims.md` for what to check on the first drive.
 
 pub mod ibt;
 pub mod line;

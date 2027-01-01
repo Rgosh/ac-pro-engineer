@@ -1545,9 +1545,8 @@ mod tests {
             format!("{} READY", playable[0].name),
             format!("{} NOT INSTALLED", playable[1].name),
             format!(
-                "Planned: {} +{}",
-                planned[..PLANNED_SHOWN].join(", "),
-                planned.len() - PLANNED_SHOWN
+                "Planned: {}",
+                planned[..planned.len().min(PLANNED_SHOWN)].join(", ")
             ),
             "[I] Set up everything marked !".to_string(),
         ];

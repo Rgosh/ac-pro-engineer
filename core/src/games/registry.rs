@@ -270,21 +270,44 @@ pub static GAMES: &[Game] = &[
         id: super::iracing::GAME_ID,
         name: "iRacing",
         short_name: "iRacing",
-        support: Support::Planned {
-            needs: "A reader is drafted from the SDK's layout and has not met the game. It \
-                    measures the tyres only at a pit stop, so tyre advice stays silent, and \
-                    its setups are in a format this program cannot read.",
-        },
+        // **Read from the SDK's layout and from its recordings, and not yet
+        // driven with.** Its anti-cheat has no module for Linux, so the first
+        // laps are its drivers'. It measures the tyres only at a stop, and its
+        // capabilities say so: advice about them stays silent on the move.
+        support: Support::Playable(Backend {
+            capabilities: super::iracing::CAPABILITIES,
+            processes: super::iracing::PROCESS_NAMES,
+            app_id: super::iracing::APP_ID,
+            telemetry_is_reachable: super::iracing::telemetry_is_reachable,
+            connect: || Ok(Box::new(super::iracing::IRacing::connect()?) as Box<dyn Source + Send>),
+            scan_cars: |_| Vec::new(),
+            // In a format of its own that nothing reads.
+            setups: None,
+        }),
     },
     Game {
         id: super::le_mans_ultimate::GAME_ID,
         name: "Le Mans Ultimate",
         short_name: "Le Mans",
-        support: Support::Planned {
-            needs: "Built on rFactor 2's engine, and its own page carries the same structs, \
-                    so that game's reader is drafted onto it. A recording has to say it \
-                    holds, and the Hypercar and LMP2 windows need a stint.",
-        },
+        support: Support::Playable(Backend {
+            capabilities: super::le_mans_ultimate::CAPABILITIES,
+            processes: super::le_mans_ultimate::PROCESS_NAMES,
+            app_id: super::le_mans_ultimate::APP_ID,
+            telemetry_is_reachable: super::le_mans_ultimate::telemetry_is_reachable,
+            connect: || {
+                Ok(
+                    Box::new(super::le_mans_ultimate::LeMansUltimate::connect()?)
+                        as Box<dyn Source + Send>,
+                )
+            },
+            scan_cars: |_| Vec::new(),
+            // rFactor 2's files, listed and never written.
+            setups: Some(SetupStore {
+                scan: super::le_mans_ultimate::scan_setups,
+                root: super::le_mans_ultimate::setups_root,
+                write: None,
+            }),
+        }),
     },
     Game {
         id: super::beamng::GAME_ID,
@@ -604,10 +627,7 @@ mod tests {
         let of = |id| by_id(id).and_then(Game::backend).map(halves);
         assert_eq!(of("assetto_corsa"), Some((true, true, true)));
         assert_eq!(of("rfactor2"), Some((true, false, false)));
-        assert_eq!(
-            super::super::drafts::of("le_mans_ultimate").map(halves),
-            Some((true, false, false))
-        );
+        assert_eq!(of("le_mans_ultimate"), Some((true, false, false)));
     }
 
     /// Assetto Corsa is playable, and its facts come from its own folder
@@ -642,7 +662,7 @@ mod tests {
             "",
             "assetto_corsa",
             "assetto_corsa_competizione",
-            "iracing",
+            "dirt_rally",
             "some_game_this_build_never_heard_of",
         ] {
             let game = chosen(id);
@@ -650,7 +670,7 @@ mod tests {
         }
         assert_eq!(chosen("").id, default_game().id, "empty means the default");
         assert_eq!(
-            chosen("iracing").id,
+            chosen("dirt_rally").id,
             default_game().id,
             "and so does a game that is only planned"
         );
@@ -764,7 +784,7 @@ mod tests {
     /// agreed rather than whatever was easy.
     #[test]
     fn the_planned_list_is_the_one_that_was_agreed() {
-        for id in ["iracing", "le_mans_ultimate"] {
+        for id in ["forza_horizon_5", "dirt_rally"] {
             let game = by_id(id);
             assert!(game.is_some(), "{id} is in the table");
             assert!(
@@ -773,17 +793,20 @@ mod tests {
             );
         }
         // rFactor 2 left this list on 7 December, Automobilista 2, Assetto
-        // Corsa EVO and RaceRoom on the 25th, BeamNG.drive on the 27th: read,
-        // with a recording.
+        // Corsa EVO and RaceRoom on the 25th, BeamNG.drive on the 27th, Le Mans
+        // Ultimate on 1 January: read, with a recording. iRacing left it the
+        // same day on its SDK and its own recordings, undriven.
         for id in [
             "rfactor2",
             "automobilista_2",
             "assetto_corsa_evo",
             "raceroom",
             "beamng_drive",
+            "le_mans_ultimate",
+            "iracing",
         ] {
             assert!(by_id(id).is_some_and(Game::is_playable), "{id}");
         }
-        assert_eq!(playable().count(), 7);
+        assert_eq!(playable().count(), 9);
     }
 }

@@ -9,17 +9,17 @@ One folder per game, each a `Source` that reads the game's shared memory into
 the same `Reading`, and says honestly what it can report in `Capabilities` —
 **"not measured" and "measured as zero" are different answers.**
 
-| | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom | BeamNG.drive |
-|---|---|---|---|---|---|---|---|
-| Tyre temperatures across the tread | yes | no (core only) | yes | yes | yes | yes | no |
-| Tyre wear | yes | no | no (published, always nought) | yes | yes | yes | no |
-| Brake pad wear | no | yes | yes | no | no | no | no |
-| Ride height | yes | no | yes | yes | yes | yes | no |
-| Wind | yes | no | no | yes | no (published, its unit unproven) | no | no |
-| Track grip as a number | yes | no (named states only) | no | no | no | no | no |
-| Wheel slip | yes | yes | yes | yes | no | no | yes |
-| Sector times | yes | yes | no | yes | yes | yes | no |
-| Setups | read and written | no | no | read | no | no | no |
+| | Assetto Corsa | Competizione | AC EVO | rFactor 2 | Automobilista 2 | RaceRoom | BeamNG.drive | Le Mans Ultimate | iRacing |
+|---|---|---|---|---|---|---|---| --- | --- |
+| Tyre temperatures across the tread | yes | no (core only) | yes | yes | yes | yes | no | yes | no |
+| Tyre wear | yes | no | no (published, always nought) | yes | yes | yes | no | yes | no |
+| Brake pad wear | no | yes | yes | no | no | no | no | no | no |
+| Ride height | yes | no | yes | yes | yes | yes | no | yes | yes |
+| Wind | yes | no | no | yes | no (published, its unit unproven) | no | no | yes | yes |
+| Track grip as a number | yes | no (named states only) | no | no | no | no | no | no | no |
+| Wheel slip | yes | yes | yes | yes | no | no | yes | yes | no |
+| Sector times | yes | yes | no | yes | yes | yes | no | yes | no |
+| Setups | read and written | no | no | read | no | no | no | read | no |
 
 `cargo run -p ac_core --example capability_matrix` prints the full table from
 the registry. Which game is read is a choice on the launcher (`config.game`),

@@ -13,7 +13,7 @@
 //! **A draft leaves this file for a `Support::Playable` entry** once
 //! `tests_suite` holds its recording.
 
-use super::registry::{Backend, Connect, SetupStore};
+use super::registry::{Backend, Connect};
 use super::{
     Source, assetto_corsa_evo, automobilista2, beamng, dirt_rally, forza_horizon, iracing,
     le_mans_ultimate, raceroom,
@@ -52,38 +52,7 @@ fn sends_by_itself() -> bool {
     true
 }
 
-static DRAFTS: [(super::GameId, Backend); 5] = [
-    (
-        le_mans_ultimate::GAME_ID,
-        Backend {
-            // rFactor 2's files, listed and never written.
-            setups: Some(SetupStore {
-                scan: le_mans_ultimate::scan_setups,
-                root: le_mans_ultimate::setups_root,
-                write: None,
-            }),
-            ..draft(
-                le_mans_ultimate::CAPABILITIES,
-                le_mans_ultimate::PROCESS_NAMES,
-                le_mans_ultimate::APP_ID,
-                le_mans_ultimate::telemetry_is_reachable,
-                || {
-                    Ok(Box::new(le_mans_ultimate::LeMansUltimate::connect()?)
-                        as Box<dyn Source + Send>)
-                },
-            )
-        },
-    ),
-    (
-        iracing::GAME_ID,
-        draft(
-            iracing::CAPABILITIES,
-            iracing::PROCESS_NAMES,
-            iracing::APP_ID,
-            iracing::telemetry_is_reachable,
-            || Ok(Box::new(iracing::IRacing::connect()?) as Box<dyn Source + Send>),
-        ),
-    ),
+static DRAFTS: [(super::GameId, Backend); 3] = [
     (
         forza_horizon::HORIZON_5,
         draft(
@@ -263,8 +232,6 @@ mod tests {
     #[test]
     fn a_draft_is_found_by_its_own_name() {
         for (id, app_id) in [
-            ("le_mans_ultimate", 2_399_420),
-            ("iracing", 266_410),
             ("forza_horizon_5", 1_551_360),
             ("forza_horizon_4", 1_293_830),
             ("dirt_rally", 310_560),
@@ -276,6 +243,8 @@ mod tests {
             "assetto_corsa_evo",
             "raceroom",
             "beamng_drive",
+            "le_mans_ultimate",
+            "iracing",
         ] {
             assert!(of(playable).is_none(), "{playable} is no draft");
         }

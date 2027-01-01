@@ -85,6 +85,11 @@ fn left_is_where_a_map_has_it_in_every_game() {
     // A game that places the other cars says which side they are on, and has
     // to be on the list above.
     for game in registry::playable() {
+        // iRacing has no place for anybody, and says itself who is alongside
+        // and on which side: there is no world of its to turn.
+        if game.id == ac_core::games::iracing::GAME_ID {
+            continue;
+        }
         let places_others = game
             .backend()
             .is_some_and(|backend| backend.capabilities.other_cars);

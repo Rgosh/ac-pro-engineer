@@ -16,11 +16,13 @@ All notable changes to this project will be documented in this file.
   tyre pressures and temperatures across the tread, brakes and pads, fuel, the
   pits and everybody around you. There is nothing to switch on in the game. It
   publishes no tyre wear and no sectors, and its setups are not read. The game is in early access and may change what it publishes.
-- **Drafted readers for Le Mans Ultimate and iRacing**,
-  from their published headers. Neither has been run against its game, so both
-  are still listed as planned; `ACPE_DRAFT_GAMES=1`
-  makes them selectable for a first drive, and the `game_probe` example prints
-  what they read. What each still needs is in `docs/plan-more-sims.md`.
+- **Le Mans Ultimate**, driven through races against the game's own drivers: the
+  car, the lap, its sectors and whether it counts, tyres across the tread and
+  their wear, brakes, fuel, the pits and everybody around you. There is nothing
+  to switch on in the game. Its setups are listed and never written.
+- **iRacing**, from its published SDK and its own recordings. Nobody has driven
+  with it here yet: its anti-cheat does not run on Linux. It measures its tyres
+  only at a stop, and the advice about them stays silent on the move.
 - **RaceRoom Racing Experience**, driven through a practice and a race at the
   Algarve and compared with the game's own screen: the car, the lap, its sectors
   and whether it counts, tyres across the tread, their wear and the load on
