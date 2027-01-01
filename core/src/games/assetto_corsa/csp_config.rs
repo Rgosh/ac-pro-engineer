@@ -78,6 +78,10 @@ pub struct Section {
     pub settings: Vec<Setting>,
 }
 
+/// The sections a module describes itself in: the patch's own files carry the
+/// sign, and some made for it the word.
+const ITSELF: [&str; 2] = ["ℹ", "ABOUT"];
+
 /// The patch's modules in a game folder, by name.
 pub fn modules(root: &Path) -> Vec<ModuleFile> {
     let folder = root.join("extension").join("config");
@@ -95,15 +99,20 @@ pub fn modules(root: &Path) -> Vec<ModuleFile> {
             // **A module says what it is or has a switch**; the patch's other
             // files there (its data manifest, lists) are not settings.
             let upper = text.to_ascii_uppercase();
-            if !upper.contains("[ABOUT]") && !upper.contains("[BASIC]") {
+            let itself = ITSELF.iter().any(|s| upper.contains(&format!("[{s}]")));
+            if !itself && !upper.contains("[BASIC]") {
                 return None;
             }
-            let about = |key: &str| super::ini::value(&text, "ABOUT", key).unwrap_or_default();
-            let name = Some(about("NAME"))
-                .filter(|n| !n.is_empty())
+            let about = |keys: &[&str]| {
+                keys.iter()
+                    .flat_map(|key| ITSELF.map(|s| super::ini::value(&text, s, key)))
+                    .flatten()
+                    .find(|said| !said.is_empty())
+            };
+            let name = about(&["FULLNAME", "NAME"])
                 .unwrap_or_else(|| readable(file.trim_end_matches(".ini")));
             Some(ModuleFile {
-                about: about("DESCRIPTION"),
+                about: about(&["DESCRIPTION"]).unwrap_or_default(),
                 name,
                 file,
             })
@@ -163,7 +172,7 @@ pub fn sections(defaults: &str, mine: &str) -> Vec<Section> {
         };
         // What the patch keeps for itself: its own description, keys marked
         // as internal with a leading underscore.
-        if section.name.eq_ignore_ascii_case("ABOUT") || key.starts_with('_') {
+        if ITSELF.iter().any(|s| section.name.eq_ignore_ascii_case(s)) || key.starts_with('_') {
             continue;
         }
         let (label, about, kind) = described(key, value, comment);
@@ -428,11 +437,17 @@ X = 1
         std::fs::write(config.join("weather_fx.ini"), DEFAULTS).unwrap_or_default();
         std::fs::write(config.join("rain_fx.ini"), "[BASIC]\nENABLED = 0\n").unwrap_or_default();
         std::fs::write(config.join("data_manifest.ini"), "[VERSION]\nX=1\n").unwrap_or_default();
+        let brakes = "[ℹ]\r\nFULLNAME=Brake Disc FX\r\nDESCRIPTION=Discs that glow.\r\n\
+                      URL=https://example.com\r\n[WEAR]\r\nINITIAL=0.4 ; Initial wear\r\n";
+        std::fs::write(config.join("brakedisc_fx.ini"), brakes).unwrap_or_default();
         let found = modules(&root);
         let names: Vec<&str> = found.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, vec!["Rain fx", "Weather FX"]);
+        assert_eq!(names, vec!["Brake Disc FX", "Rain fx", "Weather FX"]);
+        assert_eq!(found[0].about, "Discs that glow.");
+        let shown: Vec<String> = sections(brakes, "").into_iter().map(|s| s.name).collect();
+        assert_eq!(shown, ["WEAR"], "what it says of itself is no setting");
         assert_eq!(
-            found.get(1).map(|m| m.about.as_str()),
+            found.get(2).map(|m| m.about.as_str()),
             Some("Dynamic weather and the sky.")
         );
         let documents = root.join("Documents");
