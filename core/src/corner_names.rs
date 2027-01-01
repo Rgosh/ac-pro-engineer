@@ -29,7 +29,7 @@ const KNOWN: &[Known] = &[
         length_m: 5_793.0,
         corners: &[
             ("Variante del Rettifilo", 0.14, 0.18),
-            ("Curva Grande", 0.21, 0.32),
+            ("Curva Grande", 0.185, 0.32),
             ("Variante della Roggia", 0.355, 0.39),
             ("Lesmo 1", 0.405, 0.465),
             ("Lesmo 2", 0.475, 0.515),

@@ -285,14 +285,21 @@ fn session_of(s: &Snapshot) -> Session {
     // counts down to the start line — −1571 m and rising, on the owner's out
     // lap at Monza — so a car halfway round its out lap is wrapped back onto
     // the lap rather than parked at the line.
-    let raw_dist = f64_at(v, sv::LAP_DIST) + gone_since(f64_at(i, info::CURRENT_ET), t);
+    let scored_dist = f64_at(v, sv::LAP_DIST);
+    let raw_dist = scored_dist + gone_since(f64_at(i, info::CURRENT_ET), t);
+    // **Not over the line before the scoring is.** The count of laps and
+    // whether this one is valid are the old lap's until then: taken over with
+    // them, the best lap of a stint began with two readings of the out lap's
+    // flag and was thrown away as a cut.
+    let raw_dist = match scored_dist < track_length {
+        true => raw_dist.min(track_length - 0.01),
+        false => raw_dist,
+    };
     let lap_dist = if track_length > 0.0 {
         raw_dist.rem_euclid(track_length)
     } else {
         raw_dist.max(0.0)
     };
-    // Past the line before the scoring has counted the lap is still further on.
-    let since_the_line = if raw_dist > 0.0 { raw_dist } else { lap_dist };
 
     // rFactor 2 numbers the sectors 1, 2, 0; the program counts 0, 1, 2.
     let raw_sector = v[sv::SECTOR] as i32;
@@ -344,7 +351,7 @@ fn session_of(s: &Snapshot) -> Session {
         } else {
             0.0
         },
-        distance_travelled_m: (completed_laps.max(0) as f64 * track_length + since_the_line) as f32,
+        distance_travelled_m: (completed_laps.max(0) as f64 * track_length + lap_dist) as f32,
         car_position_m: super::turned(vec3_at(t, vt::POS).map(|x| x as f32)),
 
         // Not published as a fraction: rFactor 2 says how wet the track is
@@ -744,12 +751,16 @@ mod tests {
         let at = session_of(&s);
         assert!((at.track_position - 0.999).abs() < 1e-5);
 
-        // Over the line before the lap is counted: the next lap's beginning,
-        // and still further on than it was.
+        // Up to the line and not over it while the lap is not counted yet.
         put_f64(&mut s.telemetry, vt::ELAPSED_TIME, 300.4);
         let over = session_of(&s);
-        assert!((over.track_position - 0.002).abs() < 1e-5);
+        assert!((0.9999..1.0).contains(&over.track_position));
         assert!(over.distance_travelled_m > at.distance_travelled_m);
+
+        // Counted, a little before the line as the scoring has it.
+        put_f64(&mut s.scoring, sv::LAP_DIST, -2.0);
+        assert!((session_of(&s).track_position - 0.0036).abs() < 1e-5);
+        put_f64(&mut s.scoring, sv::LAP_DIST, 4990.0);
 
         // A clock that is not the scoring's moves nothing.
         put_f64(&mut s.telemetry, vt::ELAPSED_TIME, 900.0);
