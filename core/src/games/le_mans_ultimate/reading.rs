@@ -78,7 +78,9 @@ pub fn reading_of(page: &[u8]) -> Option<Reading> {
     }
     let energy = f32_at(t, lmu::ENERGY_LEFT);
     reading.car.energy = (energy > 0.0 && energy <= 1.0).then_some(energy);
-    reading.car.pit_limiter |= flag(lmu::LIMITER_ACTIVE);
+    // LMU's own byte is the engine being held back by anything: it is set at
+    // the rev limit too, on the track, for a tenth of a second at 9 000 rpm.
+    reading.car.pit_limiter |= reading.session.in_pit_lane && flag(lmu::LIMITER_ACTIVE);
     reading.car.reference_delta_s = f64_at(t, lmu::DELTA_BEST) as f32;
     reading.session.tc_cut = u8_at(t, lmu::TC_CUT) as i32;
     reading.session.engine_map = u8_at(t, lmu::MOTOR_MAP) as i32;
@@ -176,6 +178,7 @@ pub mod tests {
         for (at, value) in [(747, 1), (748, 1), (750, 2), (754, 3), (756, 4), (758, 5)] {
             page[car + at] = value;
         }
+        page[layout::SCORING_VEHICLES + sv::IN_PITS] = 1;
         let r = reading_of(&page).expect("a car");
         assert_eq!((r.car.tc_level, r.car.abs_level), (2, 4));
         assert_eq!((r.session.tc_cut, r.session.engine_map), (3, 5));
@@ -202,18 +205,20 @@ pub mod tests {
         assert_eq!(r.fixed.car_model, "Cadillac V-Series.R");
     }
 
-    /// rFactor 2's byte and LMU's say it of the same limiter.
+    /// rFactor 2's byte is the limiter; LMU's is that or the rev limit, and is
+    /// believed in the pit lane only.
     #[test]
-    fn either_byte_of_the_limiter_is_enough() {
-        let limiter = |theirs: u8, lmus: u8| {
+    fn the_rev_limit_is_not_the_pit_limiter() {
+        let limiter = |theirs: u8, lmus: u8, in_pits: u8| {
             let mut page = a_page();
             let car = layout::TELEMETRY_VEHICLES + vt::SIZE;
             page[car + vt::SPEED_LIMITER] = theirs;
             page[car + lmu::LIMITER_ACTIVE] = lmus;
+            page[layout::SCORING_VEHICLES + sv::IN_PITS] = in_pits;
             reading_of(&page).expect("a car").car.pit_limiter
         };
-        assert!(limiter(1, 0) && limiter(0, 1) && limiter(1, 1));
-        assert!(!limiter(0, 0));
+        assert!(limiter(1, 0, 0) && limiter(1, 1, 0) && limiter(0, 1, 1));
+        assert!(!limiter(0, 0, 1) && !limiter(0, 1, 0));
     }
 
     /// The scoring's own word stands: LMU's flag only ever takes a lap away.
