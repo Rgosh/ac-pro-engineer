@@ -822,7 +822,14 @@ impl Told {
         }
     }
 
-    fn exit(section: &CornerComparison) -> Self {
+    /// **The page says one thing about the foot.** Where the corner's finding
+    /// is the throttle, its figure is the one told here too: the delay after
+    /// the slowest point can read "sooner" for a driver who rolled to a stop
+    /// waiting, and the two stood one above the other.
+    fn exit(section: &CornerComparison, change: Option<Change>) -> Self {
+        if let Some(Change::ThrottleSooner(Some(late))) = change {
+            return Told::PowerLater(late);
+        }
         match (section.throttle_delta_s(), section.speed_deltas()) {
             (Some(s), _) if s >= 0.05 => Told::PowerLater(s),
             (Some(s), _) if s <= -0.05 => Told::PowerSooner(-s),
@@ -891,7 +898,7 @@ fn one_apart(
     let how = [
         Told::braking(section, lap.track_length_m),
         Told::middle(section),
-        Told::exit(section),
+        Told::exit(section, change),
     ];
     let mark = change.and_then(|change| match change {
         Change::BrakeLater(Some(metres)) => Some(Mark::Braking {
@@ -1768,6 +1775,21 @@ mod tests {
         let waited = waited_s(one, 0.3..0.9, &with(1_200), &with(200));
         assert!(waited.is_some_and(|s| (s - 1.0).abs() < 0.11), "{waited:?}");
         assert_eq!(waited_s(one, 0.3..0.9, &with(200), &with(200)), None);
+
+        // What the corner's own line says of the exit is that same wait, even
+        // where the delay after the slowest point says the foot was sooner.
+        let mut sooner = one.clone();
+        sooner.corner.throttle_delay_ms = Some(0);
+        sooner
+            .reference
+            .as_mut()
+            .expect("set above")
+            .throttle_delay_ms = Some(190);
+        assert_eq!(Told::exit(&sooner, None), Told::PowerSooner(0.19));
+        assert_eq!(
+            Told::exit(&sooner, Some(Change::ThrottleSooner(Some(1.0)))),
+            Told::PowerLater(1.0)
+        );
 
         // And a pedal's fault stays out of a corner lost on the way out.
         let mut slow_out = one.clone();
