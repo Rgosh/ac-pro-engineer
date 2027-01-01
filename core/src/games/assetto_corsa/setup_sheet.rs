@@ -151,7 +151,7 @@ impl Adjustment {
 /// `[DISPLAY_METHOD]`, `[GEARS]` with its ratio files — are not sliders and
 /// are left out.
 pub fn read_sheet(text: &str) -> Vec<Adjustment> {
-    sections(text)
+    let mut sheet: Vec<Adjustment> = sections(text)
         .into_iter()
         .filter_map(|(key, fields)| {
             let number = |name: &str| fields.get(name).and_then(|v| parse_number(v));
@@ -186,7 +186,28 @@ pub fn read_sheet(text: &str) -> Vec<Adjustment> {
                 step,
             })
         })
-        .collect()
+        .collect();
+    name_the_wheels(&mut sheet);
+    sheet
+}
+
+/// **Four sliders called "Bump" are one too many questions**: some cars, the
+/// game's own GT-R GT3 among them, give a damper the same name at every wheel
+/// and leave which is which to the section. Said here, where a name is shared.
+fn name_the_wheels(sheet: &mut [Adjustment]) {
+    let names: Vec<String> = sheet.iter().map(|a| a.name.clone()).collect();
+    for adjustment in sheet {
+        let shared = names.iter().filter(|n| **n == adjustment.name).count() > 1;
+        let wheel = ["LF", "RF", "LR", "RR"].into_iter().find(|w| {
+            adjustment
+                .key
+                .strip_suffix(w)
+                .is_some_and(|k| k.ends_with('_'))
+        });
+        if let (true, Some(wheel)) = (shared, wheel) {
+            adjustment.name = format!("{} {wheel}", adjustment.name);
+        }
+    }
 }
 
 /// The car's sheet, out of its folder — `data/setup.ini`, or the packed
@@ -572,6 +593,22 @@ VERSION=0.2.11
         );
         assert_eq!(sheet[2].tab, "SUSPENSION");
         assert_eq!(sheet[2].clicks(), 20);
+    }
+
+    #[test]
+    fn sliders_sharing_a_name_say_which_wheel_they_are() {
+        let one = |key: &str, name: &str| format!("[{key}]\nNAME={name}\nMIN=0\nMAX=12\nSTEP=1\n");
+        let sheet = read_sheet(
+            &[
+                one("DAMP_BUMP_LF", "Bump"),
+                one("DAMP_BUMP_RR", "Bump"),
+                one("PRESSURE_LF", "Pressure LF"),
+                one("ROD_LENGTH_LF", "Height"),
+            ]
+            .concat(),
+        );
+        let names: Vec<&str> = sheet.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Bump LF", "Bump RR", "Pressure LF", "Height"]);
     }
 
     #[test]
