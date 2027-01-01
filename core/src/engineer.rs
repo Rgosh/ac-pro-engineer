@@ -140,6 +140,10 @@ pub enum WizardProblem {
     Instability,
 }
 
+/// How much more the tank has to hold than it did to have been filled, in
+/// litres: above what a tank sloshes, below any stop.
+const TOPPED_UP_L: f32 = 0.2;
+
 /// How many recent laps the measured fuel average runs over. Short enough to
 /// track a changing pace, long enough that one cautious lap does not skew it.
 const FUEL_HISTORY_LAPS: usize = 3;
@@ -259,6 +263,11 @@ pub struct EngineerStats {
     /// A program started halfway round Spa measured half a lap's fuel, called
     /// it a lap, and promised twice the laps the tank had in it.
     pub fuel_from_the_line: bool,
+    /// The least the tank has held since the lap began, and whether it has
+    /// gone up from there: a lap with fuel put in is not one to measure by,
+    /// though it can still end with less than it began with.
+    pub least_fuel: f32,
+    pub topped_up: bool,
     /// The same two of a hybrid's energy, where the car has such a rule.
     pub recent_energy_per_lap: Vec<f32>,
     pub energy_at_lap_start: Option<f32>,
@@ -427,6 +436,8 @@ impl EngineerStats {
             recent_fuel_per_lap: Vec::new(),
             fuel_at_lap_start: 0.0,
             fuel_from_the_line: false,
+            least_fuel: 0.0,
+            topped_up: false,
             recent_energy_per_lap: Vec::new(),
             energy_at_lap_start: None,
             energy_ends_first: false,
@@ -1346,6 +1357,10 @@ impl Engineer {
 
         let current_laps = session.completed_laps;
         self.watch_the_line(car, session, dt_sec);
+        // The pump gives a little a tick, so it is held against the least
+        // there was and not against the tick before.
+        self.stats.topped_up |= car.fuel_litres > self.stats.least_fuel + TOPPED_UP_L;
+        self.stats.least_fuel = self.stats.least_fuel.min(car.fuel_litres);
         if current_laps != self.stats.last_lap_count {
             // One more than the last count is a lap that ended here. Anything
             // else — the first reading, a restart, laps this did not see — is
@@ -1364,6 +1379,8 @@ impl Engineer {
                 self.stats.recent_energy_per_lap.clear();
                 self.stats.energy_at_lap_start = car.energy;
             }
+            self.stats.least_fuel = car.fuel_litres;
+            self.stats.topped_up = false;
             let from_the_line = crossed_the_line || at_the_line(session);
             self.stats.fuel_from_the_line = from_the_line;
 
@@ -1539,6 +1556,8 @@ impl Engineer {
             if since_s >= COUNTED_BY_S {
                 self.uncounted_line = None;
                 self.stats.fuel_at_lap_start = fuel;
+                self.stats.least_fuel = car.fuel_litres;
+                self.stats.topped_up = car.fuel_litres > fuel + TOPPED_UP_L;
                 self.stats.energy_at_lap_start = energy;
                 self.stats.fuel_from_the_line = true;
                 self.start_tyre_stint(wear);
@@ -1560,15 +1579,15 @@ impl Engineer {
     }
 
     /// As [`record_fuel_for_completed_lap`](Self::record_fuel_for_completed_lap),
-    /// of the energy: a stop gives it back, and the laps before it are dropped.
+    /// of the energy: a stop gives it back, and that lap is not counted.
     fn record_energy_for_completed_lap(&mut self, now: Option<f32>) {
         let before = std::mem::replace(&mut self.stats.energy_at_lap_start, now);
         let used = before.zip(now).map(|(before, now)| before - now);
         let laps = &mut self.stats.recent_energy_per_lap;
         match used {
-            Some(used) if used > 0.0 => laps.push(used),
-            Some(0.0) => {}
-            _ => laps.clear(),
+            Some(used) if used > 0.0 && !self.stats.topped_up => laps.push(used),
+            Some(_) => {}
+            None => laps.clear(),
         }
         if laps.len() > FUEL_HISTORY_LAPS {
             laps.remove(0);
@@ -1577,18 +1596,16 @@ impl Engineer {
 
     /// Note how much fuel the lap that just ended consumed.
     ///
-    /// A negative delta means the tank went up, i.e. a pit stop: the history
-    /// is dropped rather than averaged, because burn measured across a refuel
-    /// is meaningless.
+    /// A lap the tank was filled on is left out, and only that lap: burn
+    /// measured across the pump is meaningless, and what the laps before it
+    /// burned is as true as it was. The whole history used to go, so a driver
+    /// leaving the pits — asking how far this fuel goes — was told to drive
+    /// more laps. Nothing here can go stale: the laps left are worked out from
+    /// the tank as it is, every tick.
     fn record_fuel_for_completed_lap(&mut self, fuel_now: f32) {
         let used = self.stats.fuel_at_lap_start - fuel_now;
         self.stats.fuel_at_lap_start = fuel_now;
-
-        if used < 0.0 {
-            self.stats.recent_fuel_per_lap.clear();
-            return;
-        }
-        if used <= 0.0 || !used.is_finite() {
+        if self.stats.topped_up || used <= 0.0 || !used.is_finite() {
             return;
         }
 
@@ -5605,12 +5622,12 @@ mod tests {
         assert!(!balance(&mut sideways, SessionKind::Practice));
     }
 
-    /// Burn measured across a refuel is meaningless, and the stale estimate
-    /// it produced could fire BOX BOX BOX on a car that had just filled up.
+    /// Burn measured across a refuel is meaningless; the burn before it is
+    /// not. Le Mans Ultimate at Monza: 3.0 l a lap, six put in on the third,
+    /// and the strategy had nothing to say for the lap and a half after it.
     #[test]
-    fn refuelling_discards_the_measured_history() {
+    fn refuelling_leaves_out_that_lap_and_no_other() {
         let config = AppConfig::default();
-        let mut engineer = engineer_reading_a_complete_game(&config);
         let info = crate::session_info::SessionInfo::default();
         let session = |laps| Session {
             completed_laps: laps,
@@ -5621,17 +5638,24 @@ mod tests {
             speed_kmh: 120.0,
             ..Default::default()
         };
+        // Filled to the brim, and a splash that leaves the lap looking cheap.
+        for (filled, at_the_line) in [(60.0, 59.0), (16.5, 16.0)] {
+            let mut engineer = engineer_reading_a_complete_game(&config);
+            engineer.update(&car(20.0), &session(0), &info);
+            engineer.update(&car(17.5), &session(1), &info);
+            assert_eq!(engineer.stats.fuel_laps_remaining, 7.0);
 
-        engineer.update(&car(20.0), &session(0), &info);
-        engineer.update(&car(17.5), &session(1), &info);
-        assert!(engineer.stats.fuel_laps_remaining > 0.0);
+            engineer.update(&car(15.5), &session(1), &info);
+            engineer.update(&car(filled), &session(1), &info);
+            assert_eq!(engineer.stats.fuel_laps_remaining, filled / 2.5);
+            engineer.update(&car(at_the_line), &session(2), &info);
+            assert_eq!(engineer.stats.recent_fuel_per_lap, [2.5]);
+            assert_eq!(engineer.stats.fuel_laps_remaining, at_the_line / 2.5);
 
-        // Pit stop: the tank goes up.
-        engineer.update(&car(60.0), &session(2), &info);
-        assert_eq!(
-            engineer.stats.fuel_laps_remaining, 0.0,
-            "the estimate is dropped rather than carried across the stop"
-        );
+            // And the lap after it counts again.
+            engineer.update(&car(at_the_line - 3.0), &session(3), &info);
+            assert_eq!(engineer.stats.recent_fuel_per_lap, [2.5, 3.0]);
+        }
     }
 
     /// **Half a lap of fuel is not a lap of fuel.** Started halfway round, the
