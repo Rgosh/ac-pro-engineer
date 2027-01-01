@@ -382,14 +382,23 @@ impl Warming {
         self.ticks = 0;
     }
 
-    /// What the front and the rear gained, psi, once a warm lap was driven on
-    /// a set that was seen cold.
-    pub fn gained(&self) -> Option<[f32; 2]> {
+    /// What each tyre gained, psi, once a warm lap was driven on a set that
+    /// was seen cold.
+    ///
+    /// **Each its own, and not the axle's.** At Zandvoort the front left of a
+    /// GT-R gained 9.6 and the front right 7.5: one figure for both leaves one
+    /// of them wrong whatever it is.
+    pub fn gained_each(&self) -> Option<[f32; 4]> {
         let (cold, hot) = (self.cold_psi?, self.hot_psi?);
-        let axle = |a: usize, b: usize| (hot[a] - cold[a] + hot[b] - cold[b]) / 2.0;
-        let gained = [axle(0, 1), axle(2, 3)];
+        let gained: [f32; 4] = std::array::from_fn(|at| hot[at] - cold[at]);
         // Less than nothing is a leak or a mistake, and not a tyre warming.
         gained.iter().all(|one| *one > 0.0).then_some(gained)
+    }
+
+    /// The same of the front and the rear.
+    pub fn gained(&self) -> Option<[f32; 2]> {
+        let [a, b, c, d] = self.gained_each()?;
+        Some([(a + b) / 2.0, (c + d) / 2.0])
     }
 }
 
@@ -5048,6 +5057,8 @@ mod tests {
         }
         let gained = warming.gained().expect("cold and warm were both seen");
         assert!((gained[0] - 7.1).abs() < 0.05 && (gained[1] - 7.1).abs() < 0.05);
+        let each = warming.gained_each().expect("the same of each");
+        assert!(each.iter().all(|one| (one - 7.1).abs() < 0.05), "{each:?}");
         let set = ColdPressureCalculator::from_today(26.0, gained[0]);
         assert!((set.recommended_cold_psi - 18.9).abs() < 0.05);
         // Air let in at a stop: what it was cold is not known any more.
