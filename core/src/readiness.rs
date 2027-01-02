@@ -22,7 +22,7 @@ use crate::games::registry::Game;
 use crate::games::registry::{self, Support};
 use crate::games::{
     GameId, assetto_corsa, assetto_corsa_competizione, assetto_corsa_evo, automobilista2, beamng,
-    raceroom, rfactor2,
+    iracing, le_mans_ultimate, raceroom, rfactor2,
 };
 use crate::i18n::{tr_fmt, translate};
 use std::path::PathBuf;
@@ -100,18 +100,26 @@ impl Readiness {
 /// Where a game is installed, by its id. `None` for a game that is not on
 /// this machine, and for one nobody has written a reader for.
 pub fn install_of(id: &str) -> Option<PathBuf> {
-    match id {
-        assetto_corsa::GAME_ID => assetto_corsa::paths::ac_install_root(None),
+    looks_for(id)?()
+}
+
+/// How a game's folder is looked for; `None` where nobody has said.
+fn looks_for(id: &str) -> Option<fn() -> Option<PathBuf>> {
+    use crate::steam::install_dir;
+    Some(match id {
+        assetto_corsa::GAME_ID => || assetto_corsa::paths::ac_install_root(None),
         assetto_corsa_competizione::GAME_ID => {
-            assetto_corsa_competizione::paths::acc_install_root(None)
+            || assetto_corsa_competizione::paths::acc_install_root(None)
         }
-        rfactor2::GAME_ID => crate::steam::install_dir(rfactor2::track::INSTALL_DIR),
-        automobilista2::GAME_ID => crate::steam::install_dir("Automobilista 2"),
-        assetto_corsa_evo::GAME_ID => crate::steam::install_dir("Assetto Corsa EVO"),
-        raceroom::GAME_ID => crate::steam::install_dir(raceroom::names::INSTALL_DIR),
-        beamng::GAME_ID => crate::steam::install_dir("BeamNG.drive"),
-        _ => None,
-    }
+        rfactor2::GAME_ID => || install_dir(rfactor2::track::INSTALL_DIR),
+        automobilista2::GAME_ID => || install_dir("Automobilista 2"),
+        assetto_corsa_evo::GAME_ID => || install_dir("Assetto Corsa EVO"),
+        raceroom::GAME_ID => || install_dir(raceroom::names::INSTALL_DIR),
+        beamng::GAME_ID => || install_dir("BeamNG.drive"),
+        le_mans_ultimate::GAME_ID => || install_dir(le_mans_ultimate::INSTALL_DIR),
+        iracing::GAME_ID => iracing::install_root,
+        _ => return None,
+    })
 }
 
 /// A game of ours that is running while the chosen one is not.
@@ -473,6 +481,16 @@ pub fn fix_all(ru: bool) -> Vec<Done> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A game that can be driven can be found.** Le Mans Ultimate and iRacing
+    /// were added to the registry and not to [`looks_for`], so the first page
+    /// called both "Not installed" on every machine that had them.
+    #[test]
+    fn every_playable_game_is_looked_for() {
+        for game in registry::playable() {
+            assert!(looks_for(game.id).is_some(), "nobody looks for {}", game.id);
+        }
+    }
 
     /// Every game the registry knows is in the answer, planned ones too, so a
     /// game added tomorrow is listed tomorrow without anybody touching this.

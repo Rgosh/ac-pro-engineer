@@ -35,6 +35,19 @@ use variables::{Table, header};
 
 pub const GAME_ID: GameId = "iracing";
 pub const APP_ID: u32 = 266_410;
+
+/// Where the simulator is: in Steam's folder, or where its own installer puts
+/// it. **By the simulator's file and not by the folder**, which outlives the
+/// game it held.
+pub fn install_root() -> Option<std::path::PathBuf> {
+    let steam = crate::steam::install_dir("iRacing");
+    let own = std::env::var_os("ProgramFiles(x86)")
+        .map(|programs| std::path::PathBuf::from(programs).join("iRacing"));
+    [steam, own]
+        .into_iter()
+        .flatten()
+        .find(|root| PROCESS_NAMES.iter().any(|name| root.join(name).is_file()))
+}
 pub const PROCESS_NAMES: &[&str] = &["iRacingSim64DX11.exe"];
 
 /// The SDK's mapping, and the size its readers open it at.
